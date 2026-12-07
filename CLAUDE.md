@@ -1,0 +1,31 @@
+# Kaze
+
+Server management tool: one Go binary (`kaze server` plus admin commands) with a
+React dashboard in `web/`. The agreed design is in `docs/PLAN.md`.
+
+## Go development
+
+Before any Go coding, review, debugging, troubleshooting, or setup task, load the `samber/cc-skills-golang@golang-how-to` skill first — it routes to whichever other Go skills the task needs.
+
+## Layout
+
+- `cmd/kaze/` — the commands, one file each. No logic here.
+- `internal/app/` — the only place services are wired together (manual constructors).
+- `internal/identity`, `internal/access`, `internal/audit` — features, flat, one package each.
+- `internal/api/` — HTTP layer. `api/openapi.yaml` is the source of truth: every
+  operation must declare `x-kaze-access` and `x-kaze-audit`.
+- `internal/store/` — sqlc queries (`queries/*.sql`) and migrations (`migration/*.sql`).
+
+## Commands
+
+- `make generate` after changing `api/openapi.yaml` or `internal/store/queries/*.sql`.
+  Never edit `*.gen.go` or `*.sql.go` by hand.
+- `make lint` and `make test-integration` before calling work done. `make test` is the fast
+  unit run; `make test-integration` also starts PostgreSQL 19 in Docker.
+- Integration tests carry `//go:build integration` and use `internal/testdb`.
+- `make dev-db` starts PostgreSQL 19 on port 54320; `make run` runs the server with `.env`.
+
+## Rules
+
+- Schema changes go in a new file under `internal/store/migration/` and need a human review.
+- Never log emails, tokens, passwords or the database URL.
