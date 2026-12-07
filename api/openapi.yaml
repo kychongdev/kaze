@@ -1,0 +1,923 @@
+openapi: 3.0.3
+info:
+  title: Kaze API
+  version: 0.1.0
+  description: |
+    The Kaze control plane API. All paths are served under `/api/v1`.
+
+    Every operation declares who may call it with `x-kaze-access`:
+
+    - `public`: no login needed.
+    - `authenticated`: any logged-in user.
+    - `superadmin`: superadmins only.
+    - `permission:<name>`: users holding that permission (superadmins always pass).
+
+    Every operation that changes something declares its audit log action with `x-kaze-audit`.
+servers:
+  - url: /api/v1
+
+tags:
+  - name: auth
+  - name: users
+  - name: access
+  - name: groups
+  - name: audit
+
+paths:
+  /auth/login:
+    post:
+      tags: [auth]
+      operationId: login
+      summary: Step 1 of login. Check email and password.
+      x-kaze-access: public
+      x-kaze-audit: auth.login
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+      responses:
+        "200":
+          description: Password accepted. Continue with the TOTP step.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LoginResult"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /auth/login/totp:
+    post:
+      tags: [auth]
+      operationId: loginTotp
+      summary: Step 2 of login. Check the 6-digit code and start the session.
+      x-kaze-access: public
+      x-kaze-audit: auth.login_totp
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TotpRequest"
+      responses:
+        "200":
+          description: Logged in.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Me"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /auth/logout:
+    post:
+      tags: [auth]
+      operationId: logout
+      summary: End the session.
+      x-kaze-access: public
+      x-kaze-audit: auth.logout
+      responses:
+        "204":
+          description: Logged out.
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /auth/me:
+    get:
+      tags: [auth]
+      operationId: getMe
+      summary: The current user and what they are allowed to do.
+      x-kaze-access: authenticated
+      responses:
+        "200":
+          description: The current user.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Me"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /auth/password:
+    post:
+      tags: [auth]
+      operationId: changePassword
+      summary: Change your own password. Ends your other sessions.
+      x-kaze-access: authenticated
+      x-kaze-audit: auth.change_password
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChangePasswordRequest"
+      responses:
+        "204":
+          description: Password changed.
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /auth/setup/{token}:
+    parameters:
+      - $ref: "#/components/parameters/SetupToken"
+    get:
+      tags: [auth]
+      operationId: getSetup
+      summary: Open a setup link. Returns the TOTP secret to enrol.
+      x-kaze-access: public
+      responses:
+        "200":
+          description: The link is valid.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SetupInfo"
+        default:
+          $ref: "#/components/responses/Problem"
+    post:
+      tags: [auth]
+      operationId: completeSetup
+      summary: Set a password and confirm TOTP. The link stops working afterwards.
+      x-kaze-access: public
+      x-kaze-audit: auth.complete_setup
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CompleteSetupRequest"
+      responses:
+        "204":
+          description: The account is ready. Log in normally.
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /users:
+    get:
+      tags: [users]
+      operationId: listUsers
+      x-kaze-access: superadmin
+      responses:
+        "200":
+          description: All users.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/User"
+        default:
+          $ref: "#/components/responses/Problem"
+    post:
+      tags: [users]
+      operationId: createUser
+      summary: Create a user and a one-time setup link for them.
+      x-kaze-access: superadmin
+      x-kaze-audit: user.create
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateUserRequest"
+      responses:
+        "201":
+          description: Created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreatedUser"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /users/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [users]
+      operationId: getUser
+      x-kaze-access: superadmin
+      responses:
+        "200":
+          description: The user.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        default:
+          $ref: "#/components/responses/Problem"
+    patch:
+      tags: [users]
+      operationId: updateUser
+      x-kaze-access: superadmin
+      x-kaze-audit: user.update
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateUserRequest"
+      responses:
+        "200":
+          description: Updated.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        default:
+          $ref: "#/components/responses/Problem"
+    delete:
+      tags: [users]
+      operationId: deleteUser
+      x-kaze-access: superadmin
+      x-kaze-audit: user.delete
+      responses:
+        "204":
+          description: Deleted.
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /users/{id}/setup-link:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [users]
+      operationId: createSetupLink
+      summary: Issue a new setup link. Also used to reset a password and TOTP.
+      x-kaze-access: superadmin
+      x-kaze-audit: user.setup_link
+      responses:
+        "201":
+          description: Created. Earlier links for the user stop working.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SetupLink"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /users/{id}/access:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [access]
+      operationId: getUserAccess
+      x-kaze-access: superadmin
+      responses:
+        "200":
+          description: The user's role assignments and direct permissions.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Access"
+        default:
+          $ref: "#/components/responses/Problem"
+    put:
+      tags: [access]
+      operationId: setUserAccess
+      summary: Replace the user's role assignments and direct permissions.
+      x-kaze-access: superadmin
+      x-kaze-audit: user.set_access
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Access"
+      responses:
+        "200":
+          description: Replaced.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Access"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /permissions:
+    get:
+      tags: [access]
+      operationId: listPermissions
+      summary: The fixed catalog of permissions.
+      x-kaze-access: authenticated
+      responses:
+        "200":
+          description: The catalog.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Permission"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /roles:
+    get:
+      tags: [access]
+      operationId: listRoles
+      x-kaze-access: authenticated
+      responses:
+        "200":
+          description: All roles.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Role"
+        default:
+          $ref: "#/components/responses/Problem"
+    post:
+      tags: [access]
+      operationId: createRole
+      x-kaze-access: superadmin
+      x-kaze-audit: role.create
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateRoleRequest"
+      responses:
+        "201":
+          description: Created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Role"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /roles/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [access]
+      operationId: getRole
+      x-kaze-access: authenticated
+      responses:
+        "200":
+          description: The role.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Role"
+        default:
+          $ref: "#/components/responses/Problem"
+    patch:
+      tags: [access]
+      operationId: updateRole
+      x-kaze-access: superadmin
+      x-kaze-audit: role.update
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateRoleRequest"
+      responses:
+        "200":
+          description: Updated.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Role"
+        default:
+          $ref: "#/components/responses/Problem"
+    delete:
+      tags: [access]
+      operationId: deleteRole
+      x-kaze-access: superadmin
+      x-kaze-audit: role.delete
+      responses:
+        "204":
+          description: Deleted. Everyone who held the role loses it.
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /groups:
+    get:
+      tags: [groups]
+      operationId: listGroups
+      summary: Server groups the current user has any access to.
+      x-kaze-access: authenticated
+      responses:
+        "200":
+          description: Visible groups.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Group"
+        default:
+          $ref: "#/components/responses/Problem"
+    post:
+      tags: [groups]
+      operationId: createGroup
+      x-kaze-access: superadmin
+      x-kaze-audit: group.create
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateGroupRequest"
+      responses:
+        "201":
+          description: Created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Group"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /groups/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [groups]
+      operationId: getGroup
+      x-kaze-access: authenticated
+      responses:
+        "200":
+          description: The group.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Group"
+        default:
+          $ref: "#/components/responses/Problem"
+    patch:
+      tags: [groups]
+      operationId: updateGroup
+      x-kaze-access: superadmin
+      x-kaze-audit: group.update
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateGroupRequest"
+      responses:
+        "200":
+          description: Updated.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Group"
+        default:
+          $ref: "#/components/responses/Problem"
+    delete:
+      tags: [groups]
+      operationId: deleteGroup
+      x-kaze-access: superadmin
+      x-kaze-audit: group.delete
+      responses:
+        "204":
+          description: Deleted, along with every grant scoped to it.
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /audit:
+    get:
+      tags: [audit]
+      operationId: listAudit
+      summary: Audit entries, newest first.
+      description: |
+        Superadmins see everything. Other users see entries for the groups where
+        they hold `audit.view`.
+      x-kaze-access: permission:audit.view
+      parameters:
+        - name: user_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: action
+          in: query
+          schema:
+            type: string
+        - name: from
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: before_id
+          in: query
+          description: Return entries older than this entry ID (for paging).
+          schema:
+            type: integer
+            format: int64
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+            default: 100
+      responses:
+        "200":
+          description: Matching entries.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/AuditEntry"
+        default:
+          $ref: "#/components/responses/Problem"
+
+components:
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    SetupToken:
+      name: token
+      in: path
+      required: true
+      schema:
+        type: string
+        minLength: 20
+        maxLength: 100
+
+  responses:
+    Problem:
+      description: An error, as RFC 9457 problem details.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+
+  schemas:
+    Problem:
+      type: object
+      required: [title, status]
+      properties:
+        type:
+          type: string
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 254
+        password:
+          type: string
+          maxLength: 128
+
+    LoginResult:
+      type: object
+      required: [next]
+      properties:
+        next:
+          type: string
+          enum: [totp]
+
+    TotpRequest:
+      type: object
+      required: [code]
+      properties:
+        code:
+          type: string
+          minLength: 6
+          maxLength: 6
+
+    ChangePasswordRequest:
+      type: object
+      required: [current_password, new_password]
+      properties:
+        current_password:
+          type: string
+          maxLength: 128
+        new_password:
+          type: string
+          minLength: 12
+          maxLength: 128
+
+    SetupInfo:
+      type: object
+      required: [email, name, totp_secret, totp_url, expires_at]
+      properties:
+        email:
+          type: string
+        name:
+          type: string
+        totp_secret:
+          type: string
+          description: Base32 secret for typing into an authenticator app by hand.
+        totp_url:
+          type: string
+          description: The otpauth URL, for showing as a QR code.
+        expires_at:
+          type: string
+          format: date-time
+
+    CompleteSetupRequest:
+      type: object
+      required: [password, totp_code]
+      properties:
+        password:
+          type: string
+          minLength: 12
+          maxLength: 128
+        totp_code:
+          type: string
+          minLength: 6
+          maxLength: 6
+
+    User:
+      type: object
+      required: [id, email, name, is_superadmin, disabled, ready, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+        name:
+          type: string
+        is_superadmin:
+          type: boolean
+        disabled:
+          type: boolean
+        ready:
+          type: boolean
+          description: True once the user has set a password and confirmed TOTP.
+        created_at:
+          type: string
+          format: date-time
+
+    CreateUserRequest:
+      type: object
+      required: [email, name]
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 254
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        is_superadmin:
+          type: boolean
+          default: false
+
+    UpdateUserRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        is_superadmin:
+          type: boolean
+        disabled:
+          type: boolean
+
+    SetupLink:
+      type: object
+      required: [url, expires_at]
+      properties:
+        url:
+          type: string
+          description: Shown once. Hand it to the user over a private channel.
+        expires_at:
+          type: string
+          format: date-time
+
+    CreatedUser:
+      type: object
+      required: [user, setup_link]
+      properties:
+        user:
+          $ref: "#/components/schemas/User"
+        setup_link:
+          $ref: "#/components/schemas/SetupLink"
+
+    Permission:
+      type: object
+      required: [name, area, description]
+      properties:
+        name:
+          type: string
+        area:
+          type: string
+        description:
+          type: string
+
+    Role:
+      type: object
+      required: [id, name, description, is_starter, permissions]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        description:
+          type: string
+        is_starter:
+          type: boolean
+        permissions:
+          type: array
+          items:
+            type: string
+
+    CreateRoleRequest:
+      type: object
+      required: [name, permissions]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        description:
+          type: string
+          maxLength: 500
+        permissions:
+          type: array
+          items:
+            type: string
+
+    UpdateRoleRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        description:
+          type: string
+          maxLength: 500
+        permissions:
+          type: array
+          items:
+            type: string
+
+    RoleAssignment:
+      type: object
+      required: [role_id]
+      properties:
+        role_id:
+          type: string
+          format: uuid
+        group_id:
+          type: string
+          format: uuid
+          description: Leave out to apply the role to all groups.
+
+    PermissionGrant:
+      type: object
+      required: [permission]
+      properties:
+        permission:
+          type: string
+        group_id:
+          type: string
+          format: uuid
+          description: Leave out to apply the permission to all groups.
+
+    Access:
+      type: object
+      required: [roles, permissions]
+      properties:
+        roles:
+          type: array
+          items:
+            $ref: "#/components/schemas/RoleAssignment"
+        permissions:
+          type: array
+          items:
+            $ref: "#/components/schemas/PermissionGrant"
+
+    GroupPermissions:
+      type: object
+      required: [group_id, permissions]
+      properties:
+        group_id:
+          type: string
+          format: uuid
+        permissions:
+          type: array
+          items:
+            type: string
+
+    EffectiveAccess:
+      type: object
+      required: [superadmin, all_groups, groups]
+      properties:
+        superadmin:
+          type: boolean
+          description: When true the user may do everything and the lists are empty.
+        all_groups:
+          type: array
+          description: Permissions held for every group.
+          items:
+            type: string
+        groups:
+          type: array
+          description: Extra permissions held for single groups.
+          items:
+            $ref: "#/components/schemas/GroupPermissions"
+
+    Me:
+      type: object
+      required: [user, access]
+      properties:
+        user:
+          $ref: "#/components/schemas/User"
+        access:
+          $ref: "#/components/schemas/EffectiveAccess"
+
+    Group:
+      type: object
+      required: [id, name, description]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        description:
+          type: string
+
+    CreateGroupRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        description:
+          type: string
+          maxLength: 500
+
+    UpdateGroupRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        description:
+          type: string
+          maxLength: 500
+
+    AuditEntry:
+      type: object
+      required: [id, at, action, target, result, user_email, detail]
+      properties:
+        id:
+          type: integer
+          format: int64
+        at:
+          type: string
+          format: date-time
+        user_id:
+          type: string
+          format: uuid
+        user_email:
+          type: string
+        ip:
+          type: string
+        action:
+          type: string
+        group_id:
+          type: string
+          format: uuid
+        server_id:
+          type: string
+          format: uuid
+        target:
+          type: string
+        detail:
+          type: object
+          additionalProperties: true
+        result:
+          type: string
+          enum: [ok, denied, error]
