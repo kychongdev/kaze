@@ -1,0 +1,839 @@
+# Kaze: server management tool plan
+
+Status: agreed design, 2026-12-08. Nothing is built yet.
+
+Kaze is a self-hosted dashboard for managing servers. It gives you full Docker management, a terminal into each server, preview URLs for containers, and CPU/RAM/disk/network monitoring. The backend is Go (chi, Postgres 19). The React UI starts once remote Docker management works.
+
+## Contents
+
+1. [Decisions made](#1-decisions-made)
+2. [Architecture](#2-architecture)
+3. [Libraries and components](#3-libraries-and-components)
+4. [Project layout](#4-project-layout)
+5. [Users, roles and permissions](#5-users-roles-and-permissions)
+6. [Database schema](#6-database-schema)
+7. [Agent protocol](#7-agent-protocol)
+8. [HTTP API](#8-http-api)
+9. [Docker features](#9-docker-features)
+10. [Preview URLs](#10-preview-urls)
+11. [Compose projects](#11-compose-projects)
+12. [Monitoring and alerts](#12-monitoring-and-alerts)
+13. [Swarm](#13-swarm)
+14. [Security requirements](#14-security-requirements)
+15. [Testing](#15-testing)
+16. [Deployment](#16-deployment)
+17. [Phases](#17-phases)
+18. [To confirm during the build](#18-to-confirm-during-the-build)
+19. [Out of scope](#19-out-of-scope)
+
+## 1. Decisions made
+
+### What Kaze is
+
+| Topic | Decision |
+|---|---|
+| Audience | An internal tool for one organisation; no outside customers, no multi-tenancy |
+| Size | About 50 servers; one control plane instance |
+| Managed servers | Linux (amd64 or arm64) with systemd and Docker Engine 25 or newer |
+| Where Kaze runs | A container next to Postgres 19, behind Caddy |
+| Dashboard address | A real domain with HTTPS, always |
+| Network assumption | The control plane is reachable from the public internet and is hardened for that |
+
+### Agents
+
+| Topic | Decision |
+|---|---|
+| How Kaze reaches servers | An agent on each server dials out to the control plane |
+| Kaze's own host | Managed through an agent like every other server |
+| Trust | The agent trusts the control plane fully and passes Docker traffic through unfiltered |
+| Upgrades | The control plane serves the agent binary; an admin triggers the upgrade |
+
+### Login and access
+
+| Topic | Decision |
+|---|---|
+| Login | Local email and password; no single sign-on |
+| Two-factor | TOTP, required for every user, from phase 1 |
+| Email | None at first; superadmins hand out one-time setup links |
+| Access model | About 50 permissions, grouped into roles that can be created and edited |
+| Starter roles | Admin, Operator and Viewer, all editable |
+| Scope | A role or permission is given for one server group or for all groups |
+| Direct permissions | Can be given to a user on top of roles; they only add, never deny |
+| Who manages access | Superadmins only |
+| Sessions | End after 12 hours idle or 7 days in total |
+| Audit log | Kept 1 year |
+
+### Features
+
+| Topic | Decision |
+|---|---|
+| Docker scope | The whole Docker API except image builds, file copy in and out of containers, and plugins |
+| Editing containers | "Edit and recreate" for ports, environment, volumes, image version and restart policy |
+| Public ports | Docker's own port mapping, with a warning and one list of every open port |
+| Host terminal | Opens as root by default; a per-agent setting can name another user; closes after 30 minutes idle |
+| Terminal audit | Records who, where and when; not what was typed |
+| Preview URLs | Through the Kaze server and the agent tunnel; random names on `sslip.io` over plain HTTP |
+| Preview access | Anyone with the link; no expiry; web traffic only |
+| Monitoring storage | Plain Postgres, sampled every 5 seconds |
+| Metrics retention | 24 hours raw, 14 days at 1 minute, 1 year at 1 hour |
+| Container stats | Live only, no stored history |
+| Alerts | Offline, CPU, memory and disk rules; webhook first, email second |
+| Compose and stacks | The agent runs the Docker CLI; files are stored encrypted with version history |
+| Projects started by hand | Shown read-only until Kaze is given their file |
+| Swarm | Built last; adopts existing swarms automatically |
+
+### API, UI and operations
+
+| Topic | Decision |
+|---|---|
+| Router | `go-chi/chi/v5` |
+| API contract | JSON endpoints are OpenAPI-first with `oapi-codegen`; streaming endpoints are written by hand |
+| UI | React with Vite, TypeScript, Tailwind and shadcn/ui, scaffolded in `web/`; screens start after the agent phase |
+| TLS | Caddy handles certificates; Kaze listens on plain HTTP behind it |
+| First superadmin | Created by a command on the Kaze server |
+| Backups | The operator's responsibility, with documentation; no built-in backup |
+
+## 2. Architecture
+
+One binary, two modes:
+
+- `kaze server` is the control plane: the chi API, Postgres access, the preview proxy, and the embedded React UI.
+- `kaze agent` is a small daemon on each managed server. It opens one outbound WebSocket to the control plane and keeps it open.
+
+```
+ Browser ──HTTPS──▶ Caddy ──▶ kaze server ──▶ Postgres 19
+ Preview visitor ──HTTP──▶ Caddy ──┘   ▲
+                                       │ one WebSocket per agent,
+                                       │ yamux streams inside it
+              ┌────────────────────────┼────────────────────────┐
+         kaze agent               kaze agent               kaze agent
+         (Kaze's host)            (server B)               (server C)
+         docker.sock              docker.sock              docker.sock
+         PTY / metrics            PTY / metrics            PTY / metrics
+```
+
+The agent is a "dumb pipe". yamux splits the single connection into many independent streams, and each stream is one of five kinds:
+
+| Stream | Opened by | What the agent does |
+|---|---|---|
+| `docker` | Server | Pipes bytes to and from `/var/run/docker.sock` |
+| `terminal` | Server | Spawns a shell in a PTY |
+| `tcp` | Server | Connects to a port on a container on that host (used by preview URLs) |
+| `command` | Server | Runs one Docker CLI command from a fixed allowlist (Compose, later stacks) |
+| `metrics` | Agent | Pushes host samples every 5 seconds |
+
+Consequences of this design:
+
+- All Docker logic lives in the server. The official Docker client runs there with a custom dialer that opens a yamux stream, so it works against any server unmodified.
+- Every server is reached the same way, through a `Connector` interface that returns a Docker client for a server ID. A direct-socket connector exists for local development only.
+- Agents rarely need upgrading, because new Docker features are server-side changes.
+- Live agent sessions are held in memory, so the control plane is a single instance.
+
+## 3. Libraries and components
+
+| Purpose | Library | Notes |
+|---|---|---|
+| Router | `go-chi/chi/v5` | Plus `go-chi/httprate` for rate limiting |
+| API contract | `oapi-codegen/oapi-codegen` | Generates chi handler interfaces and Go types from `api/openapi.yaml` |
+| Postgres driver | `jackc/pgx/v5` with `pgxpool` | The de facto standard driver |
+| Queries | `sqlc-dev/sqlc` | Generates type-safe Go from SQL; no ORM |
+| Migrations | `pressly/goose/v3` | Embedded in `internal/store/migration`; the server applies them on start unless `KAZE_AUTO_MIGRATE=false`, and `kaze migrate` runs them as a separate step |
+| Docker and Swarm | `moby/moby/client` and `moby/moby/api` | Official SDK. `docker/docker` is deprecated as of Docker v29 and gets no further updates |
+| Host metrics | `shirou/gopsutil/v4` | CPU, memory, disk, network, load |
+| PTY | `creack/pty` | Standard for spawning shells |
+| WebSocket | `coder/websocket` | Context-aware and actively maintained |
+| Multiplexing | `hashicorp/yamux` | Many streams over one connection |
+| Sessions | `alexedwards/scs/v2` with `pgxstore` | Server-side cookie sessions |
+| Password hashing | `golang.org/x/crypto/argon2` | argon2id |
+| Two-factor | `pquerna/otp` | TOTP |
+| IDs | `google/uuid` | UUIDv7, generated in Go |
+| Request validation | `getkin/kin-openapi` (`openapi3filter`) | Every request is checked against `api/openapi.yaml` before a handler runs. Rules the spec cannot express live in the feature packages |
+| CLI | `spf13/cobra` | `server`, `agent`, `migrate`, `user` subcommands |
+| Logging | `log/slog` | Standard library |
+| Config | `caarlos0/env/v11` | Environment variables into a struct. Chosen over Viper: Kaze has no config file and no flags that mirror settings |
+| Preview proxy | `net/http/httputil` | Standard library reverse proxy |
+| Integration tests | `testcontainers/testcontainers-go` | Real Postgres and Docker-in-Docker |
+| Test assertions | `stretchr/testify` | `assert` and `require` only |
+| Lint and security scans | `golangci-lint` v2, `govulncheck`, `gosec` | Config in `.golangci.yml`; the scanners and `oapi-codegen` are pinned in `go.tool.mod` |
+| Releases | `goreleaser` | Linux amd64 and arm64 binaries |
+| Compose file checks (optional) | `compose-spec/compose-go/v2` | Validate a file and detect `build:` sections before deploying |
+
+Other components:
+
+| Component | Role |
+|---|---|
+| Postgres 19 | The only data store |
+| Caddy | TLS for the dashboard; receives preview URLs; proxies both to Kaze |
+| `sslip.io` | Public wildcard DNS used for preview hostnames when no domain is configured |
+| Vite, React 19, Tailwind 4, shadcn/ui | The dashboard UI in `web/`. shadcn/ui uses the Base UI primitives, the `sera` style and Remix icons (preset `b2dJpEB0dd`). Packages are managed with npm |
+
+Why the Compose library is not embedded: Compose v5 ships an official Go SDK (`docker/compose/v5`), but it still depends on the deprecated `docker/docker` module, which conflicts with `moby/moby/client`. It also pulls in the Docker CLI, buildx and BuildKit, and it needs local access to files on the target server. Having the agent run `docker compose` avoids all three problems.
+
+## 4. Project layout
+
+```
+api/openapi.yaml   the API contract; Go types and handler interfaces are generated from it
+cmd/kaze/          the commands, one file each: server, migrate, user, genkey, version. No logic
+internal/
+  app/         the one place services are wired together (manual constructors); runs the server
+  config/      env config
+  api/         chi router, middleware, handlers; api/openapi is the generated code
+  identity/    users, passwords, TOTP, setup links, login throttling
+  secret/      AES-256-GCM sealing, random tokens and keys
+  access/      permission catalog, roles, groups, grants, the Can() check
+  audit/       audit log writer, reader and monthly partitions
+  store/       sqlc-generated code, queries/*.sql and migration/*.sql
+  testdb/      PostgreSQL in Docker for integration tests (build tag `integration`)
+  hub/         live agent sessions; implements Connector              (phase 3)
+  tunnel/      yamux over WebSocket, stream framing                   (phase 3)
+  agent/       agent runtime: Docker pipe, PTY, TCP dial, sampler     (phase 3)
+  docker/      Docker operations over the moby client                 (phase 2)
+  preview/     preview hostnames and the reverse proxy                (phase 5)
+  compose/     Compose projects: storage, versions, deploy            (phase 7)
+  metrics/     ingest, rollups, retention, live fan-out               (phase 6)
+  alerts/      rules, evaluation, delivery                            (phase 8)
+  terminal/    browser WebSocket to stream bridge                     (phase 4)
+  swarm/       cluster routing, Swarm resources, stacks               (phase 9)
+web/           React app (Vite, shadcn/ui), embedded with go:embed; screens start after phase 3
+deploy/        compose.dev.yaml (development database); later the reference Compose file and Caddyfile
+.github/       CI: tests, lint, security scans, Dependabot
+Makefile, .golangci.yml, .env.example, CLAUDE.md
+docs/PLAN.md
+```
+
+The layout is flat and by feature: one package per feature, no layers inside them. Packages are singular and lowercase. Interfaces are added only where a second implementation exists (the `Connector` in phase 2 is the first).
+
+## 5. Users, roles and permissions
+
+### The model
+
+- **Superadmin** is a flag on the user. A superadmin can do everything everywhere and cannot be locked out by editing a role. Only superadmins manage users, roles, permissions and server groups.
+- **Permissions** are a fixed list defined in code (the catalog below). Each one allows one kind of action on one kind of thing.
+- **Roles** are named sets of permissions, stored in the database. Superadmins create, edit, copy and delete them.
+- **Role assignments** give a user a role for one server group, or for all groups.
+- **Direct permissions** give a user a single permission for one group or for all groups, on top of their roles. They only add.
+- **Server groups** hold servers (for example `staging`, `production`). Every server belongs to exactly one group.
+
+A user's access to a server is everything their roles give for that server's group, plus their direct permissions for it. There are no deny rules.
+
+One function, `can(user, permission, server)`, is the only place this is decided. A chi middleware calls it on every route, including WebSocket and SSE upgrades.
+
+### Permission catalog
+
+| Area | Permission | Allows |
+|---|---|---|
+| Servers | `server.view` | See the server, its status and Docker information |
+| | `server.enroll` | Create enrollment tokens for the group |
+| | `server.edit` | Rename a server |
+| | `server.remove` | Remove a server and revoke its agent |
+| | `server.upgrade_agent` | Trigger an agent upgrade |
+| | `terminal.open` | Open a host terminal |
+| | `metrics.view` | See live and historical metrics |
+| Containers | `container.view` | List and inspect containers; live stats |
+| | `container.view_env` | See environment variables unhidden |
+| | `container.logs` | Read container logs |
+| | `container.create` | Create containers |
+| | `container.edit` | Edit and recreate a container |
+| | `container.start_stop` | Start, stop, restart, kill, pause and unpause |
+| | `container.remove` | Remove containers |
+| | `container.exec` | Open a shell inside a container |
+| | `container.publish_ports` | Create or edit a container with a port open to the internet |
+| Images | `image.view` | List and inspect images |
+| | `image.pull` | Pull and tag images |
+| | `image.remove` | Remove images |
+| Volumes | `volume.view` | List and inspect volumes |
+| | `volume.create` | Create volumes |
+| | `volume.remove` | Remove volumes |
+| Networks | `network.view` | List and inspect networks |
+| | `network.create` | Create networks; connect and disconnect containers |
+| | `network.remove` | Remove networks |
+| System | `system.prune` | Prune unused images, volumes, networks and build cache |
+| Registries | `registry.view` | See which private registries the group has |
+| | `registry.manage` | Add, change and remove registry logins |
+| Previews | `preview.view` | See open previews |
+| | `preview.create` | Open a preview URL for a container |
+| | `preview.remove` | Close a preview |
+| Compose | `compose.view` | List projects and their containers |
+| | `compose.view_file` | Read the stored Compose and `.env` files |
+| | `compose.deploy` | Save a new version, deploy, roll back, import |
+| | `compose.remove` | Take a project down and delete it |
+| Alerts | `alert.view` | See rules and past alerts |
+| | `alert.manage` | Create and change rules and delivery channels |
+| Audit | `audit.view` | Read audit entries for the group's servers |
+| Swarm | `swarm.view` | See clusters and nodes |
+| | `swarm.manage_nodes` | Promote, demote, drain, label and remove nodes |
+| | `swarm.manage_membership` | Init, join and leave |
+| | `swarm.join_tokens` | Read and rotate join tokens |
+| | `service.view` | List and inspect services and tasks |
+| | `service.logs` | Read service logs |
+| | `service.deploy` | Create, update, scale and roll back services |
+| | `service.remove` | Remove services |
+| | `stack.deploy` | Deploy and roll back stacks |
+| | `stack.remove` | Remove stacks |
+| | `secret.view` | List secrets and configs by name |
+| | `secret.manage` | Create and remove secrets and configs |
+
+### Starter roles
+
+These are seeded on first start and can be edited, copied or deleted like any other role.
+
+| Role | Contains |
+|---|---|
+| Viewer | Every `*.view` permission except `container.view_env` and `compose.view_file`, plus `container.logs`, `service.logs` and `metrics.view` |
+| Operator | Viewer, plus creating, editing, starting, stopping and removing containers; pulling and removing images; creating and removing volumes and networks; previews; Compose and stack deploys; `container.view_env` and `compose.view_file` |
+| Admin | Every permission in the catalog, including `terminal.open`, `container.exec`, `container.publish_ports`, `system.prune`, registry and server management, alerts and audit |
+
+## 6. Database schema
+
+All IDs are UUIDv7 unless noted. All tables have `created_at`; mutable ones have `updated_at`.
+
+### Identity and access
+
+| Table | Columns | Notes |
+|---|---|---|
+| `users` | `id`, `email` (citext, unique), `name`, `password_hash`, `is_superadmin`, `totp_secret_enc`, `totp_confirmed_at`, `totp_last_step`, `session_epoch`, `disabled_at` | A user cannot log in until a password and TOTP are set. `totp_last_step` stops a code being used twice. Raising `session_epoch` ends all of the user's sessions |
+| `setup_links` | `id`, `user_id`, `token_hash`, `totp_secret_enc`, `created_by`, `expires_at`, `used_at` | One-time link to set a password and enrol TOTP; 24 hour expiry. Also used for resets |
+| `sessions` | `token` (pk), `data`, `expiry` | The `scs` pgxstore table |
+| `server_groups` | `id`, `name` (unique), `description` | |
+| `roles` | `id`, `name` (unique), `description`, `is_starter` | |
+| `role_permissions` | `role_id`, `permission` | Primary key is both columns |
+| `role_assignments` | `id`, `user_id`, `role_id`, `group_id` (nullable) | A null `group_id` means all groups |
+| `user_permissions` | `id`, `user_id`, `permission`, `group_id` (nullable) | Direct, add-only grants |
+
+### Servers and agents
+
+| Table | Columns | Notes |
+|---|---|---|
+| `servers` | `id`, `group_id`, `name`, `hostname`, `os`, `arch`, `kernel`, `agent_version`, `docker_version`, `is_kaze_host`, `cluster_id` (nullable), `swarm_node_id` (nullable), `swarm_role` (nullable), `last_seen_at` | Online status is in memory; `last_seen_at` is for display |
+| `enrollment_tokens` | `id`, `token_hash`, `group_id`, `server_name`, `created_by`, `expires_at`, `used_at` | Single use, 1 hour expiry |
+| `agent_credentials` | `server_id` (pk), `token_hash`, `rotated_at`, `revoked_at` | SHA-256 of a random 32-byte token |
+| `registries` | `id`, `group_id`, `name`, `url`, `username`, `password_enc` | For private image pulls |
+
+### Previews and projects
+
+| Table | Columns | Notes |
+|---|---|---|
+| `previews` | `id`, `server_id`, `container_id`, `container_name`, `port`, `name` (unique, 16 random characters), `created_by` | The row is deleted when the preview is closed. The container name lets a preview survive "edit and recreate" |
+| `projects` | `id`, `kind` (`compose` or `stack`), `server_id` (nullable), `cluster_id` (nullable), `name`, `current_version_id` | A Compose project belongs to a server; a stack belongs to a cluster |
+| `project_versions` | `id`, `project_id`, `version`, `compose_enc`, `env_enc`, `created_by`, `deployed_at` | The last 20 versions are kept |
+
+### Audit
+
+| Table | Columns | Notes |
+|---|---|---|
+| `audit_log` | `id` (bigint identity), `at`, `user_id`, `ip`, `action`, `server_id`, `target`, `detail` (jsonb), `result` (`ok`, `denied`, `error`) | Append only; partitioned by month; partitions older than 1 year are dropped |
+| `terminal_sessions` | `id`, `user_id`, `server_id`, `kind` (`host` or `exec`), `container_id`, `client_ip`, `started_at`, `ended_at` | Who had a shell, where and when. Content is not recorded |
+
+### Metrics
+
+| Table | Columns | Retention |
+|---|---|---|
+| `metric_host` | `server_id`, `at`, `cpu_pct`, `load1`, `load5`, `load15`, `mem_used`, `mem_total`, `swap_used`, `swap_total` | 24 hours |
+| `metric_disk` | `server_id`, `at`, `mount`, `used`, `total` | 24 hours |
+| `metric_net` | `server_id`, `at`, `iface`, `rx_bps`, `tx_bps` | 24 hours |
+| `metric_host_1m`, `metric_disk_1m`, `metric_net_1m` | Same keys, with average and maximum per minute | 14 days |
+| `metric_host_1h`, `metric_disk_1h`, `metric_net_1h` | Same keys, with average and maximum per hour | 1 year |
+
+- Raw and 1-minute tables are range-partitioned by day on `at`. A background job creates tomorrow's partition and drops expired ones, so there is no extension to install.
+- At 50 servers this is roughly 7 million raw rows a day across the three tables, all dropped after 24 hours.
+
+### Added in later phases
+
+| Phase | Tables |
+|---|---|
+| 8 (alerts) | `alert_rules`, `alert_channels`, `alert_events` |
+| 9 (Swarm) | `clusters` (`id`, `group_id`, `swarm_cluster_id`, `name`) |
+
+## 7. Agent protocol
+
+### Enrollment
+
+1. A user with `server.enroll` creates an enrollment token for a group and a server name. The token is shown once, expires in 1 hour and works once.
+2. On the target server: `kaze agent enroll --server https://kaze.example.com --token <token>`.
+3. The agent posts the token and host facts to `/api/v1/agent/enroll`. The server creates the `servers` row, generates a 32-byte credential, stores its SHA-256 and returns the server ID and credential.
+4. The agent writes them to `/etc/kaze/agent.json` (mode 0600, root).
+5. `kaze agent install` writes and enables a systemd unit.
+
+### Connection
+
+- The agent opens `wss://<server>/api/v1/agent/connect` with `Authorization: Bearer <credential>`, plus its agent version and protocol version.
+- The server checks the credential and protocol version, upgrades to WebSocket and wraps the connection in a yamux session. Either side can then open streams.
+- One session per server. A new connection from the same server replaces the old one.
+- The server marks the server offline the moment the session closes. yamux keepalives detect dead connections.
+- The agent reconnects with exponential backoff and jitter, from 1 second up to a 60 second cap.
+- An incompatible protocol version is rejected with a clear error, and the server is shown as "agent needs upgrade".
+
+### Streams
+
+Every stream starts with a 1-byte type and a length-prefixed JSON header.
+
+| Type | Header | Body |
+|---|---|---|
+| `docker` | none | Raw bytes, copied both ways to the Docker socket |
+| `terminal` | `cols`, `rows` | Frames: `data`, `resize`, `exit` (1-byte kind, 4-byte length, payload) |
+| `tcp` | `container_id`, `port` | Raw bytes, copied both ways to that container's port |
+| `command` | `name` (from the allowlist), typed arguments, `project` | Stdin carries the files; frames back: `stdout`, `stderr`, `exit` |
+| `metrics` | host facts on first open | Newline-delimited JSON samples |
+
+Rules for specific streams:
+
+- **`tcp`:** the agent looks up the container's address from Docker itself and connects only to that. It will not connect to arbitrary hosts or ports.
+- **`command`:** the allowlist starts with `compose_up`, `compose_down`, `compose_pull` and `compose_ps`; phase 9 adds `stack_deploy` and `stack_rm`. The agent builds the argument list from typed fields and never runs a string from the server through a shell.
+
+### Agent settings
+
+| Setting | Default | Purpose |
+|---|---|---|
+| `shell_user` | `root` | The user the host terminal runs as |
+| `no_terminal` | off | Disables the terminal stream on this host |
+| `ca_file` | system roots | A private CA for verifying the control plane |
+| Projects directory | `/var/lib/kaze/projects` | Where Compose files are written before running |
+
+### Other behaviour
+
+- The agent runs as root, because it needs the Docker socket and has to spawn shells.
+- While disconnected it keeps the last 10 minutes of samples in memory and sends them on reconnect.
+- **Upgrades (phase 8):** the server sends an upgrade request with a version and SHA-256. The agent downloads the binary from the control plane, verifies the checksum, replaces itself and restarts through systemd. Until then, upgrades are manual.
+
+## 8. HTTP API
+
+Everything is under `/api/v1`. Conventions:
+
+- `api/openapi.yaml` is the source of truth for JSON endpoints. Handler interfaces and types are generated from it, and the TypeScript client for the UI is generated from the same file.
+- Streaming endpoints (WebSocket and server-sent events) are written by hand and documented in the spec as plain descriptions.
+- JSON errors use RFC 9457 problem details.
+- Cookie session auth for browsers; bearer credential for agents.
+- WebSocket for two-way streams (terminal, exec). Server-sent events for one-way streams (logs, stats, events, pull progress, live metrics).
+- List and action endpoints return Kaze-defined types. Inspect endpoints pass Docker's JSON through, with environment variables hidden unless the user has `container.view_env`.
+
+### Auth and access
+
+| Method and path | Purpose |
+|---|---|
+| `POST /auth/login` | Step 1: email and password |
+| `POST /auth/login/totp` | Step 2: the 6-digit code; starts the session |
+| `POST /auth/logout` | End the session |
+| `GET /auth/me` | Current user and their effective permissions per group |
+| `GET, POST /auth/setup/{token}` | Open a setup link; set a password and enrol TOTP |
+| `POST /auth/password` | Change own password |
+| `GET, POST /users`; `GET, PATCH, DELETE /users/{id}` | Superadmin only |
+| `POST /users/{id}/setup-link` | Issue a setup or reset link; superadmin only |
+| `GET /permissions` | The permission catalog |
+| `GET, POST /roles`; `GET, PATCH, DELETE /roles/{id}` | Superadmin only for writes |
+| `GET, PUT /users/{id}/access` | A user's role assignments and direct permissions; superadmin only |
+| `GET, POST /groups`; `GET, PATCH, DELETE /groups/{id}` | Superadmin only for writes |
+| `GET /audit` | Filter by user, server, action and time |
+
+### Servers and agents
+
+| Method and path | Purpose |
+|---|---|
+| `GET /servers`; `GET, PATCH, DELETE /servers/{id}` | Only servers the user can see |
+| `POST /groups/{id}/enrollment-tokens` | Create an enrollment token |
+| `POST /servers/{id}/rotate-credential` | Revoke and reissue the agent credential |
+| `POST /servers/{id}/upgrade-agent` | Phase 8 |
+| `GET /servers/{id}/terminal` | WebSocket host terminal |
+| `POST /agent/enroll`, `GET /agent/connect`, `GET /agent/binary` | Agent only |
+
+### Docker, per server
+
+All under `/servers/{id}/docker`.
+
+| Resource | Endpoints |
+|---|---|
+| System | `GET /info`, `GET /version`, `GET /df`, `GET /events` (SSE), `POST /prune` |
+| Containers | `GET, POST /containers`; `GET, DELETE /containers/{cid}`; `POST /containers/{cid}/{start,stop,restart,kill,pause,unpause,rename}`; `POST /containers/{cid}/recreate` (edit and recreate); `GET /containers/{cid}/logs` (SSE); `GET /containers/{cid}/stats` (SSE); `GET /containers/{cid}/top`; `GET /containers/{cid}/exec` (WebSocket) |
+| Images | `GET /images`; `POST /images/pull` (SSE progress); `GET, DELETE /images/{iid}`; `POST /images/{iid}/tag`; `POST /images/prune` |
+| Volumes | `GET, POST /volumes`; `GET, DELETE /volumes/{name}`; `POST /volumes/prune` |
+| Networks | `GET, POST /networks`; `GET, DELETE /networks/{nid}`; `POST /networks/{nid}/{connect,disconnect}`; `POST /networks/prune` |
+
+Across servers:
+
+| Method and path | Purpose |
+|---|---|
+| `GET /ports` | Every port published to the internet, on every server the user can see |
+| `GET, POST /groups/{id}/registries`; `PATCH, DELETE /registries/{rid}` | Private registry logins |
+
+### Previews
+
+| Method and path | Purpose |
+|---|---|
+| `GET /previews` | Every open preview the user can see |
+| `POST /servers/{id}/previews` | Open a preview for a container and port; returns the URL |
+| `DELETE /previews/{pid}` | Close a preview |
+
+Preview traffic itself is not under `/api/v1`. Any request whose hostname falls under the preview domain goes to the preview proxy.
+
+### Compose projects
+
+All under `/servers/{id}/compose`.
+
+| Method and path | Purpose |
+|---|---|
+| `GET /` | List projects, including ones started by hand (marked read-only) |
+| `GET, DELETE /{name}` | Project detail; take down and delete |
+| `PUT /{name}` | Save a new version and deploy it (SSE output) |
+| `GET /{name}/versions`; `GET /{name}/versions/{n}` | Version history and file contents |
+| `POST /{name}/rollback` | Redeploy an earlier version |
+| `POST /{name}/{down,pull,restart}` | Project actions |
+| `POST /{name}/import` | Give Kaze the file for a hand-started project |
+
+### Metrics, alerts and health
+
+| Method and path | Purpose |
+|---|---|
+| `GET /servers/{id}/metrics?from=&to=&step=` | History; picks the raw, 1-minute or 1-hour table from the range |
+| `GET /servers/{id}/metrics/live` | SSE, one event per sample |
+| `GET /metrics/overview` | Latest sample for every visible server |
+| `/alert-rules`, `/alert-channels`, `/alert-events` | Phase 8 |
+| `GET /healthz`, `GET /readyz` | Liveness and readiness; no auth |
+
+Swarm endpoints are listed in [section 13](#13-swarm).
+
+## 9. Docker features
+
+### In scope
+
+Containers, images, volumes, networks, system information, events, logs, stats, exec, pruning and private registries: everything in the per-server table above.
+
+### Left out
+
+- Building images. Kaze pulls images built elsewhere.
+- Copying files in and out of containers.
+- Docker plugins.
+
+### Edit and recreate
+
+Docker cannot change most settings on an existing container, so editing means recreating it.
+
+1. Kaze reads the container's full configuration.
+2. The user changes ports, environment variables, volumes, the image version or the restart policy.
+3. Kaze shows what will change. If the container has data outside a volume, it warns that the data will be lost.
+4. Kaze pulls the image if needed, stops and renames the old container, creates and starts the new one, then removes the old one. If the new one fails to start, the old one is put back.
+
+This also covers "update to a newer image".
+
+### Public ports
+
+- A public port is Docker's own port mapping, for example container port 3306 on host port 3306. You connect to `server-ip:3306`.
+- Adding or changing a port on an existing container goes through edit and recreate.
+- Publishing a port needs the `container.publish_ports` permission, separate from creating a container.
+- Kaze warns when a port is opened to all addresses, and `GET /ports` backs one page that lists every public port on every server.
+- Kaze does not restrict which IP addresses can connect. A database opened this way is visible to the whole internet and needs a strong password.
+
+### Kaze's own containers
+
+Kaze's own host is a normal server in the dashboard. Kaze warns before stopping, recreating or removing its own containers or its Postgres.
+
+## 10. Preview URLs
+
+A preview URL lets anyone with the link open a web app running in a container, without publishing a port.
+
+### How a request flows
+
+```
+Visitor ──HTTP──▶ Caddy ──▶ Kaze preview proxy ──tcp stream──▶ agent ──▶ container port
+```
+
+1. A user with `preview.create` picks a container and a port.
+2. Kaze generates a 16-character random name and returns `http://<name>.<preview domain>`.
+3. A visitor opens the URL. DNS resolves it to the Kaze server, and Caddy passes it to Kaze.
+4. Kaze sees the hostname is under the preview domain, looks up the name, and opens a `tcp` stream to that server's agent.
+5. The agent connects to the container's port, and the request and response flow through.
+
+### The preview domain
+
+One setting, `KAZE_PREVIEW_DOMAIN`, controls the hostnames.
+
+| Setup | Value | Example URL | Protocol |
+|---|---|---|---|
+| Zero setup (default) | `<kaze-server-ip>.sslip.io` | `http://k3f9x2ab7q1m8z4w.203.0.113.10.sslip.io` | HTTP |
+| Own domain | `preview.example.com`, with a wildcard DNS record pointing at the Kaze server | `https://k3f9x2ab7q1m8z4w.preview.example.com` | HTTPS |
+
+`sslip.io` is a public DNS service that resolves any hostname containing an IP address to that address, so no DNS setup is needed. With your own domain, Caddy issues a certificate for each preview hostname the first time it is used, after asking Kaze whether that name is a real open preview.
+
+Caddy configuration for the default setup:
+
+```
+kaze.example.com {
+    reverse_proxy kaze:8080
+}
+
+http://*.203.0.113.10.sslip.io {
+    reverse_proxy kaze:8080
+}
+```
+
+### Rules
+
+- **Access:** anyone with the link can open it. The random name is the only protection.
+- **Lifetime:** no expiry. A preview stays open until someone closes it. One page lists every open preview.
+- **Traffic:** HTTP and WebSockets only. Databases and other protocols use public ports ([section 9](#9-docker-features)).
+- **Targets:** ordinary containers on a network the host can reach. Swarm services are added in phase 9, and only for services that publish a port.
+- **Recreated containers:** a preview follows its container by name, so it keeps working after edit and recreate.
+- **Stopped containers:** the URL shows a plain "not running" page and the preview stays listed.
+- **Not for production:** all preview traffic passes through the Kaze server.
+- **Isolation:** preview hostnames are never under the dashboard's hostname, and the session cookie is host-only, so a previewed app cannot read a Kaze login.
+
+## 11. Compose projects
+
+- **Storage:** Kaze stores each project's Compose file and `.env` file in Postgres, encrypted, and keeps the last 20 versions.
+- **Deploy:** Kaze sends the files to the agent over a `command` stream. The agent writes them to `/var/lib/kaze/projects/<name>/` and runs `docker compose up -d`. Output streams back to the browser.
+- **Rollback:** redeploys an earlier stored version.
+- **Status:** Kaze lists a project's containers server-side by the `com.docker.compose.project` label, so status does not need the CLI.
+- **Hand-started projects:** projects found by label that Kaze has no file for are shown read-only. Importing their file makes them manageable.
+- **Builds:** files with a `build:` section are refused, because builds are out of scope.
+- **Relative paths:** bind mounts with relative paths resolve under the project directory on the server.
+- **Git:** there is no deploy-from-Git. Files are pasted or edited in the dashboard.
+- **Requirement:** the `docker compose` plugin must be installed on the server. The agent reports whether it is.
+
+## 12. Monitoring and alerts
+
+### Monitoring (phase 6)
+
+- **Sampling:** the agent samples every 5 seconds with gopsutil: CPU percent, load, memory, swap, per-mount disk use and per-interface network rates.
+- **Live view:** the server keeps the latest samples in memory and fans them out to SSE subscribers. Live graphs do not read the database.
+- **Storage:** every sample is written to the raw tables in batches. A rollup job computes 1-minute and 1-hour averages and maximums.
+- **Retention:** raw data is dropped after 24 hours, 1-minute data after 14 days and 1-hour data after 1 year. All three are config values.
+- **Container stats:** streamed live from Docker's stats endpoint on request, not stored.
+
+### Alerts (phase 8)
+
+- **Rules:** server offline, and CPU, memory and disk above a threshold for a set time.
+- **Scope:** a rule applies to a server, a group or all servers.
+- **Delivery:** webhook first, which covers Slack, Discord and Telegram. Email second, which adds SMTP settings.
+- **Behaviour:** one notification when a rule starts firing and one when it recovers.
+
+## 13. Swarm
+
+Swarm is the last phase and is not needed early. The design is recorded here and will be detailed when the phase starts.
+
+- **Cluster detection:** when an agent connects, the server reads `docker info`. If the node is in a swarm, the server finds or creates the cluster for that Swarm cluster ID and links the server to it. Existing swarms are adopted this way, with no import step.
+- **Group rule:** a cluster belongs to one server group, taken from its first server. Servers in a cluster must be in that group.
+- **Routing:** Swarm API calls only work on managers. Cluster requests go to any online manager's agent, and fail over to the next manager on a connection error.
+- **Agents on every node:** managers and workers both run an agent. Nodes without one are shown as "not enrolled".
+- **Exec into a task:** the server maps the task's node to a server and opens the exec on that server's agent.
+- **Stacks:** deployed by the agent running `docker stack deploy`, stored and versioned exactly like Compose projects. Stacks deployed outside Kaze are read-only until imported.
+- **Join tokens and the unlock key:** fetched from a manager on demand, audited and never stored.
+- **Previews:** only for services that publish a port.
+
+Endpoints, all under `/clusters/{id}`:
+
+| Resource | Endpoints |
+|---|---|
+| Cluster | `GET /clusters`, `GET /clusters/{id}`, `PATCH /clusters/{id}` (rename) |
+| Nodes | `GET /nodes`; `GET, PATCH, DELETE /nodes/{nid}` |
+| Services | `GET, POST /services`; `GET, PATCH, DELETE /services/{sid}`; `POST /services/{sid}/{scale,rollback}`; `GET /services/{sid}/logs` (SSE); `GET /services/{sid}/tasks` |
+| Tasks | `GET /tasks`; `GET /tasks/{tid}`; `GET /tasks/{tid}/exec` (WebSocket) |
+| Secrets and configs | `GET, POST /secrets`; `DELETE /secrets/{sid}`; `GET, POST /configs`; `GET, DELETE /configs/{cid}` |
+| Stacks | `GET /stacks`; `GET, PUT, DELETE /stacks/{name}`; `POST /stacks/{name}/{rollback,import}` |
+| Join tokens | `GET /join-tokens`; `POST /join-tokens/rotate` |
+| Membership | `POST /servers/{id}/docker/swarm/{init,join,leave}` |
+
+## 14. Security requirements
+
+Docker socket access is root-equivalent, so Kaze holds root on every enrolled server. A compromised control plane, or a compromised superadmin account, means every managed server is compromised. These apply from phase 1:
+
+- **Dashboard transport:** the dashboard and the agent connection are HTTPS only. Plain HTTP is accepted only for preview hostnames.
+- **Two-factor:** TOTP is required for every user. There is no way to log in with a password alone.
+- **Setup and reset:** new users and resets go through a one-time setup link that expires in 24 hours. A lost superadmin account is recovered with `kaze user reset` on the Kaze server.
+- **Passwords:** argon2id, a minimum length, and login rate limiting by IP and by account.
+- **Sessions:** the cookie is `__Host-kaze_session`: `HttpOnly`, `Secure`, `SameSite=Strict` and host-only (on `http://localhost` in development it is `kaze_session` without `Secure`). Only a hash of the token is stored. Sessions end after 12 hours idle or 7 days in total, and at once when the user is disabled, deleted or changes their password. Cross-site requests are refused by Go's `http.CrossOriginProtection` (`Sec-Fetch-Site` and `Origin`).
+- **Rate limits:** 600 requests a minute per address for the API, 20 a minute per address for the endpoints that take a password, a code or a setup token, and 5 failed logins per account in 15 minutes.
+- **Browser headers:** every response sets a deny-all Content-Security-Policy, `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store`, and HSTS when served over HTTPS.
+- **Logs:** the request log and the audit log record the route as written in the spec, never the real path, so setup tokens are not logged. Emails, passwords, tokens and the database address are never logged.
+- **WebSockets and SSE:** every upgrade checks the `Origin` header and the user's permission for that server.
+- **Proxy headers:** Kaze trusts `X-Forwarded-For` only from Caddy, so audit entries and rate limits see the real client address.
+- **Agent credentials:** random 32 bytes, stored only as a hash, revocable and rotatable per server.
+- **Stored secrets:** registry passwords, TOTP secrets and Compose files are encrypted with AES-256-GCM using a key from the environment (`KAZE_SECRET_KEY`), not kept in the database.
+- **Audit:** every change, every request refused for lack of permission, every failed login, every preview opened or closed and every terminal or exec session is written to `audit_log`. Requests from nobody at all (a 401 before login) are only in the request log: writing them to the audit log would let anyone on the internet fill it.
+- **Agent limits:** `command` streams use a fixed allowlist with typed arguments; `tcp` streams reach container ports only.
+- **Bootstrap:** the first superadmin is created with a CLI command on the Kaze server, so there is no unauthenticated setup page.
+
+## 15. Testing
+
+| Layer | Approach |
+|---|---|
+| Permissions | Table-driven tests of `can()` across roles, direct permissions, group scope and all-groups scope; a test that every route declares a permission |
+| Auth | Login, TOTP, setup links, session expiry and rate limiting |
+| Tunnel framing | Unit tests for the stream header and frame codecs |
+| Store | sqlc queries against a real Postgres 19 started by testcontainers |
+| Tunnel | In-process server and agent over an `httptest` server: all five stream types, reconnect, session replacement |
+| Docker | Integration tests against a real Docker daemon, including edit-and-recreate with rollback |
+| Previews | A test web server in a container, reached through the proxy and tunnel, including WebSockets |
+| Compose | Deploy, redeploy, rollback and import against Docker-in-Docker |
+| API | `httptest` with the real router and database, and a fake `Connector`; responses checked against the OpenAPI spec |
+| End to end | A Compose file that starts Postgres, Caddy, the server and two Docker-in-Docker hosts with agents |
+
+Tests that need PostgreSQL carry the build tag `integration` and get their own database from `internal/testdb`, so they run in parallel. `make test` runs the unit tests only; `make test-integration` runs everything.
+
+CI (GitHub Actions, `.github/workflows/`): `go mod tidy` and generated code are up to date, `go vet`, `golangci-lint`, `go test -race -tags=integration`, `govulncheck`, `gosec`, and lint and build of `web/`.
+
+## 16. Deployment
+
+### Control plane
+
+- Shipped as a container image and as a single static binary.
+- Reference setup in `deploy/`: a Compose file with Postgres 19, Kaze and Caddy, plus a Caddyfile.
+- Needs one domain name for the dashboard, pointed at the Kaze server.
+- Migrations run on start; `kaze migrate` runs them separately.
+- First user: `kaze user create --superadmin` prints a setup link.
+- Kaze's own host is enrolled with an agent like any other server.
+
+| Setting | Purpose | Default |
+|---|---|---|
+| `KAZE_DATABASE_URL` | Postgres connection | required |
+| `KAZE_LISTEN_ADDR` | Address Kaze listens on behind Caddy. The default is this machine only; in a container set `:8080` and publish the port to Caddy only | `127.0.0.1:8080` |
+| `KAZE_PUBLIC_URL` | The dashboard's HTTPS address | required |
+| `KAZE_SECRET_KEY` | Key for encrypting stored secrets | required |
+| `KAZE_PREVIEW_DOMAIN` | Domain for preview hostnames | `<server-ip>.sslip.io` |
+| `KAZE_SESSION_IDLE`, `KAZE_SESSION_MAX` | Session limits | 12 hours, 7 days |
+| `KAZE_SETUP_LINK_TTL` | How long a setup link works | 24 hours |
+| `KAZE_TRUSTED_PROXIES` | Addresses or CIDR ranges of Caddy; `X-Forwarded-For` is believed only from these | none |
+| `KAZE_AUTO_MIGRATE` | Apply migrations when the server starts | `true` |
+| `KAZE_DB_MAX_CONNS` | Size of the Postgres connection pool | 10 |
+| `KAZE_LOG_FORMAT`, `KAZE_LOG_LEVEL` | `json` or `text`; `debug`, `info`, `warn`, `error`. Logs go to stderr | `json`, `info` |
+| `KAZE_TERMINAL_IDLE` | Terminal idle timeout | 30 minutes |
+| `KAZE_AUDIT_RETENTION` | Audit log retention | 1 year |
+| `KAZE_METRICS_RAW`, `KAZE_METRICS_1M`, `KAZE_METRICS_1H` | Metrics retention | 24 hours, 14 days, 1 year |
+
+### Backups
+
+Kaze has no built-in backup. The documentation will cover a scheduled `pg_dump` and safe storage of `KAZE_SECRET_KEY`. Losing the key means stored registry passwords, Compose files and TOTP enrolments cannot be decrypted.
+
+### Agents
+
+- A native binary with a systemd unit, for Linux amd64 and arm64.
+- Install is three commands: download the binary, `kaze agent enroll`, `kaze agent install`. The dashboard shows them ready to copy when an enrollment token is created.
+- The server and agent must speak a compatible protocol version; the server reports agents that need upgrading.
+
+### Local development
+
+- `cp .env.example .env`, put the output of `kaze genkey` in `KAZE_SECRET_KEY`, then `make dev-db` (PostgreSQL 19 on port 54320) and `make run`.
+- `make help` lists the targets: `build`, `generate`, `lint`, `fmt`, `test`, `test-integration`, `audit`.
+- From phase 2: the direct-socket connector, so no agent is needed in development.
+- The UI: `npm run dev` in `web/`.
+
+## 17. Phases
+
+Each phase ends with something usable. Phases 1 to 3 are backend only. The React UI starts after phase 3 and grows alongside every later phase.
+
+### Phase 1: foundations
+
+**Status: built** (December 2026). Unit and integration tests pass with the race detector, lint and both security scanners are clean, and the flow below was run by hand against PostgreSQL 19.
+
+- Project layout, config, logging, graceful shutdown.
+- Postgres pool, goose migrations, sqlc and `oapi-codegen` pipelines.
+- Users, sessions, password login, TOTP, setup links, `kaze user create` and `kaze user reset`.
+- Permission catalog, roles, role assignments, direct permissions, starter roles, the `can` function and its middleware.
+- Server groups.
+- Audit log writer.
+- CI pipeline.
+
+Done when: a superadmin can log in with two-factor, create users, groups and roles, assign access, and every request is permission-checked and audited.
+
+### Phase 2: Docker
+
+- `Connector` interface with the direct-socket implementation for development.
+- Containers, images, volumes, networks and system endpoints.
+- SSE streams for logs, stats, events and pull progress.
+- Container exec over WebSocket.
+- Edit and recreate.
+- Public ports: the permission, the warning and the ports list.
+- Private registries.
+
+Done when: every endpoint in the per-server Docker table works against a local Docker daemon.
+
+### Phase 3: agent and tunnel
+
+- Enrollment tokens and the enroll endpoint.
+- WebSocket and yamux tunnel with the `docker` stream.
+- Hub of live sessions; `Connector` implementation over the tunnel.
+- Agent reconnect, online status, credential rotation.
+- `kaze agent enroll` and `kaze agent install`; goreleaser builds.
+- Reference deployment: Compose file, Caddyfile, Kaze's own host enrolled.
+
+Done when: all of phase 2 works against a remote server through its agent.
+
+**The React UI starts here.** First screens: login with two-factor, servers, containers, logs and exec.
+
+### Phase 4: host terminal
+
+- `terminal` stream with PTY spawn, resize and exit.
+- Browser WebSocket bridge, 30 minute idle timeout.
+- `terminal.open` permission, `shell_user` and `no_terminal` settings, `terminal_sessions` records.
+
+Done when: a user with `terminal.open` gets a shell on a remote server, and a user without it is refused.
+
+### Phase 5: preview URLs
+
+- `tcp` stream on the agent.
+- Preview names, the `previews` table and the three endpoints.
+- Host-based routing and the reverse proxy, including WebSockets.
+- `sslip.io` default and the own-domain HTTPS mode.
+- The open-previews list.
+
+Done when: a web app in a container on a remote server opens from a random URL in a browser with no login.
+
+### Phase 6: monitoring
+
+- Agent sampler and the `metrics` stream, with buffering while disconnected.
+- Partitioned tables, batch ingest, rollups and retention jobs.
+- History, live and overview endpoints.
+
+Done when: live and historical CPU, memory, disk and network data is available for every online server.
+
+### Phase 7: Compose projects
+
+- `command` stream with the Compose allowlist.
+- Project and version storage, encrypted.
+- Deploy, rollback, down, pull and restart.
+- Detection and import of hand-started projects.
+
+Done when: a Compose project can be created, changed, rolled back and removed from the dashboard on a remote server.
+
+### Phase 8: alerts, email and agent upgrades
+
+- Alert rules, evaluation and webhook delivery.
+- SMTP settings and email delivery.
+- Agent upgrade served by the control plane and triggered from the dashboard.
+
+Done when: an offline server or a full disk produces a notification, and an agent can be upgraded without logging in to its server.
+
+### Phase 9: Swarm
+
+- Cluster detection and manager routing with failover.
+- Nodes, services, tasks, secrets, configs and join tokens.
+- Swarm init, join and leave.
+- Stack deploy, rollback, remove and import.
+- Task exec routed to the right node; previews for services with a published port.
+
+Done when: every endpoint in the Swarm table works against a multi-node test swarm.
+
+## 18. To confirm during the build
+
+| Item | When |
+|---|---|
+| The exact minimum Docker Engine version the `moby/moby/client` SDK supports (planned: 25) | Start of phase 2 |
+| The remaining UI tooling: router, data fetching, charts, terminal widget (the build tool and component library are already chosen) | Start of the UI, after phase 3 |
+| Whether `sslip.io` is reliable enough as the default, or the default should require a domain | Phase 5 |
+| Whether sqlc and the other tools fully support Postgres 19, which was released on 2026-11-19 | Confirmed in phase 1: sqlc 1.31.1, pgx 5.13, goose 3.30 and testcontainers all work against `postgres:19` |
+| A human review of `internal/store/migration/00001_init.sql` (column types, indexes, the monthly audit partitions). It was written during the build and has only been tested on small data | Before the first real deployment |
+| Whether a superadmin who has not finished setup should count as "active" when Kaze refuses to remove the last superadmin (today it does; `kaze user reset` is the way out) | Before the first real deployment |
+
+## 19. Out of scope
+
+These were considered and left out. Each can be added later without undoing anything above.
+
+- Preview URLs served by a proxy on each managed server, for production traffic.
+- Public ports forwarded through the Kaze server, for servers behind a firewall.
+- Restricting public ports by IP address (firewall management).
+- Deploying Compose projects from a Git repository.
+- Building images, copying files in and out of containers, Docker plugins.
+- Single sign-on.
+- Stored per-container metrics history.
+- Recording terminal session content.
+- A highly available control plane (more than one instance).
+- Agentless SSH connections.
+- Kubernetes.
+- Windows and macOS as managed hosts.
