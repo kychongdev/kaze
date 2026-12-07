@@ -1,0 +1,207 @@
+package config
+
+import (
+	"bytes"
+	"encoding/base64"
+	"log/slog"
+	"maps"
+	"net/netip"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// These tests change environment variables, so they cannot run in parallel.
+
+var validKey = base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32))
+
+// setEnv gives every KAZE_ variable a known value: the required ones a valid
+// value, the optional ones empty, then applies the overrides.
+func setEnv(t *testing.T, overrides map[string]string) {
+	t.Helper()
+
+	env := map[string]string{
+		"KAZE_DATABASE_URL":    "postgres://kaze:pw@127.0.0.1:5432/kaze",
+		"KAZE_PUBLIC_URL":      "https://kaze.example.com",
+		"KAZE_SECRET_KEY":      validKey,
+		"KAZE_DB_MAX_CONNS":    "10",
+		"KAZE_AUTO_MIGRATE":    "true",
+		"KAZE_LISTEN_ADDR":     "127.0.0.1:8080",
+		"KAZE_SESSION_IDLE":    "12h",
+		"KAZE_SESSION_MAX":     "168h",
+		"KAZE_SETUP_LINK_TTL":  "24h",
+		"KAZE_AUDIT_RETENTION": "8760h",
+		"KAZE_TRUSTED_PROXIES": "",
+		"KAZE_LOG_FORMAT":      "json",
+		"KAZE_LOG_LEVEL":       "info",
+	}
+
+	maps.Copy(env, overrides)
+
+	for key, value := range env {
+		t.Setenv(key, value)
+	}
+}
+
+func TestLoad(t *testing.T) { //nolint:paralleltest // changes environment variables
+	setEnv(t, map[string]string{
+		"KAZE_TRUSTED_PROXIES": "10.0.0.7/8, 127.0.0.1",
+		"KAZE_LOG_FORMAT":      "text",
+		"KAZE_LOG_LEVEL":       "debug",
+		"KAZE_AUTO_MIGRATE":    "false",
+	})
+
+	cfg, err := Load()
+	require.NoError(t, err)
+
+	assert.Equal(t, "postgres://kaze:pw@127.0.0.1:5432/kaze", cfg.Database.URL)
+	assert.Equal(t, int32(10), cfg.Database.MaxConns)
+	assert.False(t, cfg.CanAutoMigrate)
+	assert.Equal(t, "127.0.0.1:8080", cfg.ListenAddr)
+	assert.Equal(t, "https://kaze.example.com", cfg.PublicURL.String())
+	assert.Equal(t, bytes.Repeat([]byte{7}, 32), cfg.SecretKey)
+	assert.Equal(t, 12*time.Hour, cfg.SessionIdle)
+	assert.Equal(t, 7*24*time.Hour, cfg.SessionMax)
+	assert.Equal(t, 24*time.Hour, cfg.SetupLinkTTL)
+	assert.Equal(t, 365*24*time.Hour, cfg.AuditRetention)
+	assert.Equal(t, LogFormatText, cfg.Log.Format)
+	assert.Equal(t, slog.LevelDebug, cfg.Log.Level)
+	assert.Equal(
+		t,
+		[]netip.Prefix{netip.MustParsePrefix("10.0.0.0/8"), netip.MustParsePrefix("127.0.0.1/32")},
+		cfg.TrustedProxies,
+	)
+}
+
+func TestLoad_Invalid(t *testing.T) { //nolint:paralleltest // changes environment variables
+	tests := []struct {
+		name      string
+		overrides map[string]string
+		// mentions is the variable the message must name, so the operator
+		// knows what to fix.
+		mentions string
+	}{
+		{name: "no database url", overrides: map[string]string{"KAZE_DATABASE_URL": ""}, mentions: "KAZE_DATABASE_URL"},
+		{name: "no public url", overrides: map[string]string{"KAZE_PUBLIC_URL": ""}, mentions: "KAZE_PUBLIC_URL"},
+		{name: "no secret key", overrides: map[string]string{"KAZE_SECRET_KEY": ""}, mentions: "KAZE_SECRET_KEY"},
+		{
+			name:      "public url without scheme",
+			overrides: map[string]string{"KAZE_PUBLIC_URL": "kaze.example.com"},
+			mentions:  "KAZE_PUBLIC_URL",
+		},
+		{
+			name:      "public url with another scheme",
+			overrides: map[string]string{"KAZE_PUBLIC_URL": "ftp://kaze.example.com"},
+			mentions:  "KAZE_PUBLIC_URL",
+		},
+		{
+			// Session cookies would travel in the clear.
+			name:      "plain http on a public host",
+			overrides: map[string]string{"KAZE_PUBLIC_URL": "http://kaze.example.com"},
+			mentions:  "https",
+		},
+		{
+			name:      "public url with a login",
+			overrides: map[string]string{"KAZE_PUBLIC_URL": "https://user:pw@kaze.example.com"},
+			mentions:  "KAZE_PUBLIC_URL",
+		},
+		{
+			name:      "public url with a query",
+			overrides: map[string]string{"KAZE_PUBLIC_URL": "https://kaze.example.com/?a=b"},
+			mentions:  "KAZE_PUBLIC_URL",
+		},
+		{
+			name:      "secret key is not base64",
+			overrides: map[string]string{"KAZE_SECRET_KEY": "not base64 at all!"},
+			mentions:  "KAZE_SECRET_KEY",
+		},
+		{
+			name:      "secret key is too short",
+			overrides: map[string]string{"KAZE_SECRET_KEY": base64.StdEncoding.EncodeToString([]byte("short"))},
+			mentions:  "KAZE_SECRET_KEY",
+		},
+		{
+			name:      "session max shorter than idle",
+			overrides: map[string]string{"KAZE_SESSION_IDLE": "12h", "KAZE_SESSION_MAX": "1h"},
+			mentions:  "KAZE_SESSION_MAX",
+		},
+		{name: "zero session idle", overrides: map[string]string{"KAZE_SESSION_IDLE": "0s"}, mentions: "KAZE_SESSION_IDLE"},
+		{name: "zero setup link ttl", overrides: map[string]string{"KAZE_SETUP_LINK_TTL": "0s"}, mentions: "KAZE_SETUP_LINK_TTL"},
+		{name: "audit retention too short", overrides: map[string]string{"KAZE_AUDIT_RETENTION": "1h"}, mentions: "KAZE_AUDIT_RETENTION"},
+		{name: "unknown log format", overrides: map[string]string{"KAZE_LOG_FORMAT": "xml"}, mentions: "KAZE_LOG_FORMAT"},
+		{name: "bad duration", overrides: map[string]string{"KAZE_SESSION_IDLE": "soon"}, mentions: "SessionIdle"},
+		{name: "bad proxy", overrides: map[string]string{"KAZE_TRUSTED_PROXIES": "10.0.0.1,proxy"}, mentions: "KAZE_TRUSTED_PROXIES"},
+		{name: "bad proxy range", overrides: map[string]string{"KAZE_TRUSTED_PROXIES": "10.0.0.0/99"}, mentions: "KAZE_TRUSTED_PROXIES"},
+		{name: "zero db connections", overrides: map[string]string{"KAZE_DB_MAX_CONNS": "0"}, mentions: "KAZE_DB_MAX_CONNS"},
+	}
+
+	for _, tt := range tests { //nolint:paralleltest // changes environment variables
+		t.Run(tt.name, func(t *testing.T) {
+			setEnv(t, tt.overrides)
+
+			_, err := Load()
+
+			require.ErrorIs(t, err, ErrInvalid)
+			assert.Contains(t, err.Error(), tt.mentions)
+		})
+	}
+}
+
+func TestLoad_ErrorsDoNotLeakSecrets(t *testing.T) { //nolint:paralleltest // changes environment variables
+	const (
+		password = "s3cr3t-db-password"
+		badKey   = "this-is-my-secret-key-but-not-base64!"
+	)
+
+	setEnv(t, map[string]string{
+		"KAZE_DATABASE_URL": "postgres://kaze:" + password + "@127.0.0.1:5432/kaze",
+		"KAZE_SECRET_KEY":   badKey,
+	})
+
+	_, err := Load()
+
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), password)
+	assert.NotContains(t, err.Error(), badKey)
+}
+
+func TestLoad_PublicURL(t *testing.T) { //nolint:paralleltest // changes environment variables
+	// Plain http is fine on this machine, for development.
+	local := []string{"http://localhost:8080", "http://127.0.0.1:8080", "http://kaze.localhost", "http://[::1]:8080"}
+
+	for _, raw := range local { //nolint:paralleltest // changes environment variables
+		t.Run(raw, func(t *testing.T) {
+			setEnv(t, map[string]string{"KAZE_PUBLIC_URL": raw})
+
+			cfg, err := Load()
+
+			require.NoError(t, err)
+			assert.Equal(t, raw, cfg.PublicURL.String())
+		})
+	}
+}
+
+func TestLoadDatabase(t *testing.T) { //nolint:paralleltest // changes environment variables
+	// Only the database settings are set: this is what `kaze migrate` gets.
+	setEnv(t, map[string]string{
+		"KAZE_PUBLIC_URL":   "",
+		"KAZE_SECRET_KEY":   "",
+		"KAZE_DB_MAX_CONNS": "4",
+	})
+
+	database, err := LoadDatabase()
+
+	require.NoError(t, err)
+	assert.Equal(t, "postgres://kaze:pw@127.0.0.1:5432/kaze", database.URL)
+	assert.Equal(t, int32(4), database.MaxConns)
+}
+
+func TestLoadDatabase_Invalid(t *testing.T) { //nolint:paralleltest // changes environment variables
+	setEnv(t, map[string]string{"KAZE_DATABASE_URL": ""})
+
+	_, err := LoadDatabase()
+
+	require.ErrorIs(t, err, ErrInvalid)
+}

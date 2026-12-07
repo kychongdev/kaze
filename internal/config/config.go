@@ -1,0 +1,276 @@
+// Package config loads Kaze's settings from environment variables.
+//
+// Every setting is an environment variable that starts with KAZE_, so the
+// same binary runs unchanged on a laptop, in a container and on a server.
+// Nothing is read from a file, and the values are never logged: two of them
+// (the database address and the secret key) are secrets.
+package config
+
+import (
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/netip"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/caarlos0/env/v11"
+
+	"github.com/kychongdev/kaze/internal/secret"
+)
+
+// Log formats accepted by KAZE_LOG_FORMAT.
+const (
+	LogFormatJSON = "json"
+	LogFormatText = "text"
+)
+
+const (
+	minAuditRetention = 24 * time.Hour
+	maxDBConns        = 1000
+)
+
+// ErrInvalid is returned when a setting is missing or has a value Kaze
+// cannot use. The wrapped message names the environment variable.
+var ErrInvalid = errors.New("config: invalid setting")
+
+// Config is everything `kaze server` and the user commands need to run.
+type Config struct {
+	Database Database
+	Log      Log
+	// CanAutoMigrate makes `kaze server` apply pending database migrations
+	// when it starts. Turn it off to run `kaze migrate` as its own step.
+	CanAutoMigrate bool
+	// ListenAddr is the address the HTTP server binds to.
+	ListenAddr string
+	// PublicURL is the address users open the dashboard at.
+	PublicURL *url.URL
+	// SecretKey is the 32-byte key that encrypts TOTP secrets at rest.
+	SecretKey []byte
+	// SessionIdle ends a session that was not used for this long.
+	SessionIdle time.Duration
+	// SessionMax ends a session this long after login, used or not.
+	SessionMax time.Duration
+	// SetupLinkTTL is how long a one-time setup link can be used.
+	SetupLinkTTL time.Duration
+	// AuditRetention is how long audit entries are kept.
+	AuditRetention time.Duration
+	// TrustedProxies lists the reverse proxies in front of Kaze. The
+	// X-Forwarded-For header is believed only on connections from them.
+	TrustedProxies []netip.Prefix
+}
+
+// Database holds the PostgreSQL settings. `kaze migrate` needs only these.
+type Database struct {
+	// URL is the PostgreSQL connection string. It contains the password.
+	URL string `env:"KAZE_DATABASE_URL,required,notEmpty"`
+	// MaxConns caps the connection pool.
+	MaxConns int32 `env:"KAZE_DB_MAX_CONNS" envDefault:"10"`
+}
+
+// Log holds the logging settings.
+type Log struct {
+	Format string     `env:"KAZE_LOG_FORMAT" envDefault:"json"`
+	Level  slog.Level `env:"KAZE_LOG_LEVEL"  envDefault:"info"`
+}
+
+// settings is the raw form of Config, as the environment gives it.
+type settings struct {
+	Database Database
+	Log      Log
+
+	CanAutoMigrate bool `env:"KAZE_AUTO_MIGRATE" envDefault:"true"`
+	// security: the default binds to this machine only. Kaze expects a
+	// reverse proxy that ends TLS in front of it; inside a container, set
+	// KAZE_LISTEN_ADDR=:8080 and publish the port to the proxy only.
+	ListenAddr     string        `env:"KAZE_LISTEN_ADDR"     envDefault:"127.0.0.1:8080"`
+	PublicURL      string        `env:"KAZE_PUBLIC_URL,required,notEmpty"`
+	SecretKey      string        `env:"KAZE_SECRET_KEY,required,notEmpty"`
+	SessionIdle    time.Duration `env:"KAZE_SESSION_IDLE"    envDefault:"12h"`
+	SessionMax     time.Duration `env:"KAZE_SESSION_MAX"     envDefault:"168h"`
+	SetupLinkTTL   time.Duration `env:"KAZE_SETUP_LINK_TTL"  envDefault:"24h"`
+	AuditRetention time.Duration `env:"KAZE_AUDIT_RETENTION" envDefault:"8760h"`
+	TrustedProxies []string      `env:"KAZE_TRUSTED_PROXIES" envSeparator:","`
+}
+
+// Load reads and checks every setting.
+func Load() (Config, error) {
+	var raw settings
+	if err := env.Parse(&raw); err != nil {
+		return Config{}, fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+
+	cfg := Config{
+		Database:       raw.Database,
+		Log:            raw.Log,
+		CanAutoMigrate: raw.CanAutoMigrate,
+		ListenAddr:     raw.ListenAddr,
+		SessionIdle:    raw.SessionIdle,
+		SessionMax:     raw.SessionMax,
+		SetupLinkTTL:   raw.SetupLinkTTL,
+		AuditRetention: raw.AuditRetention,
+	}
+
+	var err error
+
+	if cfg.PublicURL, err = parsePublicURL(raw.PublicURL); err != nil {
+		return Config{}, err
+	}
+
+	if cfg.SecretKey, err = parseSecretKey(raw.SecretKey); err != nil {
+		return Config{}, err
+	}
+
+	if cfg.TrustedProxies, err = parseProxies(raw.TrustedProxies); err != nil {
+		return Config{}, err
+	}
+
+	if err := cfg.validate(); err != nil {
+		return Config{}, err
+	}
+
+	return cfg, nil
+}
+
+// LoadDatabase reads only the database settings. `kaze migrate` uses it so a
+// migration step does not need the secret key or the public URL.
+func LoadDatabase() (Database, error) {
+	var database Database
+	if err := env.Parse(&database); err != nil {
+		return Database{}, fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+
+	if err := database.validate(); err != nil {
+		return Database{}, err
+	}
+
+	return database, nil
+}
+
+func (c Config) validate() error {
+	if err := c.Database.validate(); err != nil {
+		return err
+	}
+
+	if c.Log.Format != LogFormatJSON && c.Log.Format != LogFormatText {
+		return invalid("KAZE_LOG_FORMAT must be json or text")
+	}
+
+	if c.SessionIdle <= 0 {
+		return invalid("KAZE_SESSION_IDLE must be more than zero")
+	}
+
+	if c.SessionMax < c.SessionIdle {
+		return invalid("KAZE_SESSION_MAX must not be shorter than KAZE_SESSION_IDLE")
+	}
+
+	if c.SetupLinkTTL <= 0 {
+		return invalid("KAZE_SETUP_LINK_TTL must be more than zero")
+	}
+
+	if c.AuditRetention < minAuditRetention {
+		return invalid("KAZE_AUDIT_RETENTION must be at least 24h")
+	}
+
+	return nil
+}
+
+func (d Database) validate() error {
+	if d.MaxConns < 1 || d.MaxConns > maxDBConns {
+		return invalid("KAZE_DB_MAX_CONNS must be between 1 and 1000")
+	}
+
+	return nil
+}
+
+// parsePublicURL accepts an https address, or http for this machine only.
+func parsePublicURL(raw string) (*url.URL, error) {
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return nil, invalid("KAZE_PUBLIC_URL is not a url")
+	}
+
+	isHTTP := parsed.Scheme == "http"
+	isHTTPS := parsed.Scheme == "https"
+
+	if parsed.Host == "" || (!isHTTP && !isHTTPS) {
+		return nil, invalid("KAZE_PUBLIC_URL must start with https:// or http://")
+	}
+
+	// security: session cookies are only marked Secure on https. Plain http
+	// is allowed for local development and nowhere else.
+	if isHTTP && !isLoopbackHost(parsed.Hostname()) {
+		return nil, invalid("KAZE_PUBLIC_URL must use https unless the host is localhost")
+	}
+
+	if parsed.RawQuery != "" || parsed.Fragment != "" || parsed.User != nil {
+		return nil, invalid("KAZE_PUBLIC_URL must not contain a login, a query or a fragment")
+	}
+
+	return parsed, nil
+}
+
+func parseSecretKey(raw string) ([]byte, error) {
+	// The decode error is not kept: it could repeat part of the key.
+	key, err := base64.StdEncoding.DecodeString(strings.TrimSpace(raw))
+	if err != nil || len(key) != secret.KeySize {
+		return nil, invalid("KAZE_SECRET_KEY must be 32 random bytes in base64, as printed by `kaze genkey`")
+	}
+
+	return key, nil
+}
+
+func parseProxies(raw []string) ([]netip.Prefix, error) {
+	proxies := make([]netip.Prefix, 0, len(raw))
+
+	for _, item := range raw {
+		item = strings.TrimSpace(item)
+		if item == "" {
+			continue
+		}
+
+		prefix, err := parsePrefix(item)
+		if err != nil {
+			return nil, fmt.Errorf("%w: KAZE_TRUSTED_PROXIES: %q is not an address or a cidr range", ErrInvalid, item)
+		}
+
+		proxies = append(proxies, prefix)
+	}
+
+	return proxies, nil
+}
+
+// parsePrefix reads "10.0.0.0/8" as a range and "10.0.0.1" as one address.
+func parsePrefix(raw string) (netip.Prefix, error) {
+	if strings.Contains(raw, "/") {
+		prefix, err := netip.ParsePrefix(raw)
+		if err != nil {
+			return netip.Prefix{}, fmt.Errorf("parsing cidr range: %w", err)
+		}
+
+		return prefix.Masked(), nil
+	}
+
+	addr, err := netip.ParseAddr(raw)
+	if err != nil {
+		return netip.Prefix{}, fmt.Errorf("parsing address: %w", err)
+	}
+
+	return netip.PrefixFrom(addr, addr.BitLen()), nil
+}
+
+func isLoopbackHost(host string) bool {
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return true
+	}
+
+	addr, err := netip.ParseAddr(host)
+
+	return err == nil && addr.IsLoopback()
+}
+
+func invalid(message string) error {
+	return fmt.Errorf("%w: %s", ErrInvalid, message)
+}

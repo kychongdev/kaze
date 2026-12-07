@@ -1,0 +1,25 @@
+# Development database only. `make dev-db` starts it, `make dev-db-down`
+# deletes it. Do not use these credentials anywhere else.
+name: kaze-dev
+
+services:
+  postgres:
+    image: postgres:19
+    environment:
+      POSTGRES_USER: kaze
+      POSTGRES_PASSWORD: kaze-dev-only
+      POSTGRES_DB: kaze
+    ports:
+      # Bound to this machine only, on a port that does not clash with a
+      # PostgreSQL you may already run on 5432.
+      - "127.0.0.1:54320:5432"
+    volumes:
+      - kaze-dev-postgres:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kaze -d kaze"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  kaze-dev-postgres:

@@ -1,0 +1,146 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/kychongdev/kaze/internal/api"
+	"github.com/kychongdev/kaze/internal/store"
+)
+
+// HTTP server limits. Every one is set: a server without them can be tied
+// up by a client that sends or reads very slowly.
+//
+// writeTimeout covers the slowest normal request (a login runs argon2).
+// The terminal and log streams of later phases will need their own,
+// per-route deadlines.
+const (
+	readHeaderTimeout = 10 * time.Second
+	readTimeout       = 30 * time.Second
+	writeTimeout      = 60 * time.Second
+	idleTimeout       = 2 * time.Minute
+	maxHeaderBytes    = 64 << 10
+	shutdownTimeout   = 20 * time.Second
+)
+
+// Serve prepares the database and runs the HTTP server until ctx is
+// cancelled. It then stops taking new requests, lets running ones finish
+// and returns. A clean stop returns nil.
+func (a *App) Serve(ctx context.Context) error {
+	if err := a.prepare(ctx); err != nil {
+		return err
+	}
+
+	handler, err := api.New(
+		ctx,
+		api.Config{
+			PublicURL:      a.cfg.PublicURL,
+			SessionIdle:    a.cfg.SessionIdle,
+			SessionMax:     a.cfg.SessionMax,
+			TrustedProxies: a.cfg.TrustedProxies,
+		},
+		api.Deps{
+			Pool:     a.pool,
+			Identity: a.identity,
+			Access:   a.access,
+			Audit:    a.audit,
+			Logger:   a.logger,
+		},
+	)
+	if err != nil {
+		return fmt.Errorf("building http api: %w", err)
+	}
+	defer handler.Close()
+
+	var listenConfig net.ListenConfig
+
+	listener, err := listenConfig.Listen(ctx, "tcp", a.cfg.ListenAddr)
+	if err != nil {
+		return fmt.Errorf("listening on %s: %w", a.cfg.ListenAddr, err)
+	}
+
+	server := &http.Server{
+		Handler:           handler,
+		ReadHeaderTimeout: readHeaderTimeout,
+		ReadTimeout:       readTimeout,
+		WriteTimeout:      writeTimeout,
+		IdleTimeout:       idleTimeout,
+		MaxHeaderBytes:    maxHeaderBytes,
+		ErrorLog:          slog.NewLogLogger(a.logger.Handler(), slog.LevelWarn),
+	}
+
+	return a.run(ctx, server, listener)
+}
+
+// prepare gets the database ready for a server: schema, starter roles and
+// the audit table's partitions.
+func (a *App) prepare(ctx context.Context) error {
+	if a.cfg.CanAutoMigrate {
+		applied, err := store.Migrate(ctx, a.pool)
+		if err != nil {
+			return fmt.Errorf("migrating database: %w", err)
+		}
+
+		a.logger.InfoContext(ctx, "database migrated", slog.Int("applied", applied))
+	}
+
+	if err := a.access.SeedStarterRoles(ctx); err != nil {
+		return fmt.Errorf("seeding starter roles: %w", err)
+	}
+
+	if err := a.audit.EnsurePartitions(ctx, time.Now()); err != nil {
+		return fmt.Errorf("preparing audit log: %w", err)
+	}
+
+	return nil
+}
+
+// run serves until ctx is cancelled or the server fails, then shuts down.
+func (a *App) run(ctx context.Context, server *http.Server, listener net.Listener) error {
+	// background is cancelled when run returns, whatever the reason, so the
+	// audit maintenance loop never outlives the server.
+	background, stopBackground := context.WithCancel(ctx)
+	defer stopBackground()
+
+	var workers sync.WaitGroup
+
+	workers.Go(func() { a.audit.Run(background) })
+
+	serveErr := make(chan error, 1)
+
+	workers.Go(func() { serveErr <- server.Serve(listener) })
+
+	a.logger.InfoContext(ctx, "server started",
+		slog.String("addr", listener.Addr().String()),
+		slog.String("public_url", a.cfg.PublicURL.String()),
+	)
+
+	var failure error
+
+	select {
+	case err := <-serveErr:
+		failure = fmt.Errorf("serving http: %w", err)
+	case <-ctx.Done():
+		a.logger.InfoContext(ctx, "server stopping")
+	}
+
+	// ctx is already cancelled here, so the shutdown deadline is built on a
+	// context that keeps its values but not its cancellation.
+	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
+	defer cancel()
+
+	if err := server.Shutdown(shutdownCtx); err != nil {
+		failure = errors.Join(failure, fmt.Errorf("shutting down http server: %w", err))
+	}
+
+	stopBackground()
+	workers.Wait()
+
+	return failure
+}
