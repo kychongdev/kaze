@@ -152,8 +152,9 @@ func (s *Service) RecordFacts(ctx context.Context, id uuid.UUID, facts Facts) er
 	return nil
 }
 
-// DeleteServer removes a server from Kaze. Nothing on the server itself is
-// touched. It returns ErrServerNotFound when the ID is unknown.
+// DeleteServer removes a server from Kaze, together with its agent
+// credential. Nothing on the server itself is touched. It returns
+// ErrServerNotFound when the ID is unknown.
 func (s *Service) DeleteServer(ctx context.Context, id uuid.UUID) error {
 	deleted, err := s.queries.DeleteServer(ctx, id)
 	if err != nil {
