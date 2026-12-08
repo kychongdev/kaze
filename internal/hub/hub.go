@@ -50,6 +50,9 @@ var ErrShutdown = errors.New("hub: shutting down")
 type Hub struct {
 	logger *slog.Logger
 
+	// metrics, when set, is given the metrics streams agents open.
+	metrics MetricsFunc
+
 	// local serves one server without an agent, in development.
 	local   docker.Connector
 	localID uuid.UUID
@@ -84,6 +87,18 @@ func WithLocal(serverID uuid.UUID, connector docker.Connector) Option {
 	return func(h *Hub) {
 		h.local = connector
 		h.localID = serverID
+	}
+}
+
+// MetricsFunc reads the samples an agent sends on its metrics stream until
+// the stream ends. A nil return means the agent ended it.
+type MetricsFunc func(ctx context.Context, serverID uuid.UUID, stream net.Conn) error
+
+// WithMetrics hands the metrics streams agents open to ingest. Without it
+// they are refused, and the agents stop asking until they reconnect.
+func WithMetrics(ingest MetricsFunc) Option {
+	return func(h *Hub) {
+		h.metrics = ingest
 	}
 }
 
@@ -128,10 +143,8 @@ func (h *Hub) Serve(ctx context.Context, serverID uuid.UUID, conn io.ReadWriteCl
 		ready.Go(func() { onReady(ctx) })
 	}
 
-	// Agents open no streams yet. Until they do (metrics, in a later
-	// phase) every stream an agent opens is turned down.
-	err = current.tunnel.Serve(ctx, func(_ context.Context, stream *tunnel.Incoming) {
-		_ = stream.Refuse("Kaze does not accept " + stream.Type.String() + " streams from agents.")
+	err = current.tunnel.Serve(ctx, func(streamCtx context.Context, stream *tunnel.Incoming) {
+		h.serveAgentStream(streamCtx, serverID, stream)
 	})
 
 	// The server counts as offline from this moment, not from when the
@@ -141,6 +154,29 @@ func (h *Hub) Serve(ctx context.Context, serverID uuid.UUID, conn io.ReadWriteCl
 	ready.Wait()
 
 	return err
+}
+
+// serveAgentStream serves a stream the agent opened. Agents open only
+// metrics streams.
+func (h *Hub) serveAgentStream(ctx context.Context, serverID uuid.UUID, stream *tunnel.Incoming) {
+	if stream.Type != tunnel.StreamMetrics || h.metrics == nil {
+		_ = stream.Refuse("Kaze does not accept " + stream.Type.String() + " streams from agents.")
+
+		return
+	}
+
+	conn, err := stream.Accept()
+	if err != nil {
+		return
+	}
+
+	err = h.metrics(ctx, serverID, conn)
+	if err != nil && ctx.Err() == nil {
+		// The agent sent something that is not a sample. It will open the
+		// stream again after a while; the rest of the tunnel is fine.
+		h.logger.WarnContext(ctx, "metrics stream of an agent ended",
+			slog.String("server_id", serverID.String()), slog.Any("error", err))
+	}
 }
 
 // attach registers a new session for the server and ends the one it

@@ -70,6 +70,7 @@ func TestLoad(t *testing.T) { //nolint:paralleltest // changes environment varia
 	assert.Equal(t, 24*time.Hour, cfg.SetupLinkTTL)
 	assert.Equal(t, 365*24*time.Hour, cfg.AuditRetention)
 	assert.Equal(t, 30*time.Minute, cfg.TerminalIdle)
+	assert.Equal(t, MetricsRetention{Raw: 24 * time.Hour, Minutes: 14 * 24 * time.Hour, Hours: 365 * 24 * time.Hour}, cfg.Metrics)
 	assert.Equal(t, LogFormatText, cfg.Log.Format)
 	assert.Equal(t, slog.LevelDebug, cfg.Log.Level)
 	assert.Equal(
@@ -135,6 +136,9 @@ func TestLoad_Invalid(t *testing.T) { //nolint:paralleltest // changes environme
 		{name: "zero setup link ttl", overrides: map[string]string{"KAZE_SETUP_LINK_TTL": "0s"}, mentions: "KAZE_SETUP_LINK_TTL"},
 		{name: "audit retention too short", overrides: map[string]string{"KAZE_AUDIT_RETENTION": "1h"}, mentions: "KAZE_AUDIT_RETENTION"},
 		{name: "terminal idle too short", overrides: map[string]string{"KAZE_TERMINAL_IDLE": "5s"}, mentions: "KAZE_TERMINAL_IDLE"},
+		{name: "raw metrics kept too briefly", overrides: map[string]string{"KAZE_METRICS_RAW": "30m"}, mentions: "KAZE_METRICS_RAW"},
+		{name: "minute metrics kept too briefly", overrides: map[string]string{"KAZE_METRICS_1M": "2h"}, mentions: "KAZE_METRICS_1M"},
+		{name: "hour metrics kept too briefly", overrides: map[string]string{"KAZE_METRICS_1H": "1h"}, mentions: "KAZE_METRICS_1H"},
 		{name: "preview domain is an address", overrides: map[string]string{"KAZE_PREVIEW_DOMAIN": "203.0.113.10"}, mentions: "sslip.io"},
 		{name: "preview domain with a path", overrides: map[string]string{"KAZE_PREVIEW_DOMAIN": "https://preview.example.com/x"}, mentions: "KAZE_PREVIEW_DOMAIN"},
 		{name: "preview domain with another scheme", overrides: map[string]string{"KAZE_PREVIEW_DOMAIN": "ftp://preview.example.com"}, mentions: "KAZE_PREVIEW_DOMAIN"},

@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"io"
@@ -535,17 +536,61 @@ func TestHub_StreamsFromAgentsAreRefused(t *testing.T) {
 	agent, wait := connect(t.Context(), t, agents, serverID, nil)
 	awaitStatus(t, agents, serverID, StatusOnline)
 
-	// Nothing an agent opens is served yet; it must be told so instead of
-	// being left to wait.
-	_, err := agent.session.Open(t.Context(), tunnel.StreamMetrics, nil)
+	// A hub without a metrics handler serves nothing an agent opens; the
+	// agent must be told so instead of being left to wait.
+	for _, kind := range []tunnel.StreamType{tunnel.StreamMetrics, tunnel.StreamDocker} {
+		_, err := agent.session.Open(t.Context(), kind, nil)
 
-	refused, isRefused := errors.AsType[*tunnel.RefusedError](err)
-	require.True(t, isRefused, "got %v", err)
-	assert.Contains(t, refused.Reason, "metrics")
+		refused, isRefused := errors.AsType[*tunnel.RefusedError](err)
+		require.True(t, isRefused, "got %v", err)
+		assert.Contains(t, refused.Reason, kind.String())
+	}
+
 	assert.Equal(t, StatusOnline, agents.Status(serverID), "a refused stream does not end the session")
 
 	require.NoError(t, agent.session.Close())
 	require.Error(t, wait())
+}
+
+func TestHub_HandsMetricsStreamsOver(t *testing.T) {
+	t.Parallel()
+
+	type received struct {
+		serverID uuid.UUID
+		line     string
+	}
+
+	lines := make(chan received, 1)
+
+	agents := newHub(t, WithMetrics(func(_ context.Context, serverID uuid.UUID, stream net.Conn) error {
+		line, err := bufio.NewReader(stream).ReadString('\n')
+		lines <- received{serverID: serverID, line: line}
+
+		return err
+	}))
+	serverID := uuid.New()
+
+	agent, _ := connect(t.Context(), t, agents, serverID, nil)
+	awaitStatus(t, agents, serverID, StatusOnline)
+
+	stream, err := agent.session.Open(t.Context(), tunnel.StreamMetrics, nil)
+	require.NoError(t, err)
+
+	_, err = io.WriteString(stream, "a sample\n")
+	require.NoError(t, err)
+
+	select {
+	case got := <-lines:
+		assert.Equal(t, received{serverID: serverID, line: "a sample\n"}, got)
+	case <-time.After(waitFor):
+		require.FailNow(t, "the metrics stream was not handed over")
+	}
+
+	// Other kinds of stream are still refused.
+	_, err = agent.session.Open(t.Context(), tunnel.StreamDocker, nil)
+
+	_, isRefused := errors.AsType[*tunnel.RefusedError](err)
+	assert.True(t, isRefused, "got %v", err)
 }
 
 func TestHub_DockerCallFailsCleanlyWhenTheAgentRefuses(t *testing.T) {

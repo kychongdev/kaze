@@ -33,8 +33,13 @@ var previewHostPattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?
 
 const (
 	minAuditRetention = 24 * time.Hour
-	minTerminalIdle   = time.Minute
-	maxDBConns        = 1000
+	// The rollups are made from the table below them, a little after the
+	// fact, so each table must keep its data a while.
+	minRawMetricsKept    = time.Hour
+	minMinuteMetricsKept = 24 * time.Hour
+	minHourMetricsKept   = 24 * time.Hour
+	minTerminalIdle      = time.Minute
+	maxDBConns           = 1000
 )
 
 // ErrInvalid is returned when a setting is missing or has a value Kaze
@@ -64,6 +69,8 @@ type Config struct {
 	AuditRetention time.Duration
 	// TerminalIdle closes a terminal that got no input for this long.
 	TerminalIdle time.Duration
+	// Metrics says how long host metrics are kept at each resolution.
+	Metrics MetricsRetention
 	// PreviewDomain is where preview hostnames live: a scheme, a host and
 	// maybe a port, such as http://203.0.113.10.sslip.io. Nil turns
 	// previews off.
@@ -84,6 +91,16 @@ type Database struct {
 	MaxConns int32 `env:"KAZE_DB_MAX_CONNS" envDefault:"10"`
 }
 
+// MetricsRetention is how long each resolution of host metrics is kept.
+type MetricsRetention struct {
+	// Raw is the samples as the agents sent them, every 5 seconds.
+	Raw time.Duration `env:"KAZE_METRICS_RAW" envDefault:"24h"`
+	// Minutes is the average and maximum of each minute.
+	Minutes time.Duration `env:"KAZE_METRICS_1M" envDefault:"336h"`
+	// Hours is the average and maximum of each hour.
+	Hours time.Duration `env:"KAZE_METRICS_1H" envDefault:"8760h"`
+}
+
 // Log holds the logging settings.
 type Log struct {
 	Format string     `env:"KAZE_LOG_FORMAT" envDefault:"json"`
@@ -94,6 +111,7 @@ type Log struct {
 type settings struct {
 	Database Database
 	Log      Log
+	Metrics  MetricsRetention
 
 	CanAutoMigrate bool `env:"KAZE_AUTO_MIGRATE" envDefault:"true"`
 	// security: the default binds to this machine only. Kaze expects a
@@ -129,6 +147,7 @@ func Load() (Config, error) {
 		SetupLinkTTL:   raw.SetupLinkTTL,
 		AuditRetention: raw.AuditRetention,
 		TerminalIdle:   raw.TerminalIdle,
+		Metrics:        raw.Metrics,
 		DevDockerHost:  strings.TrimSpace(raw.DevDockerHost),
 	}
 
@@ -201,6 +220,10 @@ func (c Config) validate() error {
 		return invalid("KAZE_TERMINAL_IDLE must be at least 1m")
 	}
 
+	if err := c.Metrics.validate(); err != nil {
+		return err
+	}
+
 	return c.validateDevDockerHost()
 }
 
@@ -225,6 +248,19 @@ func (c Config) validateDevDockerHost() error {
 
 	if c.PublicURL.Scheme != "http" {
 		return invalid("KAZE_DEV_DOCKER_HOST is for development: it needs KAZE_PUBLIC_URL to be http://localhost")
+	}
+
+	return nil
+}
+
+func (m MetricsRetention) validate() error {
+	switch {
+	case m.Raw < minRawMetricsKept:
+		return invalid("KAZE_METRICS_RAW must be at least 1h")
+	case m.Minutes < minMinuteMetricsKept:
+		return invalid("KAZE_METRICS_1M must be at least 24h")
+	case m.Hours < minHourMetricsKept:
+		return invalid("KAZE_METRICS_1H must be at least 24h")
 	}
 
 	return nil
