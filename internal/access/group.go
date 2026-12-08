@@ -99,10 +99,15 @@ func (s *Service) UpdateGroup(ctx context.Context, id uuid.UUID, update GroupUpd
 	return toGroup(row), nil
 }
 
-// DeleteGroup removes a group together with every grant made for it.
-// It returns ErrGroupNotFound when the ID is unknown.
+// DeleteGroup removes a group together with every grant and registry login
+// made for it. It returns ErrGroupNotFound when the ID is unknown and
+// ErrGroupInUse when the group still has servers.
 func (s *Service) DeleteGroup(ctx context.Context, id uuid.UUID) error {
 	deleted, err := s.queries.DeleteGroup(ctx, id)
+	if store.IsForeignKeyViolation(err) {
+		return ErrGroupInUse
+	}
+
 	if err != nil {
 		return fmt.Errorf("deleting group: %w", err)
 	}
