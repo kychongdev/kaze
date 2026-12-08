@@ -18,7 +18,13 @@ import {
 } from "@/components/ui/breadcrumb"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
-import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyTitle,
+} from "@/components/ui/empty"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -55,9 +61,17 @@ export function ServerPage({ serverId }: { serverId: string }) {
       <>
         <ServerBreadcrumb name="Server" />
         <LoadError
-          title={isStatus(server.error, 404) ? "There is no such server" : "The server could not be loaded"}
+          title={
+            isStatus(server.error, 404)
+              ? "There is no such server"
+              : "The server could not be loaded"
+          }
           error={server.error}
-          onRetry={isStatus(server.error, 404) ? undefined : () => void server.refetch()}
+          onRetry={
+            isStatus(server.error, 404)
+              ? undefined
+              : () => void server.refetch()
+          }
         />
       </>
     )
@@ -93,7 +107,9 @@ function ServerBreadcrumb({ name }: { name: string }) {
     <Breadcrumb className="mb-4">
       <BreadcrumbList>
         <BreadcrumbItem>
-          <BreadcrumbLink render={<Link to="/servers" />}>Servers</BreadcrumbLink>
+          <BreadcrumbLink render={<Link to="/servers" />}>
+            Servers
+          </BreadcrumbLink>
         </BreadcrumbItem>
         <BreadcrumbSeparator />
         <BreadcrumbItem>
@@ -139,21 +155,27 @@ function Containers({ server }: { server: Server }) {
         <EmptyHeader>
           <EmptyTitle>No containers on this server</EmptyTitle>
           <EmptyDescription>
-            Docker is running and answered, but it has no containers yet. Containers started
-            on the server with Docker or Compose show up here by themselves.
+            Docker is running and answered, but it has no containers yet.
+            Containers started on the server with Docker or Compose show up here
+            by themselves.
           </EmptyDescription>
         </EmptyHeader>
       </Empty>
     )
   }
 
-  const running = all.filter((container) => container.state === "running").length
+  const running = all.filter(
+    (container) => container.state === "running"
+  ).length
 
   return (
     <section aria-labelledby="containers-heading">
       <div className="mb-3 flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
         <div>
-          <h2 id="containers-heading" className="font-heading text-lg font-semibold">
+          <h2
+            id="containers-heading"
+            className="font-heading text-lg font-semibold"
+          >
             Containers
           </h2>
           {containers.isSuccess ? (
@@ -167,9 +189,14 @@ function Containers({ server }: { server: Server }) {
             <Checkbox
               id="hide-stopped"
               checked={isHidingStopped}
-              onCheckedChange={(checked) => setIsHidingStopped(checked === true)}
+              onCheckedChange={(checked) =>
+                setIsHidingStopped(checked === true)
+              }
             />
-            <FieldLabel htmlFor="hide-stopped" className="font-normal normal-case tracking-normal">
+            <FieldLabel
+              htmlFor="hide-stopped"
+              className="font-normal tracking-normal normal-case"
+            >
               Running only
             </FieldLabel>
           </Field>
@@ -293,7 +320,9 @@ function ContainerRow({
 function formatPorts(container: Container): string {
   const published = container.ports.filter((port) => port.host_port)
   const unique = new Set(
-    published.map((port) => `${port.host_port}→${port.container_port}/${port.protocol}`)
+    published.map(
+      (port) => `${port.host_port}→${port.container_port}/${port.protocol}`
+    )
   )
 
   return [...unique].join(", ")

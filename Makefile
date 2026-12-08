@@ -35,9 +35,9 @@ build-api:
 web:
 	cd web && npm ci --no-audit --no-fund && npm run build
 
-## web-check: Lint and test the dashboard, and check its generated API types are up to date
+## web-check: Lint, check the formatting of and test the dashboard, and check its generated API types are up to date
 web-check:
-	cd web && npm run lint && npm test && npm run generate
+	cd web && npm run lint && npm run format:check && npm test && npm run generate
 	git diff --exit-code -- web/src/api/schema.d.ts
 
 ## clean: Remove build and coverage output

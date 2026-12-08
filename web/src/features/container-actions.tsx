@@ -5,7 +5,11 @@ import { toast } from "sonner"
 import { api, messageOf, unwrap } from "@/api/client"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
 
 type Action = "start" | "stop" | "restart"
 
@@ -42,10 +46,14 @@ export function useContainerAction(serverId: string, containerName: string) {
       toast.success(`${containerName} ${DONE[action]}`)
     },
     onError: (error, action) => {
-      toast.error(`${containerName} was not ${DONE[action]}`, { description: messageOf(error) })
+      toast.error(`${containerName} was not ${DONE[action]}`, {
+        description: messageOf(error),
+      })
     },
     onSettled: () =>
-      queryClient.invalidateQueries({ queryKey: ["servers", serverId, "containers"] }),
+      queryClient.invalidateQueries({
+        queryKey: ["servers", serverId, "containers"],
+      }),
   })
 }
 
@@ -66,7 +74,8 @@ export function ContainerActions({
   variant: "icons" | "labels"
 }) {
   const run = useContainerAction(serverId, name)
-  const isRunning = state === "running" || state === "restarting" || state === "paused"
+  const isRunning =
+    state === "running" || state === "restarting" || state === "paused"
   const actions: Action[] = isRunning ? ["restart", "stop"] : ["start"]
 
   return (
@@ -85,7 +94,11 @@ export function ContainerActions({
               disabled={run.isPending}
               onClick={() => run.mutate(action)}
             >
-              {isBusy ? <Spinner data-icon="inline-start" /> : <Icon data-icon="inline-start" />}
+              {isBusy ? (
+                <Spinner data-icon="inline-start" />
+              ) : (
+                <Icon data-icon="inline-start" />
+              )}
               {LABEL[action]}
             </Button>
           )

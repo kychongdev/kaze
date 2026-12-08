@@ -17,7 +17,11 @@ import { LoadError } from "@/components/states"
 import { buttonVariants } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { usePageTitle } from "@/lib/use-page-title"
-import { CONTAINER_TABS, ContainerPage, type ContainerTab } from "@/pages/container"
+import {
+  CONTAINER_TABS,
+  ContainerPage,
+  type ContainerTab,
+} from "@/pages/container"
 import { LoginPage } from "@/pages/login"
 import { ServerPage } from "@/pages/server"
 import { ServersPage } from "@/pages/servers"
@@ -41,7 +45,9 @@ export const queryClient = new QueryClient({
         queryClient.clear()
         void router.navigate({
           to: "/login",
-          search: { redirect: window.location.pathname + window.location.search },
+          search: {
+            redirect: window.location.pathname + window.location.search,
+          },
         })
       }
     },
@@ -50,7 +56,12 @@ export const queryClient = new QueryClient({
     queries: {
       // Asking again does not change an answer like "not found" or "not allowed".
       retry: (failures, error) =>
-        failures < 2 && !(error instanceof ApiError && error.status >= 400 && error.status < 500),
+        failures < 2 &&
+        !(
+          error instanceof ApiError &&
+          error.status >= 400 &&
+          error.status < 500
+        ),
       staleTime: 2000,
     },
   },
@@ -73,7 +84,12 @@ const loginRoute = createRoute({
   component: function LoginRoute() {
     const search = loginRoute.useSearch()
 
-    return <LoginPage redirectTo={search.redirect} isNewAccount={search.ready === true} />
+    return (
+      <LoginPage
+        redirectTo={search.redirect}
+        isNewAccount={search.ready === true}
+      />
+    )
   },
 })
 
@@ -110,7 +126,11 @@ const appRoute = createRoute({
   pendingComponent: () => <PageLoading label="Loading Kaze" />,
   errorComponent: ({ error, reset }) => (
     <AuthFrame title="Kaze could not start">
-      <LoadError title="Your account could not be loaded" error={error} onRetry={reset} />
+      <LoadError
+        title="Your account could not be loaded"
+        error={error}
+        onRetry={reset}
+      />
     </AuthFrame>
   ),
 })
@@ -142,7 +162,9 @@ const serverRoute = createRoute({
 const containerRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/servers/$serverId/containers/$containerId",
-  validateSearch: (search: Record<string, unknown>): { tab?: ContainerTab } => ({
+  validateSearch: (
+    search: Record<string, unknown>
+  ): { tab?: ContainerTab } => ({
     tab: CONTAINER_TABS.find((tab) => tab === search.tab),
   }),
   component: function ContainerRoute() {

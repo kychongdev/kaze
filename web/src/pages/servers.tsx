@@ -39,7 +39,9 @@ export function ServersPage() {
   const servers = useQuery(serversQuery)
   const groups = useQuery(groupsQuery)
 
-  const groupNames = new Map((groups.data ?? []).map((group) => [group.id, group.name]))
+  const groupNames = new Map(
+    (groups.data ?? []).map((group) => [group.id, group.name])
+  )
   const list = servers.data ?? []
   const online = list.filter((server) => server.status === "online").length
 
@@ -107,8 +109,16 @@ export function ServersPage() {
   )
 }
 
-function ServerRow({ server, groupName }: { server: Server; groupName: string }) {
-  const machine = [server.hostname, server.os, server.arch].filter(Boolean).join(" · ")
+function ServerRow({
+  server,
+  groupName,
+}: {
+  server: Server
+  groupName: string
+}) {
+  const machine = [server.hostname, server.os, server.arch]
+    .filter(Boolean)
+    .join(" · ")
 
   return (
     <TableRow>
@@ -124,7 +134,9 @@ function ServerRow({ server, groupName }: { server: Server; groupName: string })
       <TableCell>
         <ServerStatus status={server.status} />
       </TableCell>
-      <TableCell className="hidden text-muted-foreground md:table-cell">{groupName}</TableCell>
+      <TableCell className="hidden text-muted-foreground md:table-cell">
+        {groupName}
+      </TableCell>
       <TableCell className="hidden max-w-xs truncate text-muted-foreground lg:table-cell">
         {machine}
       </TableCell>
@@ -135,7 +147,10 @@ function ServerRow({ server, groupName }: { server: Server; groupName: string })
         {server.status === "online" ? (
           "Connected now"
         ) : server.last_seen_at ? (
-          <time dateTime={server.last_seen_at} title={dateTime(server.last_seen_at)}>
+          <time
+            dateTime={server.last_seen_at}
+            title={dateTime(server.last_seen_at)}
+          >
             {timeAgo(server.last_seen_at)}
           </time>
         ) : (

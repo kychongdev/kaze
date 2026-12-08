@@ -31,14 +31,24 @@ export function CopyButton({ text, label }: { text: string; label: string }) {
   }
 
   return (
-    <Button type="button" variant="outline" size="xs" onClick={copy} aria-label={label}>
+    <Button
+      type="button"
+      variant="outline"
+      size="xs"
+      onClick={copy}
+      aria-label={label}
+    >
       {state === "copied" ? (
         <RiCheckLine data-icon="inline-start" />
       ) : (
         <RiFileCopyLine data-icon="inline-start" />
       )}
       <span aria-live="polite">
-        {state === "copied" ? "Copied" : state === "failed" ? "Select it by hand" : "Copy"}
+        {state === "copied"
+          ? "Copied"
+          : state === "failed"
+            ? "Select it by hand"
+            : "Copy"}
       </span>
     </Button>
   )

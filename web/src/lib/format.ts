@@ -4,15 +4,18 @@ const absolute = new Intl.DateTimeFormat("en", {
   timeStyle: "short",
 })
 
-const STEPS: [limit: number, unit: Intl.RelativeTimeFormatUnit, size: number][] =
-  [
-    [60, "second", 1],
-    [3600, "minute", 60],
-    [86_400, "hour", 3600],
-    [2_592_000, "day", 86_400],
-    [31_536_000, "month", 2_592_000],
-    [Infinity, "year", 31_536_000],
-  ]
+const STEPS: [
+  limit: number,
+  unit: Intl.RelativeTimeFormatUnit,
+  size: number,
+][] = [
+  [60, "second", 1],
+  [3600, "minute", 60],
+  [86_400, "hour", 3600],
+  [2_592_000, "day", 86_400],
+  [31_536_000, "month", 2_592_000],
+  [Infinity, "year", 31_536_000],
+]
 
 /** "3 minutes ago", "yesterday". Empty for a missing or broken date. */
 export function timeAgo(value: string | undefined, now = Date.now()): string {

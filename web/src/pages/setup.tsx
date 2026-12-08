@@ -18,7 +18,11 @@ import {
   FieldSet,
 } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
-import { InputOTP, InputOTPGroup, InputOTPSlot } from "@/components/ui/input-otp"
+import {
+  InputOTP,
+  InputOTPGroup,
+  InputOTPSlot,
+} from "@/components/ui/input-otp"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { dateTime } from "@/lib/format"
@@ -62,9 +66,15 @@ export function SetupPage({ token }: { token: string }) {
     const isBadLink = isStatus(setup.error, 404) || isStatus(setup.error, 400)
 
     return (
-      <AuthFrame title={isBadLink ? "This link no longer works" : "Could not open the link"}>
+      <AuthFrame
+        title={
+          isBadLink ? "This link no longer works" : "Could not open the link"
+        }
+      >
         <Alert variant="destructive">
-          <AlertTitle>{isBadLink ? "Used or expired" : "Something went wrong"}</AlertTitle>
+          <AlertTitle>
+            {isBadLink ? "Used or expired" : "Something went wrong"}
+          </AlertTitle>
           <AlertDescription>
             {isBadLink
               ? "A setup link works once and for a limited time. Ask the person who sent it for a new one."
@@ -73,7 +83,11 @@ export function SetupPage({ token }: { token: string }) {
         </Alert>
         <p className="mt-6 text-sm text-muted-foreground">
           Already finished setup?{" "}
-          <Link to="/login" search={{}} className="text-foreground underline underline-offset-4">
+          <Link
+            to="/login"
+            search={{}}
+            className="text-foreground underline underline-offset-4"
+          >
             Sign in
           </Link>
         </p>
@@ -89,7 +103,13 @@ function SetupForm({
   info,
 }: {
   token: string
-  info: { email: string; name: string; totp_secret: string; totp_url: string; expires_at: string }
+  info: {
+    email: string
+    name: string
+    totp_secret: string
+    totp_url: string
+    expires_at: string
+  }
 }) {
   const [password, setPassword] = useState("")
   const [repeat, setRepeat] = useState("")
@@ -103,7 +123,8 @@ function SetupForm({
       : password.length > MAX_PASSWORD
         ? `Use at most ${MAX_PASSWORD} characters.`
         : ""
-  const repeatError = repeat !== password ? "The two passwords are not the same." : ""
+  const repeatError =
+    repeat !== password ? "The two passwords are not the same." : ""
   const codeError = code.length < CODE_LENGTH ? "Type all 6 digits." : ""
   const hasErrors = Boolean(passwordError || repeatError || codeError)
 
@@ -128,14 +149,16 @@ function SetupForm({
     }
   }
 
-  const showError = (message: string) => (wasSubmitted && message ? message : "")
+  const showError = (message: string) =>
+    wasSubmitted && message ? message : ""
 
   return (
     <AuthFrame
       title="Set up your account"
       description={
         <>
-          For {info.name} ({info.email}). This link works until {dateTime(info.expires_at)}.
+          For {info.name} ({info.email}). This link works until{" "}
+          {dateTime(info.expires_at)}.
         </>
       }
     >
@@ -149,8 +172,12 @@ function SetupForm({
           ) : null}
 
           <FieldSet className="gap-5">
-            <FieldLegend className="font-heading text-base font-semibold normal-case">Choose a password</FieldLegend>
-            <Field data-invalid={Boolean(showError(passwordError)) || undefined}>
+            <FieldLegend className="font-heading text-base font-semibold normal-case">
+              Choose a password
+            </FieldLegend>
+            <Field
+              data-invalid={Boolean(showError(passwordError)) || undefined}
+            >
               <FieldLabel htmlFor="new-password">Password</FieldLabel>
               <Input
                 id="new-password"
@@ -163,7 +190,8 @@ function SetupForm({
                 onChange={(event) => setPassword(event.target.value)}
               />
               <FieldDescription id="new-password-hint">
-                At least {MIN_PASSWORD} characters. A sentence you can remember works well.
+                At least {MIN_PASSWORD} characters. A sentence you can remember
+                works well.
               </FieldDescription>
               <FieldError>{showError(passwordError)}</FieldError>
             </Field>
@@ -182,10 +210,13 @@ function SetupForm({
           </FieldSet>
 
           <FieldSet className="gap-5">
-            <FieldLegend className="font-heading text-base font-semibold normal-case">Add Kaze to your authenticator app</FieldLegend>
+            <FieldLegend className="font-heading text-base font-semibold normal-case">
+              Add Kaze to your authenticator app
+            </FieldLegend>
             <p className="text-sm text-muted-foreground">
-              Kaze asks for a code from an authenticator app at every sign-in. Scan this
-              with an app such as Google Authenticator, 1Password or Aegis.
+              Kaze asks for a code from an authenticator app at every sign-in.
+              Scan this with an app such as Google Authenticator, 1Password or
+              Aegis.
             </p>
             {/* A QR code is read by a camera, so it is black on white in both themes. */}
             <div className="w-fit bg-white p-3">
@@ -196,10 +227,17 @@ function SetupForm({
               />
             </div>
             <div className="flex flex-col gap-2">
-              <p className="text-sm text-muted-foreground">Cannot scan it? Type this key into the app instead.</p>
+              <p className="text-sm text-muted-foreground">
+                Cannot scan it? Type this key into the app instead.
+              </p>
               <div className="flex flex-wrap items-center gap-3">
-                <code className="font-mono text-sm break-all">{info.totp_secret}</code>
-                <CopyButton text={info.totp_secret} label="Copy the setup key" />
+                <code className="font-mono text-sm break-all">
+                  {info.totp_secret}
+                </code>
+                <CopyButton
+                  text={info.totp_secret}
+                  label="Copy the setup key"
+                />
               </div>
             </div>
             <Field data-invalid={Boolean(showError(codeError)) || undefined}>
@@ -217,7 +255,9 @@ function SetupForm({
                   ))}
                 </InputOTPGroup>
               </InputOTP>
-              <FieldDescription>This proves the app was set up correctly.</FieldDescription>
+              <FieldDescription>
+                This proves the app was set up correctly.
+              </FieldDescription>
               <FieldError>{showError(codeError)}</FieldError>
             </Field>
           </FieldSet>

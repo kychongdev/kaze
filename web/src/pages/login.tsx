@@ -7,9 +7,19 @@ import { meQuery } from "@/api/queries"
 import { AuthFrame } from "@/components/auth-frame"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
-import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field"
+import {
+  Field,
+  FieldDescription,
+  FieldError,
+  FieldGroup,
+  FieldLabel,
+} from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
-import { InputOTP, InputOTPGroup, InputOTPSlot } from "@/components/ui/input-otp"
+import {
+  InputOTP,
+  InputOTPGroup,
+  InputOTPSlot,
+} from "@/components/ui/input-otp"
 import { Spinner } from "@/components/ui/spinner"
 import { safePath } from "@/lib/safe-path"
 import { usePageTitle } from "@/lib/use-page-title"
@@ -32,10 +42,17 @@ export function LoginPage({
   usePageTitle("Sign in")
 
   if (step === "code") {
-    return <CodeStep redirectTo={redirectTo} onBack={() => setStep("password")} />
+    return (
+      <CodeStep redirectTo={redirectTo} onBack={() => setStep("password")} />
+    )
   }
 
-  return <PasswordStep isNewAccount={isNewAccount} onAccepted={() => setStep("code")} />
+  return (
+    <PasswordStep
+      isNewAccount={isNewAccount}
+      onAccepted={() => setStep("code")}
+    />
+  )
 }
 
 function PasswordStep({
@@ -49,11 +66,13 @@ function PasswordStep({
   const [password, setPassword] = useState("")
   const [wasSubmitted, setWasSubmitted] = useState(false)
 
-  const emailError = wasSubmitted && !email.trim() ? "Type your email address." : ""
+  const emailError =
+    wasSubmitted && !email.trim() ? "Type your email address." : ""
   const passwordError = wasSubmitted && !password ? "Type your password." : ""
 
   const login = useMutation({
-    mutationFn: () => unwrap(api.POST("/auth/login", { body: { email, password } })),
+    mutationFn: () =>
+      unwrap(api.POST("/auth/login", { body: { email, password } })),
     onSuccess: onAccepted,
   })
 
@@ -73,7 +92,9 @@ function PasswordStep({
           {isNewAccount && !login.isError ? (
             <Alert>
               <AlertTitle>Your account is ready</AlertTitle>
-              <AlertDescription>Sign in with the password you just chose.</AlertDescription>
+              <AlertDescription>
+                Sign in with the password you just chose.
+              </AlertDescription>
             </Alert>
           ) : null}
 
@@ -121,7 +142,13 @@ function PasswordStep({
   )
 }
 
-function CodeStep({ redirectTo, onBack }: { redirectTo?: string; onBack: () => void }) {
+function CodeStep({
+  redirectTo,
+  onBack,
+}: {
+  redirectTo?: string
+  onBack: () => void
+}) {
   const [code, setCode] = useState("")
   const queryClient = useQueryClient()
   const router = useRouter()
@@ -176,7 +203,9 @@ function CodeStep({ redirectTo, onBack }: { redirectTo?: string; onBack: () => v
                 ))}
               </InputOTPGroup>
             </InputOTP>
-            <FieldDescription>A new code appears every 30 seconds.</FieldDescription>
+            <FieldDescription>
+              A new code appears every 30 seconds.
+            </FieldDescription>
           </Field>
 
           <div className="flex flex-wrap items-center gap-3">
@@ -184,7 +213,12 @@ function CodeStep({ redirectTo, onBack }: { redirectTo?: string; onBack: () => v
               {verify.isPending ? <Spinner data-icon="inline-start" /> : null}
               Sign in
             </Button>
-            <Button type="button" variant="ghost" onClick={onBack} disabled={verify.isPending}>
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={onBack}
+              disabled={verify.isPending}
+            >
               Use another account
             </Button>
           </div>

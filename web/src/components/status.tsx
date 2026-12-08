@@ -23,7 +23,8 @@ function Status({ tone, children }: { tone: Tone; children: string }) {
         className={cn(
           "size-2 shrink-0",
           tone === "good" ? "rounded-full" : "rounded-none",
-          tone === "idle" && "bg-transparent ring-1 ring-muted-foreground/70 ring-inset",
+          tone === "idle" &&
+            "bg-transparent ring-1 ring-muted-foreground/70 ring-inset",
           tone !== "idle" && DOT[tone]
         )}
       />

@@ -1,5 +1,10 @@
 import { lazy, Suspense, type ReactNode } from "react"
-import { useMutation, useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query"
+import {
+  useMutation,
+  useQuery,
+  useQueryClient,
+  useSuspenseQuery,
+} from "@tanstack/react-query"
 import { Link, useNavigate } from "@tanstack/react-router"
 import { RiDeleteBinLine } from "@remixicon/react"
 import { toast } from "sonner"
@@ -35,7 +40,12 @@ import {
   BreadcrumbSeparator,
 } from "@/components/ui/breadcrumb"
 import { Button } from "@/components/ui/button"
-import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
+import {
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyTitle,
+} from "@/components/ui/empty"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
@@ -47,7 +57,9 @@ import { usePageTitle } from "@/lib/use-page-title"
 // The terminal brings a large library with it. It is fetched when someone
 // opens the Terminal tab, not with the first page.
 const ContainerTerminal = lazy(() =>
-  import("@/features/terminal").then((module) => ({ default: module.ContainerTerminal }))
+  import("@/features/terminal").then((module) => ({
+    default: module.ContainerTerminal,
+  }))
 )
 
 export const CONTAINER_TABS = ["logs", "terminal", "details"] as const
@@ -76,11 +88,15 @@ export function ContainerPage({
     <Breadcrumb className="mb-4">
       <BreadcrumbList>
         <BreadcrumbItem>
-          <BreadcrumbLink render={<Link to="/servers" />}>Servers</BreadcrumbLink>
+          <BreadcrumbLink render={<Link to="/servers" />}>
+            Servers
+          </BreadcrumbLink>
         </BreadcrumbItem>
         <BreadcrumbSeparator />
         <BreadcrumbItem>
-          <BreadcrumbLink render={<Link to="/servers/$serverId" params={{ serverId }} />}>
+          <BreadcrumbLink
+            render={<Link to="/servers/$serverId" params={{ serverId }} />}
+          >
             {server.data?.name ?? "Server"}
           </BreadcrumbLink>
         </BreadcrumbItem>
@@ -125,7 +141,11 @@ export function ContainerPage({
       <>
         {crumbs}
         <LoadError
-          title={isGone ? "There is no such container" : "The container could not be loaded"}
+          title={
+            isGone
+              ? "There is no such container"
+              : "The container could not be loaded"
+          }
           error={container.error}
           onRetry={isGone ? undefined : () => void container.refetch()}
         />
@@ -148,16 +168,27 @@ export function ContainerPage({
       <PageHeader
         title={name}
         description={
-          <span className="font-mono text-xs break-all">{details.Config?.Image}</span>
+          <span className="font-mono text-xs break-all">
+            {details.Config?.Image}
+          </span>
         }
         actions={
           <>
             <ContainerState state={state} />
             {canControl ? (
-              <ContainerActions serverId={serverId} name={name} state={state} variant="labels" />
+              <ContainerActions
+                serverId={serverId}
+                name={name}
+                state={state}
+                variant="labels"
+              />
             ) : null}
             {canRemove ? (
-              <RemoveContainer serverId={serverId} name={name} isRunning={isRunning} />
+              <RemoveContainer
+                serverId={serverId}
+                name={name}
+                isRunning={isRunning}
+              />
             ) : null}
           </>
         }
@@ -196,19 +227,26 @@ export function ContainerPage({
               <EmptyHeader>
                 <EmptyTitle>The container is not running</EmptyTitle>
                 <EmptyDescription>
-                  A shell needs a running container. Start it, and the terminal opens here.
+                  A shell needs a running container. Start it, and the terminal
+                  opens here.
                 </EmptyDescription>
               </EmptyHeader>
             </Empty>
           ) : (
             <Suspense
               fallback={
-                <p className="flex items-center gap-2 text-sm text-muted-foreground" role="status">
+                <p
+                  className="flex items-center gap-2 text-sm text-muted-foreground"
+                  role="status"
+                >
                   <Spinner /> Loading the terminal
                 </p>
               }
             >
-              <ContainerTerminal serverId={serverId} containerId={containerId} />
+              <ContainerTerminal
+                serverId={serverId}
+                containerId={containerId}
+              />
             </Suspense>
           )}
         </TabsContent>
@@ -227,8 +265,8 @@ function NotAllowed({ what }: { what: string }) {
       <EmptyHeader>
         <EmptyTitle>Not available to you</EmptyTitle>
         <EmptyDescription>
-          Your account may not {what} in this server's group. A Kaze administrator can
-          change that.
+          Your account may not {what} in this server's group. A Kaze
+          administrator can change that.
         </EmptyDescription>
       </EmptyHeader>
     </Empty>
@@ -256,7 +294,9 @@ function RemoveContainer({
       ),
     onSuccess: async () => {
       toast.success(`${name} removed`)
-      await queryClient.invalidateQueries({ queryKey: ["servers", serverId, "containers"] })
+      await queryClient.invalidateQueries({
+        queryKey: ["servers", serverId, "containers"],
+      })
       await navigate({ to: "/servers/$serverId", params: { serverId } })
     },
     onError: (error) => {
@@ -268,7 +308,12 @@ function RemoveContainer({
     <AlertDialog>
       <AlertDialogTrigger
         render={
-          <Button variant="destructive" size="sm" className="max-sm:h-11" disabled={remove.isPending} />
+          <Button
+            variant="destructive"
+            size="sm"
+            className="max-sm:h-11"
+            disabled={remove.isPending}
+          />
         }
       >
         <RiDeleteBinLine data-icon="inline-start" />
@@ -279,7 +324,8 @@ function RemoveContainer({
           <AlertDialogHeader>
             <AlertDialogTitle>{name} is running</AlertDialogTitle>
             <AlertDialogDescription>
-              A running container cannot be removed. Stop it first, then remove it.
+              A running container cannot be removed. Stop it first, then remove
+              it.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -291,13 +337,17 @@ function RemoveContainer({
           <AlertDialogHeader>
             <AlertDialogTitle>Remove {name}?</AlertDialogTitle>
             <AlertDialogDescription>
-              The container is deleted from the server. Files it wrote outside a volume are
-              lost. Its image and its volumes stay. This cannot be undone.
+              The container is deleted from the server. Files it wrote outside a
+              volume are lost. Its image and its volumes stay. This cannot be
+              undone.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Keep it</AlertDialogCancel>
-            <AlertDialogAction variant="destructive" onClick={() => remove.mutate()}>
+            <AlertDialogAction
+              variant="destructive"
+              onClick={() => remove.mutate()}
+            >
               Remove container
             </AlertDialogAction>
           </AlertDialogFooter>
@@ -309,12 +359,15 @@ function RemoveContainer({
 
 /** The facts about a container that people look up, from Docker's own description. */
 function Details({ details }: { details: ContainerDetails }) {
-  const command = [details.Path, ...(details.Args ?? [])].filter(Boolean).join(" ")
+  const command = [details.Path, ...(details.Args ?? [])]
+    .filter(Boolean)
+    .join(" ")
   const restart = details.HostConfig?.RestartPolicy?.Name || "no"
   const ports = Object.entries(details.NetworkSettings?.Ports ?? {}).flatMap(
     ([containerPort, bindings]) =>
       (bindings ?? []).map(
-        (binding) => `${binding.HostIp || "0.0.0.0"}:${binding.HostPort} → ${containerPort}`
+        (binding) =>
+          `${binding.HostIp || "0.0.0.0"}:${binding.HostPort} → ${containerPort}`
       )
   )
   const mounts = (details.Mounts ?? []).map(
@@ -322,7 +375,8 @@ function Details({ details }: { details: ContainerDetails }) {
       `${mount.Name || mount.Source} → ${mount.Destination}${mount.RW === false ? " (read only)" : ""}`
   )
   const networks = Object.entries(details.NetworkSettings?.Networks ?? {}).map(
-    ([network, settings]) => (settings.IPAddress ? `${network} (${settings.IPAddress})` : network)
+    ([network, settings]) =>
+      settings.IPAddress ? `${network} (${settings.IPAddress})` : network
   )
   const environment = details.Config?.Env ?? []
   const started = details.State?.StartedAt
@@ -334,24 +388,34 @@ function Details({ details }: { details: ContainerDetails }) {
         <span className="font-mono text-xs">{shortId(details.Id)}</span>
       </Fact>
       <Fact term="Image">
-        <span className="font-mono text-xs break-all">{details.Config?.Image}</span>
+        <span className="font-mono text-xs break-all">
+          {details.Config?.Image}
+        </span>
       </Fact>
       <Fact term="Command">
         <span className="font-mono text-xs break-all">{command}</span>
       </Fact>
       <Fact term="Created">{dateTime(details.Created)}</Fact>
       <Fact term={isRunning ? "Running since" : "Last started"}>
-        {isRunning ? `${dateTime(started)} (${timeAgo(started)})` : dateTime(started)}
+        {isRunning
+          ? `${dateTime(started)} (${timeAgo(started)})`
+          : dateTime(started)}
       </Fact>
       {!isRunning && details.State?.ExitCode !== undefined ? (
         <Fact term="Exit code">{String(details.State.ExitCode)}</Fact>
       ) : null}
       <Fact term="Restart policy">{restart}</Fact>
       <Fact term="Published ports">
-        <ValueList values={ports} empty="None. Nothing outside the server can reach it." />
+        <ValueList
+          values={ports}
+          empty="None. Nothing outside the server can reach it."
+        />
       </Fact>
       <Fact term="Mounts">
-        <ValueList values={mounts} empty="None. Everything it writes is lost when it is removed." />
+        <ValueList
+          values={mounts}
+          empty="None. Everything it writes is lost when it is removed."
+        />
       </Fact>
       <Fact term="Networks">
         <ValueList values={networks} empty="None" />

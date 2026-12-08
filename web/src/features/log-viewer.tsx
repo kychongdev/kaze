@@ -2,7 +2,12 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { RiRefreshLine } from "@remixicon/react"
 
 import { messageOf } from "@/api/client"
-import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import {
+  Alert,
+  AlertAction,
+  AlertDescription,
+  AlertTitle,
+} from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Field, FieldLabel } from "@/components/ui/field"
@@ -24,7 +29,13 @@ type Status = "connecting" | "live" | "ended" | "failed"
  * The log of a container, followed live. It stays at the newest line until
  * the reader scrolls up, and then stays where the reader is.
  */
-export function LogViewer({ serverId, containerId }: { serverId: string; containerId: string }) {
+export function LogViewer({
+  serverId,
+  containerId,
+}: {
+  serverId: string
+  containerId: string
+}) {
   const [attempt, setAttempt] = useState(0)
 
   // A new attempt starts from an empty log, which a key does without an effect.
@@ -75,13 +86,18 @@ function LogStream({
       setLines((current) => {
         const merged = current.concat(batch)
 
-        return merged.length > MAX_LINES ? merged.slice(merged.length - MAX_LINES) : merged
+        return merged.length > MAX_LINES
+          ? merged.slice(merged.length - MAX_LINES)
+          : merged
       })
     }
 
     readEventStream(path, abort.signal, (event) => {
       if (event.event === "log") {
-        const line = JSON.parse(event.data) as { stream: Line["stream"]; text: string }
+        const line = JSON.parse(event.data) as {
+          stream: Line["stream"]
+          text: string
+        }
 
         pending.push({ id: nextId++, stream: line.stream, text: line.text })
         setStatus("live")
@@ -128,7 +144,8 @@ function LogStream({
     const element = scroller.current
 
     if (element) {
-      const distance = element.scrollHeight - element.scrollTop - element.clientHeight
+      const distance =
+        element.scrollHeight - element.scrollTop - element.clientHeight
 
       setIsAtEnd(distance < NEAR_END)
     }
@@ -137,7 +154,10 @@ function LogStream({
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
-        <p className="flex items-center gap-2 text-sm text-muted-foreground" role="status">
+        <p
+          className="flex items-center gap-2 text-sm text-muted-foreground"
+          role="status"
+        >
           {status === "connecting" ? (
             <>
               <Spinner /> Opening the log
@@ -157,7 +177,10 @@ function LogStream({
               checked={isWrapping}
               onCheckedChange={(checked) => setIsWrapping(checked === true)}
             />
-            <FieldLabel htmlFor="wrap-lines" className="font-normal normal-case tracking-normal">
+            <FieldLabel
+              htmlFor="wrap-lines"
+              className="font-normal tracking-normal normal-case"
+            >
               Wrap long lines
             </FieldLabel>
           </Field>
@@ -195,7 +218,9 @@ function LogStream({
           className="h-[60svh] min-h-64 overflow-auto bg-background p-3 font-mono text-xs/5 text-foreground [color-scheme:dark]"
         >
           {lines.length === 0 && status !== "connecting" ? (
-            <p className="text-muted-foreground">This container has not written anything yet.</p>
+            <p className="text-muted-foreground">
+              This container has not written anything yet.
+            </p>
           ) : null}
           {lines.map((line) => (
             <div
@@ -206,7 +231,9 @@ function LogStream({
                 line.stream === "stderr" && "font-semibold text-destructive"
               )}
             >
-              {line.stream === "stderr" ? <span className="sr-only">Error output: </span> : null}
+              {line.stream === "stderr" ? (
+                <span className="sr-only">Error output: </span>
+              ) : null}
               {line.text || " "}
             </div>
           ))}

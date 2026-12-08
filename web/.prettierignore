@@ -5,3 +5,8 @@ pnpm-lock.yaml
 package-lock.json
 pnpm-lock.yaml
 yarn.lock
+dist/
+
+# Generated from ../api/openapi.yaml by `npm run generate`. Formatting it
+# would make it differ from what the generator writes.
+src/api/schema.d.ts

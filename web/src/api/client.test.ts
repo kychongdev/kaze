@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest"
 
-import { ApiError, can, detailOf, isStatus, messageOf, unwrap, type Me } from "./client"
+import {
+  ApiError,
+  can,
+  detailOf,
+  isStatus,
+  messageOf,
+  unwrap,
+  type Me,
+} from "./client"
 
 function me(access: Partial<Me["access"]>): Me {
   return {
@@ -35,7 +43,9 @@ describe("can", () => {
   })
 
   it("keeps a permission for one group inside that group", () => {
-    const user = me({ groups: [{ group_id: GROUP_A, permissions: ["container.exec"] }] })
+    const user = me({
+      groups: [{ group_id: GROUP_A, permissions: ["container.exec"] }],
+    })
 
     expect(can(user, "container.exec", GROUP_A)).toBe(true)
     expect(can(user, "container.exec", GROUP_B)).toBe(false)
@@ -53,7 +63,9 @@ describe("unwrap", () => {
   const answer = (status: number) => new Response(null, { status })
 
   it("returns the data of a success", async () => {
-    await expect(unwrap(Promise.resolve({ data: { ok: 1 }, response: answer(200) }))).resolves.toEqual({
+    await expect(
+      unwrap(Promise.resolve({ data: { ok: 1 }, response: answer(200) }))
+    ).resolves.toEqual({
       ok: 1,
     })
   })
@@ -71,7 +83,10 @@ describe("unwrap", () => {
   })
 
   it("still says something when the answer has no detail", async () => {
-    const request = Promise.resolve({ error: "<html>bad gateway</html>", response: answer(502) })
+    const request = Promise.resolve({
+      error: "<html>bad gateway</html>",
+      response: answer(502),
+    })
 
     await expect(unwrap(request)).rejects.toMatchObject({
       status: 502,
@@ -80,7 +95,9 @@ describe("unwrap", () => {
   })
 
   it("explains a request that never arrived", async () => {
-    await expect(unwrap(Promise.reject(new TypeError("Failed to fetch")))).rejects.toMatchObject({
+    await expect(
+      unwrap(Promise.reject(new TypeError("Failed to fetch")))
+    ).rejects.toMatchObject({
       status: 0,
       message: "Kaze could not be reached. Check your connection.",
     })
@@ -96,8 +113,12 @@ describe("error helpers", () => {
   })
 
   it("never shows a raw technical error to a person", () => {
-    expect(messageOf(new ApiError(404, "No such server."))).toBe("No such server.")
-    expect(messageOf(new TypeError("x is not a function"))).toBe("Something went wrong. Try again.")
+    expect(messageOf(new ApiError(404, "No such server."))).toBe(
+      "No such server."
+    )
+    expect(messageOf(new TypeError("x is not a function"))).toBe(
+      "Something went wrong. Try again."
+    )
     expect(messageOf("boom")).toBe("Something went wrong. Try again.")
   })
 

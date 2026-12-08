@@ -1,4 +1,8 @@
-import { useMutation, useQueryClient, useSuspenseQuery } from "@tanstack/react-query"
+import {
+  useMutation,
+  useQueryClient,
+  useSuspenseQuery,
+} from "@tanstack/react-query"
 import { Link, Outlet, useNavigate } from "@tanstack/react-router"
 import { RiArrowDownSLine } from "@remixicon/react"
 
@@ -55,7 +59,8 @@ export function AppShell() {
                 "aria-current": "page",
               }}
               inactiveProps={{
-                className: "border-transparent text-muted-foreground hover:text-foreground",
+                className:
+                  "border-transparent text-muted-foreground hover:text-foreground",
               }}
             >
               Servers
@@ -97,7 +102,11 @@ function AccountMenu() {
     <DropdownMenu>
       <DropdownMenuTrigger
         render={
-          <Button variant="ghost" size="sm" className="max-w-48 normal-case tracking-normal" />
+          <Button
+            variant="ghost"
+            size="sm"
+            className="max-w-48 tracking-normal normal-case"
+          />
         }
       >
         <span className="truncate">{me.user.name}</span>
@@ -105,7 +114,7 @@ function AccountMenu() {
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="min-w-56">
         <DropdownMenuGroup>
-          <DropdownMenuLabel className="truncate font-normal normal-case tracking-normal">
+          <DropdownMenuLabel className="truncate font-normal tracking-normal normal-case">
             {me.user.email}
           </DropdownMenuLabel>
         </DropdownMenuGroup>
@@ -118,7 +127,9 @@ function AccountMenu() {
           >
             <DropdownMenuRadioItem value="light">Light</DropdownMenuRadioItem>
             <DropdownMenuRadioItem value="dark">Dark</DropdownMenuRadioItem>
-            <DropdownMenuRadioItem value="system">Same as system</DropdownMenuRadioItem>
+            <DropdownMenuRadioItem value="system">
+              Same as system
+            </DropdownMenuRadioItem>
           </DropdownMenuRadioGroup>
         </DropdownMenuGroup>
         <DropdownMenuSeparator />

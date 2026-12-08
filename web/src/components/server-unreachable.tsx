@@ -9,9 +9,12 @@ export function ServerUnreachable({ server }: { server: Server }) {
       <Alert>
         <AlertTitle>The agent on this server is too old</AlertTitle>
         <AlertDescription>
-          It tried to connect, but it does not speak this version of Kaze. Replace the kaze
-          binary on the server with the current one, then run{" "}
-          <code className="font-mono whitespace-nowrap text-foreground">systemctl restart kaze-agent</code>.
+          It tried to connect, but it does not speak this version of Kaze.
+          Replace the kaze binary on the server with the current one, then run{" "}
+          <code className="font-mono whitespace-nowrap text-foreground">
+            systemctl restart kaze-agent
+          </code>
+          .
         </AlertDescription>
       </Alert>
     )
@@ -25,8 +28,11 @@ export function ServerUnreachable({ server }: { server: Server }) {
           ? `Its agent was last connected ${timeAgo(server.last_seen_at)}. `
           : "Its agent has never connected. "}
         Kaze cannot reach its Docker until the agent is back. On the server,{" "}
-        <code className="font-mono whitespace-nowrap text-foreground">systemctl status kaze-agent</code> shows what
-        it is doing. This page updates by itself when the server returns.
+        <code className="font-mono whitespace-nowrap text-foreground">
+          systemctl status kaze-agent
+        </code>{" "}
+        shows what it is doing. This page updates by itself when the server
+        returns.
       </AlertDescription>
     </Alert>
   )

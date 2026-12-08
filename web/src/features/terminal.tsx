@@ -66,7 +66,8 @@ function TerminalSession({
     }
 
     const terminal = new Xterm({
-      fontFamily: "ui-monospace, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace",
+      fontFamily:
+        "ui-monospace, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace",
       fontSize: 13,
       // A blinking cursor is motion with no information in it.
       cursorBlink: false,
@@ -156,7 +157,10 @@ function TerminalSession({
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
-        <p className="flex items-center gap-2 text-sm text-muted-foreground" role="status">
+        <p
+          className="flex items-center gap-2 text-sm text-muted-foreground"
+          role="status"
+        >
           {status.kind === "connecting" ? (
             <>
               <Spinner /> Opening a shell

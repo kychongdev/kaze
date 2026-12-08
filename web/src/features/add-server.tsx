@@ -2,7 +2,14 @@ import { useState, type FormEvent } from "react"
 import { useMutation, useQuery } from "@tanstack/react-query"
 import { RiAddLine } from "@remixicon/react"
 
-import { api, can, messageOf, unwrap, type EnrollmentToken, type Me } from "@/api/client"
+import {
+  api,
+  can,
+  messageOf,
+  unwrap,
+  type EnrollmentToken,
+  type Me,
+} from "@/api/client"
 import { groupsQuery } from "@/api/queries"
 import { CopyButton } from "@/components/copy-button"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -16,7 +23,12 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog"
-import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field"
+import {
+  Field,
+  FieldDescription,
+  FieldGroup,
+  FieldLabel,
+} from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import {
   Select,
@@ -49,7 +61,9 @@ export function AddServer({ me }: { me: Me }) {
         Add server
       </DialogTrigger>
       {/* Mounted only while open, so every opening starts from an empty form. */}
-      {isOpen ? <AddServerDialog me={me} onDone={() => setIsOpen(false)} /> : null}
+      {isOpen ? (
+        <AddServerDialog me={me} onDone={() => setIsOpen(false)} />
+      ) : null}
     </Dialog>
   )
 }
@@ -59,7 +73,9 @@ function AddServerDialog({ me, onDone }: { me: Me; onDone: () => void }) {
   const [groupId, setGroupId] = useState<string | null>(null)
   const [name, setName] = useState("")
 
-  const allowed = (groups.data ?? []).filter((group) => can(me, PERMISSION, group.id))
+  const allowed = (groups.data ?? []).filter((group) =>
+    can(me, PERMISSION, group.id)
+  )
   // With a single group there is nothing to choose.
   const chosenGroup = groupId ?? (allowed.length === 1 ? allowed[0].id : null)
 
@@ -90,13 +106,16 @@ function AddServerDialog({ me, onDone }: { me: Me; onDone: () => void }) {
       <DialogHeader className="pr-10">
         <DialogTitle>Add a server</DialogTitle>
         <DialogDescription>
-          Kaze makes a one-time token. You then run two commands on the server and it
-          connects by itself. The server needs Docker and no open port.
+          Kaze makes a one-time token. You then run two commands on the server
+          and it connects by itself. The server needs Docker and no open port.
         </DialogDescription>
       </DialogHeader>
 
       {groups.isPending ? (
-        <p className="flex items-center gap-2 text-sm text-muted-foreground" role="status">
+        <p
+          className="flex items-center gap-2 text-sm text-muted-foreground"
+          role="status"
+        >
           <Spinner /> Loading server groups
         </p>
       ) : groups.isError ? (
@@ -108,10 +127,11 @@ function AddServerDialog({ me, onDone }: { me: Me; onDone: () => void }) {
         <Alert>
           <AlertTitle>There is no server group yet</AlertTitle>
           <AlertDescription>
-            Every server belongs to a group. Make the first group together with its first
-            server, on the machine Kaze runs on:
+            Every server belongs to a group. Make the first group together with
+            its first server, on the machine Kaze runs on:
             <code className="mt-2 block font-mono text-xs wrap-anywhere text-foreground">
-              kaze token create --group production --create-group --server-name web-1
+              kaze token create --group production --create-group --server-name
+              web-1
             </code>
           </AlertDescription>
         </Alert>
@@ -129,7 +149,10 @@ function AddServerDialog({ me, onDone }: { me: Me; onDone: () => void }) {
               <Field>
                 <FieldLabel htmlFor="server-group">Group</FieldLabel>
                 <Select
-                  items={allowed.map((group) => ({ value: group.id, label: group.name }))}
+                  items={allowed.map((group) => ({
+                    value: group.id,
+                    label: group.name,
+                  }))}
                   value={chosenGroup}
                   onValueChange={(value) => setGroupId(value as string)}
                 >
@@ -146,7 +169,9 @@ function AddServerDialog({ me, onDone }: { me: Me; onDone: () => void }) {
                     </SelectGroup>
                   </SelectContent>
                 </Select>
-                <FieldDescription>Who may see and manage the server is set per group.</FieldDescription>
+                <FieldDescription>
+                  Who may see and manage the server is set per group.
+                </FieldDescription>
               </Field>
             ) : null}
 
@@ -163,8 +188,10 @@ function AddServerDialog({ me, onDone }: { me: Me; onDone: () => void }) {
               />
               <FieldDescription>
                 How the server is listed in Kaze
-                {allowed.length === 1 ? `, in the group ${allowed[0].name}` : ""}. It can be
-                renamed later.
+                {allowed.length === 1
+                  ? `, in the group ${allowed[0].name}`
+                  : ""}
+                . It can be renamed later.
               </FieldDescription>
             </Field>
           </FieldGroup>
@@ -190,7 +217,13 @@ function AddServerDialog({ me, onDone }: { me: Me; onDone: () => void }) {
   )
 }
 
-function TokenResult({ token, onDone }: { token: EnrollmentToken; onDone: () => void }) {
+function TokenResult({
+  token,
+  onDone,
+}: {
+  token: EnrollmentToken
+  onDone: () => void
+}) {
   const enroll = `kaze agent enroll --server ${window.location.origin} --token ${token.token}`
   const install = "kaze agent install"
 
@@ -199,8 +232,9 @@ function TokenResult({ token, onDone }: { token: EnrollmentToken; onDone: () => 
       <DialogHeader className="pr-10">
         <DialogTitle>Run this on {token.server_name}</DialogTitle>
         <DialogDescription>
-          As root, with the kaze binary at /usr/local/bin/kaze. The token works once, until{" "}
-          {dateTime(token.expires_at)}. It is not shown again after you close this.
+          As root, with the kaze binary at /usr/local/bin/kaze. The token works
+          once, until {dateTime(token.expires_at)}. It is not shown again after
+          you close this.
         </DialogDescription>
       </DialogHeader>
 
@@ -229,7 +263,9 @@ function Command({ step, command }: { step: string; command: string }) {
         <span className="text-sm font-medium">{step}</span>
         <CopyButton text={command} label={`Copy the command: ${step}`} />
       </div>
-      <code className="block bg-muted px-3 py-2 font-mono text-xs wrap-anywhere">{command}</code>
+      <code className="block bg-muted px-3 py-2 font-mono text-xs wrap-anywhere">
+        {command}
+      </code>
     </li>
   )
 }
