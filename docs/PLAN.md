@@ -958,6 +958,8 @@ Not done:
 
 Done when: every endpoint in the Swarm table works against a multi-node test swarm.
 
+Later phases (deploy hooks, agent install over SSH, uptime checks, scheduled cleanup, volume backups) are planned in [PLAN-2.md](PLAN-2.md).
+
 ## 18. To confirm during the build
 
 | Item | When |

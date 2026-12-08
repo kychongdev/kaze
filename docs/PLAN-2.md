@@ -1,0 +1,235 @@
+# Kaze: plan for the next features
+
+Status: proposed, 2026-12-08. Nothing here is built yet. Each "Open questions" item has a recommendation; it becomes a decision when the phase starts.
+
+This plan follows [PLAN.md](PLAN.md), whose phases 1 to 8 are built. Phase 9 (Swarm) stays in PLAN.md and is not scheduled; the phases below can come before or after it. The rules of PLAN.md hold here too: every operation declares its access and audit, schema changes go in a new migration and need a human review, secrets are never logged, and tests never touch the developer's own Docker.
+
+## Contents
+
+1. [Phase 10: deploy hooks](#phase-10-deploy-hooks)
+2. [Phase 11: agent install over SSH](#phase-11-agent-install-over-ssh)
+3. [Phase 12: uptime checks](#phase-12-uptime-checks)
+4. [Phase 13: scheduled cleanup](#phase-13-scheduled-cleanup)
+5. [Phase 14: volume backups](#phase-14-volume-backups)
+6. [Ideas not scheduled](#ideas-not-scheduled)
+7. [Git deploy, and why it is not here](#git-deploy-and-why-it-is-not-here)
+
+## Phase 10: deploy hooks
+
+A URL that, when called, pulls the newest images of a Compose project and deploys it. CI calls it after it pushed an image:
+
+```
+build image → push to registry → curl -X POST https://kaze.example.com/api/v1/hooks/<secret>
+```
+
+### Behaviour
+
+- A Compose project can have deploy hooks. Each has a name ("GitHub Actions"), a secret URL, and is on or off. The secret is 32 random bytes, shown once when the hook is made; Kaze stores only its SHA-256, like agent credentials. A hook can be given a new secret, which ends the old one.
+- Calling the hook runs what the dashboard's Pull and Deploy buttons run: `docker compose pull`, then `docker compose up --detach --remove-orphans`, with the project's current files and the group's registry logins.
+- The call answers `202 Accepted` at once with a run ID; the deploy goes on in the background. CI does not wait for minutes, and a lost connection does not stop the deploy.
+- One run per project at a time. A call that arrives during a run is remembered, and one more run follows when the current one ends; ten calls during a run still give one more run, not ten.
+- What a run printed is kept (see "Deploy output" below), and the project page lists the runs: when, which hook, how it ended.
+- A failed run notifies the alert channels the hook names.
+- The secret is in the URL, because many senders (Docker Hub, some registries and CI tools) cannot set headers. `Authorization: Bearer <secret>` against `/api/v1/hooks` works too, for those that can.
+- The hook URL is never logged: the request log writes `/api/v1/hooks/…`. The Caddyfile of the reference deployment drops the path from its access log for that route.
+- Calls are rate limited per source address and per hook. An unknown secret answers 404 and is not written to the audit log, like a wrong enrollment token.
+
+### Deploy output
+
+Today only the exit code of a deploy is kept (PLAN.md, phase 7). With hooks nobody watches, so the output of every Compose command, from the dashboard or from a hook, is stored with its run: at most 1 MiB per run, the end kept when it is longer, for 90 days.
+
+### Permissions and audit
+
+- Making, changing and removing hooks needs `compose.deploy` for the project's group.
+- A run is written to the audit log as `compose.hook_deploy`, with no user and the hook's name as the actor. `audit_log.user_id` already allows no user.
+
+### API
+
+| Method and path | Purpose |
+|---|---|
+| `GET, POST /servers/{id}/compose/{name}/hooks` | List and make hooks; making one answers the secret URL, once |
+| `PATCH, DELETE /servers/{id}/compose/{name}/hooks/{hookId}` | Rename, turn on or off, remove |
+| `POST /servers/{id}/compose/{name}/hooks/{hookId}/rotate` | A new secret; the old one stops working |
+| `GET /servers/{id}/compose/{name}/runs`; `GET …/runs/{runId}` | The runs of a project, and one run with its output |
+| `POST /hooks/{secret}`, `POST /hooks` with a bearer secret | The hook itself. Access `public`; the secret is the proof |
+
+### Schema
+
+`compose_hooks` (`id`, `project_id`, `name`, `secret_hash`, `is_enabled`, `channel_ids`, `created_by`, `created_at`) and `compose_runs` (`id`, `project_id`, `hook_id` or `user_id`, `command`, `started_at`, `ended_at`, `exit_code`, `output` compressed). Needs a human review.
+
+### Open questions
+
+- Whether a hook may name the image tag to deploy (for example `?tag=1.4.2`, written into `.env` as a new version). Recommendation: not in phase 10. Projects that use `:latest` or a tag in `.env` changed by hand work as they are; pinning by hook can come after.
+- Whether Swarm stacks get hooks too. Recommendation: yes, in phase 9, with the same tables.
+
+Done when: a GitHub Actions job pushes an image and calls the hook, and the project runs the new image, with the run and its output on the project page.
+
+## Phase 11: agent install over SSH
+
+Adding a server today means logging in to it and running three commands. With this, the dashboard does it: you give an SSH login once, Kaze connects, installs the agent and forgets the login.
+
+This is not the "agentless SSH connections" that PLAN.md leaves out. SSH is used only to install, repair or upgrade the agent. Everything else still goes through the agent.
+
+### Install
+
+1. In "Add server", choose "Install over SSH". Enter the address, port (22), user, and either a password or a private key (pasted, with its passphrase if it has one). If the user is not root, a sudo password may be needed too.
+2. Kaze connects and shows the server's host key fingerprint. You compare it and confirm. You can also paste the expected fingerprint before connecting, and Kaze then refuses any other.
+3. Kaze checks the machine and says what it found: OS and CPU type (`uname -sm`), whether it can become root, whether Docker and the Compose plugin are installed, whether `/usr/local/bin/kaze` and a `kaze-agent` service already exist.
+4. Kaze copies the agent binary for that CPU type (from `KAZE_AGENT_DIR`, as agent upgrades do) to `/usr/local/bin/kaze`, checks its SHA-256 on the server, makes an enrollment token for it, and runs `kaze agent enroll` and `kaze agent install`.
+5. Each step is shown as it happens. The server shows as online when the agent connects.
+
+Docker is not installed by Kaze. A server without it is refused with words that say how to install it. Recommendation: keep it that way at first; installing Docker differs per distribution.
+
+### Repair and upgrade over SSH
+
+The same connection also fixes an agent that cannot be reached through its tunnel:
+
+- an agent from before phase 8, which cannot upgrade itself;
+- an agent whose protocol version is too old to connect (`agent_outdated`);
+- an agent that is stopped or broken.
+
+"Repair over SSH" on a server's page replaces the binary with Kaze's version and restarts the service. It keeps the agent's config file and credential.
+
+### Seeing and upgrading versions
+
+- The servers list gets an "Agent" column with the version, and marks agents that are not Kaze's version.
+- "Upgrade all agents" upgrades every online agent that needs it, through the tunnel, a few at a time, and shows which worked. Agents that cannot be reached are listed with "Repair over SSH".
+
+### Security
+
+- The SSH login is used once and kept in memory only for the run. It is never stored, logged or written to the audit log. The host key fingerprint and the user name are written to the audit log.
+- Kaze has to reach the server's SSH port. A server behind a firewall that only lets the agent dial out cannot be installed this way; the three commands still work.
+- Kaze connecting over SSH to an address someone types is a way into the network Kaze runs in. It needs a new permission, `server.install_ssh`, which only the Admin starter role has.
+- Host keys are always checked. "Accept any host key" is not offered.
+
+### API
+
+| Method and path | Purpose |
+|---|---|
+| `POST /groups/{id}/ssh-install` | Starts an install; the body has the address, login and expected or confirmed fingerprint. Server-sent events report each step |
+| `POST /ssh/host-key` | Connects without logging in and answers the host key fingerprint, for step 2 |
+| `POST /servers/{id}/ssh-repair` | Replaces the binary and restarts the agent over SSH; events as above |
+| `POST /agents/upgrade` | Upgrades every agent that needs it and that the user may upgrade; events per server |
+
+### Open questions
+
+- Whether to keep an SSH key for later repairs. Recommendation: no. A stored root key in Kaze is a large target; a repair asks for the login again.
+- Which library. Recommendation: `golang.org/x/crypto/ssh`, with SFTP from `github.com/pkg/sftp`, or `cat` over the session's stdin to avoid the extra library.
+
+Done when: a fresh Linux server with Docker is added from the dashboard without opening a terminal on it, and an agent from before phase 8 is upgraded from the dashboard over SSH.
+
+## Phase 12: uptime checks
+
+Kaze checks the apps themselves, not only the servers: an address is called every minute, and an alert is sent when it stops answering or its certificate is about to run out.
+
+### Behaviour
+
+- A check has a name, a group (for access), a URL, a method (GET or HEAD), the expected status codes (200–399 by default), optionally a text the answer must contain, a timeout (10 seconds) and an interval (30 seconds to 1 hour, 1 minute by default).
+- TCP checks too: a host and port that must accept a connection.
+- Checks run from the Kaze process, a few at a time. A check is "down" after a number of failures in a row (2 by default), so one dropped packet does not wake anyone, and "up" at the first success.
+- For HTTPS addresses Kaze reads the certificate's expiry date at every check.
+- Each result is stored: when, up or down, response time, status code, and the error in words. Raw results are kept 30 days, hourly summaries (uptime percent, average and slowest response) a year, in the same way as metrics.
+- Redirects are followed up to 5 times, and the check reports the last answer.
+
+### Alerts
+
+Two new alert rule kinds, using the channels of phase 8:
+
+- `check_down`: a check is down; it recovers when the check is up again.
+- `cert_expiring`: a certificate runs out within a number of days (14 by default).
+
+A rule applies to one check, the checks of a group, or every check, the way server rules apply to servers.
+
+### Dashboard
+
+An "Uptime" area: every check with its state, uptime over 24 hours and 30 days, response time, and certificate expiry. A check's page shows the response time chart, the outages, and the last errors.
+
+### Permissions
+
+`check.view` and `check.manage`, per group. Like webhook addresses, a check can point anywhere Kaze can reach, including the network Kaze runs in; see the SSRF item in PLAN.md section 18.
+
+### Open questions
+
+- Whether checks may run from an agent instead of Kaze, to check addresses only reachable inside a server's network. Recommendation: later; it needs a new stream type.
+- Whether to offer a public status page. Recommendation: later, if wanted; it is a page without a login and needs its own design.
+
+Done when: a check of a site that is stopped sends a notification within two minutes, and one of a site whose certificate runs out within 14 days sends one too.
+
+## Phase 13: scheduled cleanup
+
+Old images and build cache fill disks; this is the usual cause of a full-disk alert. Kaze can already prune by hand (`system.prune`). This phase runs it on a schedule, and shows first what it would remove.
+
+### Behaviour
+
+- A cleanup plan applies to a server, a group or every server, and says when it runs (daily or weekly, at a time in Kaze's time zone) and what it removes:
+  - stopped containers older than N days;
+  - images not used by any container, older than N days (dangling images only, or all unused);
+  - build cache older than N days;
+  - unused networks.
+- Volumes are never removed by a plan. They hold data; removing them stays a manual action.
+- Anything with the label `kaze.keep=true` is kept. Images used by the current version of a Compose project are kept even if its containers are stopped.
+- "Preview" lists what the plan would remove on each server now, and how much space it would free, without removing anything.
+- Each run is recorded per server: what was removed, how much space was freed, what failed. A server that is offline at the time is done when it is back, once.
+- A run that fails notifies the channels the plan names. A run is written to the audit log as `docker.scheduled_prune`, with the plan as the actor.
+
+### Permissions
+
+Making plans needs `system.prune` where the plan applies.
+
+### Open questions
+
+- Whether to also offer "Clean up now" for a plan. Recommendation: yes; it runs the plan once, after the preview.
+
+Done when: a weekly plan removes old images from two servers and the dashboard says how much space it freed on each.
+
+## Phase 14: volume backups
+
+Backups of the data in Docker volumes, on a schedule, to storage outside the server, and a way to restore them.
+
+### Where backups go
+
+S3-compatible storage: AWS S3, Cloudflare R2, Backblaze B2, MinIO and others. A destination has an endpoint, bucket, path prefix, access key and secret, stored encrypted in Kaze like registry passwords. Recommendation: S3-compatible only at first; SFTP to another server can follow.
+
+### Behaviour
+
+- A backup plan names what to back up (named volumes of a server, or the volumes of a Compose project), a destination, a schedule, and how many to keep (for example the last 7 daily, 4 weekly and 6 monthly).
+- The agent does the work, so the data goes from the server straight to the storage and never through Kaze:
+  1. It starts a small helper container with the volume mounted read-only.
+  2. It streams the volume out as a tar file, compressed with zstd and encrypted.
+  3. It uploads that to the destination in parts.
+- **Consistency.** Copying the files of a running database can give a broken backup. A plan says, per volume, one of:
+  - copy while running, for files that do not change much;
+  - stop the containers that use the volume, copy, start them again;
+  - run a command in a container first (for example `pg_dump` into the volume) and copy the result.
+- **Encryption.** Every backup is encrypted before it leaves the server, with a key per destination that Kaze makes and stores encrypted. The dashboard shows the key once and asks to keep a copy: without it, backups cannot be restored if Kaze itself is lost.
+- **Restore** puts a backup into a new volume, or into the old one after its containers are stopped and after a confirmation. A backup can be restored to another server.
+- Each run is recorded with its size and duration. A failed run notifies the plan's channels. Old backups beyond what the plan keeps are deleted from the storage.
+- Kaze's own database can be backed up to the same destination, with `pg_dump`, on a schedule. Recommendation: include it; today that is a manual step in deploy/README.md.
+
+### Agent and protocol
+
+Two new stream types, `backup` and `restore`. Like `upgrade`, they need no new protocol version: an older agent refuses them with words, and phase 8 upgrades it from the dashboard. The storage credentials travel in the stream header, over the tunnel, for that run only; the agent does not keep them.
+
+### Permissions
+
+`backup.view`, `backup.manage` (plans and destinations) and `backup.restore`, per group. Restoring over an existing volume is the most dangerous action in Kaze and is audited with the volume's name.
+
+### Open questions
+
+- Whether bind mounts (host folders) can be backed up too. Recommendation: yes, folders under a list the agent's config allows, so Kaze cannot read arbitrary host files.
+- Which encryption. Recommendation: `age`, an established format with a Go library, so a backup can also be opened without Kaze.
+
+Done when: a Compose project with a PostgreSQL volume is backed up every night to S3-compatible storage, the oldest backups are deleted as planned, and a backup is restored to a second server and the database works there.
+
+## Ideas not scheduled
+
+Suggested on 2026-12-08 and not chosen yet:
+
+- Container alerts: a container stopped, keeps restarting, or fails its health check.
+- Publishing the container image to GitHub's registry on each release tag, so updating Kaze is `docker compose pull`.
+
+## Git deploy, and why it is not here
+
+"Git deploy" means Kaze itself watches a Git repository. On every push it fetches the code, builds the images from the Dockerfiles in it, and deploys the Compose file from the repository. That is how Coolify, Dokploy or Heroku work. Kaze would then be the CI system: it would need build machines, build caches, Git credentials and a place to keep build logs.
+
+PLAN.md leaves it out (section 19). The deploy hooks of phase 10 cover the same need in the usual way: the CI you already use (GitHub Actions, GitLab CI) builds and pushes the image, then calls Kaze to deploy it.
