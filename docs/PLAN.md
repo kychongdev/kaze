@@ -864,6 +864,17 @@ What differs from the first plan. The `metrics` stream has no header: what the h
 
 Known limits: an agent that runs in a container measures that container, not the host, unless it is given the host's `/proc`. macOS lists every APFS volume as a disk; managed servers run Linux. Kaze's own development Docker (`KAZE_DEV_DOCKER_HOST`) has no metrics, as it has no agent.
 
+**Fixed after a review** (December 2026):
+
+- A name with a NUL byte passed the protocol's check but not PostgreSQL's, and the refused row failed every batch it was in, for every server, until it fell out of the queue. Names with control characters are refused now, and a batch the database refuses is halved until the one sample at fault is found and dropped.
+- An agent could send samples at any pace and open any number of metrics streams. Kaze keeps at most one sample a second per server and serves one metrics stream per agent.
+- The agent did not notice when Kaze ended the metrics stream and kept sending into nothing; and while it waited to open the stream again it also held back reconnecting, by up to 30 seconds. Both are fixed.
+- A server whose clock is so far off that its samples are skipped now says so: `clock_ahead_seconds` on the server, and a notice on its metrics page.
+- With raw samples kept for less than a day, yesterday's partitions were made and dropped again every hour.
+- The metrics page: see the commit "fix(web): say what the metrics page knows instead of going quiet".
+
+The backend fixes of this list are in the commit "feat(agent): run docker compose commands for kaze": it was made while they were still uncommitted in the same folder and took them along.
+
 - Agent sampler and the `metrics` stream, with buffering while disconnected.
 - Partitioned tables, batch ingest, rollups and retention jobs.
 - History, live and overview endpoints.
