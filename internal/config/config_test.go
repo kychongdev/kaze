@@ -34,6 +34,7 @@ func setEnv(t *testing.T, overrides map[string]string) {
 		"KAZE_SETUP_LINK_TTL":  "24h",
 		"KAZE_AUDIT_RETENTION": "8760h",
 		"KAZE_TERMINAL_IDLE":   "30m",
+		"KAZE_PREVIEW_DOMAIN":  "",
 		"KAZE_TRUSTED_PROXIES": "",
 		"KAZE_LOG_FORMAT":      "json",
 		"KAZE_LOG_LEVEL":       "info",
@@ -134,6 +135,13 @@ func TestLoad_Invalid(t *testing.T) { //nolint:paralleltest // changes environme
 		{name: "zero setup link ttl", overrides: map[string]string{"KAZE_SETUP_LINK_TTL": "0s"}, mentions: "KAZE_SETUP_LINK_TTL"},
 		{name: "audit retention too short", overrides: map[string]string{"KAZE_AUDIT_RETENTION": "1h"}, mentions: "KAZE_AUDIT_RETENTION"},
 		{name: "terminal idle too short", overrides: map[string]string{"KAZE_TERMINAL_IDLE": "5s"}, mentions: "KAZE_TERMINAL_IDLE"},
+		{name: "preview domain is an address", overrides: map[string]string{"KAZE_PREVIEW_DOMAIN": "203.0.113.10"}, mentions: "sslip.io"},
+		{name: "preview domain with a path", overrides: map[string]string{"KAZE_PREVIEW_DOMAIN": "https://preview.example.com/x"}, mentions: "KAZE_PREVIEW_DOMAIN"},
+		{name: "preview domain with another scheme", overrides: map[string]string{"KAZE_PREVIEW_DOMAIN": "ftp://preview.example.com"}, mentions: "KAZE_PREVIEW_DOMAIN"},
+		{name: "preview domain is the dashboard", overrides: map[string]string{"KAZE_PREVIEW_DOMAIN": "kaze.example.com"}, mentions: "dashboard"},
+		{name: "preview domain above the dashboard", overrides: map[string]string{"KAZE_PREVIEW_DOMAIN": "example.com"}, mentions: "dashboard"},
+		{name: "preview domain under the dashboard", overrides: map[string]string{"KAZE_PREVIEW_DOMAIN": "preview.kaze.example.com"}, mentions: "dashboard"},
+		{name: "preview domain is not a host name", overrides: map[string]string{"KAZE_PREVIEW_DOMAIN": "pre_view.example.com"}, mentions: "KAZE_PREVIEW_DOMAIN"},
 		{name: "unknown log format", overrides: map[string]string{"KAZE_LOG_FORMAT": "xml"}, mentions: "KAZE_LOG_FORMAT"},
 		{name: "bad duration", overrides: map[string]string{"KAZE_SESSION_IDLE": "soon"}, mentions: "SessionIdle"},
 		{name: "bad proxy", overrides: map[string]string{"KAZE_TRUSTED_PROXIES": "10.0.0.1,proxy"}, mentions: "KAZE_TRUSTED_PROXIES"},
@@ -251,6 +259,40 @@ func TestLoad_DevDockerHost_Invalid(t *testing.T) { //nolint:paralleltest // cha
 			_, err := Load()
 			require.ErrorIs(t, err, ErrInvalid)
 			assert.Contains(t, err.Error(), "KAZE_DEV_DOCKER_HOST")
+		})
+	}
+}
+
+func TestLoad_PreviewDomain(t *testing.T) { //nolint:paralleltest // changes environment variables
+	tests := []struct {
+		name     string
+		public   string
+		value    string
+		expected string
+	}{
+		{name: "not set turns previews off", public: "https://kaze.example.com", value: "", expected: ""},
+		{name: "a bare host name is plain http", public: "https://kaze.example.com", value: "203.0.113.10.sslip.io", expected: "http://203.0.113.10.sslip.io"},
+		{name: "https for a domain of one's own", public: "https://kaze.example.com", value: "https://preview.example.com", expected: "https://preview.example.com"},
+		{name: "case and a trailing slash do not matter", public: "https://kaze.example.com", value: " HTTPS://Preview.Example.COM/ ", expected: "https://preview.example.com"},
+		{name: "a sibling of the dashboard", public: "https://kaze.example.com", value: "preview.example.com", expected: "http://preview.example.com"},
+		{name: "on a development machine", public: "http://localhost:8080", value: "http://preview.localhost:8080", expected: "http://preview.localhost:8080"},
+	}
+
+	for _, tt := range tests { //nolint:paralleltest // changes environment variables
+		t.Run(tt.name, func(t *testing.T) {
+			setEnv(t, map[string]string{"KAZE_PUBLIC_URL": tt.public, "KAZE_PREVIEW_DOMAIN": tt.value})
+
+			cfg, err := Load()
+			require.NoError(t, err)
+
+			if tt.expected == "" {
+				assert.Nil(t, cfg.PreviewDomain)
+
+				return
+			}
+
+			require.NotNil(t, cfg.PreviewDomain)
+			assert.Equal(t, tt.expected, cfg.PreviewDomain.String())
 		})
 	}
 }

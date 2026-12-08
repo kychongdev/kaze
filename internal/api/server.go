@@ -34,6 +34,7 @@ import (
 	"github.com/kychongdev/kaze/internal/fleet"
 	"github.com/kychongdev/kaze/internal/hub"
 	"github.com/kychongdev/kaze/internal/identity"
+	"github.com/kychongdev/kaze/internal/preview"
 	"github.com/kychongdev/kaze/internal/terminal"
 )
 
@@ -102,6 +103,9 @@ type Deps struct {
 	Hub *hub.Hub
 	// Terminal opens host terminals and records terminal sessions.
 	Terminal *terminal.Service
+	// Previews stores the open previews. Their traffic does not come
+	// through this package: see preview.Service.ServeHTTP.
+	Previews *preview.Service
 	// UI holds the files of the built dashboard, with index.html at the
 	// root. It is nil in a binary built without the dashboard.
 	UI     fs.FS
@@ -133,6 +137,7 @@ type Server struct {
 	docker   *docker.Service
 	hub      *hub.Hub
 	terminal *terminal.Service
+	previews *preview.Service
 	// terminalIdle closes a terminal that got no input for this long.
 	terminalIdle time.Duration
 	ui           fs.FS
@@ -183,6 +188,7 @@ func New(ctx context.Context, cfg Config, deps Deps, opts ...Option) (*Server, e
 		docker:         deps.Docker,
 		hub:            deps.Hub,
 		terminal:       deps.Terminal,
+		previews:       deps.Previews,
 		terminalIdle:   cmp.Or(cfg.TerminalIdle, defaultTerminalIdle),
 		ui:             deps.UI,
 		logger:         deps.Logger,

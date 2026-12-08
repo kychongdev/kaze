@@ -11,6 +11,7 @@ import (
 	"github.com/kychongdev/kaze/internal/fleet"
 	"github.com/kychongdev/kaze/internal/hub"
 	"github.com/kychongdev/kaze/internal/identity"
+	"github.com/kychongdev/kaze/internal/preview"
 	"github.com/kychongdev/kaze/internal/terminal"
 )
 
@@ -82,6 +83,10 @@ var knownProblems = []struct {
 	{err: fleet.ErrAgentCredentialInvalid, status: http.StatusUnauthorized, detail: detailBadAgentCredential},
 	{err: docker.ErrOffline, status: http.StatusServiceUnavailable, detail: "The server is offline."},
 	{err: hub.ErrNoAgent, status: http.StatusConflict, detail: "This server is reached without an agent, so it has no host terminal."},
+	{err: preview.ErrDisabled, status: http.StatusConflict, detail: "Previews are not set up on this Kaze: KAZE_PREVIEW_DOMAIN is not set."},
+	{err: preview.ErrNotFound, status: http.StatusNotFound, detail: detailNoPreview},
+	{err: preview.ErrInvalidPort, status: http.StatusBadRequest, detail: "The port must be between 1 and 65535."},
+	{err: preview.ErrInvalidContainer, status: http.StatusBadRequest, detail: "This container's name cannot be used for a preview."},
 	{err: terminal.ErrInvalidSize, status: http.StatusBadRequest, detail: "The terminal size is out of range."},
 }
 

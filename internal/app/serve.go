@@ -14,6 +14,7 @@ import (
 	"github.com/kychongdev/kaze/internal/api"
 	"github.com/kychongdev/kaze/internal/docker"
 	"github.com/kychongdev/kaze/internal/hub"
+	"github.com/kychongdev/kaze/internal/preview"
 	"github.com/kychongdev/kaze/internal/store"
 	"github.com/kychongdev/kaze/internal/terminal"
 	"github.com/kychongdev/kaze/web"
@@ -62,6 +63,8 @@ func (a *App) Serve(ctx context.Context) error {
 		a.logger.InfoContext(ctx, "ended terminal sessions left open by the last run", slog.Int64("sessions", leftOpen))
 	}
 
+	previews := preview.New(a.pool, agents, a.cfg.PreviewDomain, a.logger)
+
 	handler, err := api.New(
 		ctx,
 		api.Config{
@@ -80,6 +83,7 @@ func (a *App) Serve(ctx context.Context) error {
 			Docker:   docker.New(agents),
 			Hub:      agents,
 			Terminal: shells,
+			Previews: previews,
 			UI:       a.dashboard(ctx),
 			Logger:   a.logger,
 		},
@@ -96,8 +100,12 @@ func (a *App) Serve(ctx context.Context) error {
 		return fmt.Errorf("listening on %s: %w", a.cfg.ListenAddr, err)
 	}
 
+	if previews.IsEnabled() {
+		a.logger.InfoContext(ctx, "previews are served", slog.String("domain", a.cfg.PreviewDomain.String()))
+	}
+
 	server := &http.Server{
-		Handler:           handler,
+		Handler:           previews.Route(handler),
 		ReadHeaderTimeout: readHeaderTimeout,
 		ReadTimeout:       readTimeout,
 		WriteTimeout:      writeTimeout,

@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"net/netip"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -26,6 +27,9 @@ const (
 	LogFormatJSON = "json"
 	LogFormatText = "text"
 )
+
+// previewHostPattern is a DNS name of lower-case labels.
+var previewHostPattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$`)
 
 const (
 	minAuditRetention = 24 * time.Hour
@@ -60,6 +64,10 @@ type Config struct {
 	AuditRetention time.Duration
 	// TerminalIdle closes a terminal that got no input for this long.
 	TerminalIdle time.Duration
+	// PreviewDomain is where preview hostnames live: a scheme, a host and
+	// maybe a port, such as http://203.0.113.10.sslip.io. Nil turns
+	// previews off.
+	PreviewDomain *url.URL
 	// TrustedProxies lists the reverse proxies in front of Kaze. The
 	// X-Forwarded-For header is believed only on connections from them.
 	TrustedProxies []netip.Prefix
@@ -99,6 +107,7 @@ type settings struct {
 	SetupLinkTTL   time.Duration `env:"KAZE_SETUP_LINK_TTL"  envDefault:"24h"`
 	AuditRetention time.Duration `env:"KAZE_AUDIT_RETENTION" envDefault:"8760h"`
 	TerminalIdle   time.Duration `env:"KAZE_TERMINAL_IDLE"   envDefault:"30m"`
+	PreviewDomain  string        `env:"KAZE_PREVIEW_DOMAIN"`
 	TrustedProxies []string      `env:"KAZE_TRUSTED_PROXIES" envSeparator:","`
 	DevDockerHost  string        `env:"KAZE_DEV_DOCKER_HOST"`
 }
@@ -130,6 +139,10 @@ func Load() (Config, error) {
 	}
 
 	if cfg.SecretKey, err = parseSecretKey(raw.SecretKey); err != nil {
+		return Config{}, err
+	}
+
+	if cfg.PreviewDomain, err = parsePreviewDomain(raw.PreviewDomain, cfg.PublicURL); err != nil {
 		return Config{}, err
 	}
 
@@ -250,6 +263,88 @@ func parsePublicURL(raw string) (*url.URL, error) {
 	}
 
 	return parsed, nil
+}
+
+// parsePreviewDomain reads KAZE_PREVIEW_DOMAIN: a host name, with a scheme
+// and a port when the links should carry them. A bare host name means
+// plain http. An empty value turns previews off.
+//
+// security: a previewed app is somebody's code on a hostname of ours. Its
+// hostnames must be apart from the dashboard's, in both directions: an app
+// under the dashboard's own name is closer to its cookies than it should
+// be, and a dashboard under the preview domain would be taken for a preview.
+func parsePreviewDomain(raw string, public *url.URL) (*url.URL, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil, nil //nolint:nilnil // no domain and no error means previews are off
+	}
+
+	if !strings.Contains(raw, "://") {
+		raw = "http://" + raw
+	}
+
+	parsed, err := url.Parse(strings.TrimSuffix(raw, "/"))
+	if err != nil || parsed.Hostname() == "" {
+		return nil, invalid("KAZE_PREVIEW_DOMAIN must be a host name, such as 203.0.113.10.sslip.io or https://preview.example.com")
+	}
+
+	host, err := previewHost(parsed)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := checkApart(host, strings.ToLower(public.Hostname())); err != nil {
+		return nil, err
+	}
+
+	// Lower case, and with the port a link needs when there is one.
+	if port := parsed.Port(); port != "" {
+		parsed.Host = host + ":" + port
+	} else {
+		parsed.Host = host
+	}
+
+	return parsed, nil
+}
+
+// previewHost checks the shape of a preview domain and returns its host
+// name in lower case.
+func previewHost(parsed *url.URL) (string, error) {
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return "", invalid("KAZE_PREVIEW_DOMAIN must use http:// or https://")
+	}
+
+	hasExtra := parsed.Path != "" || parsed.RawQuery != "" || parsed.Fragment != "" || parsed.User != nil
+	if hasExtra {
+		return "", invalid("KAZE_PREVIEW_DOMAIN must be only a host name, with a scheme and a port if needed")
+	}
+
+	host := strings.ToLower(parsed.Hostname())
+
+	if _, err := netip.ParseAddr(host); err == nil {
+		return "", invalid("KAZE_PREVIEW_DOMAIN must be a host name, not an address: use <address>.sslip.io")
+	}
+
+	if !previewHostPattern.MatchString(host) {
+		return "", invalid("KAZE_PREVIEW_DOMAIN is not a valid host name")
+	}
+
+	return host, nil
+}
+
+// checkApart refuses a preview domain whose hostnames are not apart from
+// the dashboard's.
+func checkApart(preview, dashboard string) error {
+	switch {
+	case preview == dashboard, strings.HasSuffix(dashboard, "."+preview):
+		return invalid("KAZE_PREVIEW_DOMAIN must not be the dashboard's own host name or a parent of it")
+	case strings.HasSuffix(preview, "."+dashboard) && !isLoopbackHost(dashboard):
+		// On a development machine the dashboard is "localhost" and
+		// "preview.localhost" is the only name that needs no setup.
+		return invalid("KAZE_PREVIEW_DOMAIN must not be under the dashboard's host name")
+	default:
+		return nil
+	}
 }
 
 func parseSecretKey(raw string) ([]byte, error) {

@@ -545,6 +545,107 @@ paths:
         default:
           $ref: "#/components/responses/Problem"
 
+  /previews:
+    get:
+      tags: [previews]
+      operationId: listPreviews
+      summary: Open previews on the servers where the current user holds `preview.view`.
+      description: |
+        A preview's link is its only protection, so this list is as
+        sensitive as the apps behind it.
+      x-kaze-access: permission:preview.view
+      responses:
+        "200":
+          description: The open previews, newest first.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PreviewList"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /previews/tls-check:
+    get:
+      tags: [previews]
+      operationId: checkPreviewHost
+      summary: Whether a hostname is an open preview. For the web server in front of Kaze.
+      description: |
+        With a preview domain of your own, the web server in front of Kaze
+        gets a certificate for a preview hostname the first time it is used.
+        It asks here first (Caddy: `on_demand_tls { ask ... }`), so nobody
+        can make it fetch certificates for made-up names.
+
+        Answers 200 for the hostname of an open preview and 404 for anything
+        else. It says nothing a visitor of that hostname could not find out.
+      x-kaze-access: public
+      parameters:
+        - name: domain
+          in: query
+          required: true
+          schema:
+            type: string
+            maxLength: 255
+      responses:
+        "200":
+          description: The hostname is an open preview.
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /previews/{pid}:
+    parameters:
+      - name: pid
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    delete:
+      tags: [previews]
+      operationId: closePreview
+      summary: Close a preview. Its link stops working at once.
+      x-kaze-access: permission:preview.remove
+      x-kaze-audit: preview.remove
+      responses:
+        "204":
+          description: Closed.
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /servers/{id}/previews:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [previews]
+      operationId: openPreview
+      summary: Open a preview for one port of a container.
+      description: |
+        Returns a link that anyone can open, without logging in, until the
+        preview is closed. It carries web traffic only (HTTP and WebSockets).
+
+        The preview follows the container by name, so it keeps working when
+        the container is edited and recreated. Opening the same port of the
+        same container again returns the preview that is already there.
+
+        Answers 409 when this Kaze has no preview domain
+        (`KAZE_PREVIEW_DOMAIN`).
+      x-kaze-access: permission:preview.create
+      x-kaze-audit: preview.create
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NewPreview"
+      responses:
+        "201":
+          description: The preview, new or already open.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Preview"
+        default:
+          $ref: "#/components/responses/Problem"
+
   /servers:
     get:
       tags: [servers]
@@ -2124,6 +2225,64 @@ components:
         result:
           type: string
           enum: [ok, denied, error]
+
+    PreviewList:
+      type: object
+      required: [is_enabled, previews]
+      properties:
+        is_enabled:
+          type: boolean
+          description: False when this Kaze has no preview domain, so none can be opened.
+        previews:
+          type: array
+          items:
+            $ref: "#/components/schemas/Preview"
+
+    Preview:
+      type: object
+      required: [id, server_id, server_name, group_id, container_id, container_name, port, url, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        server_id:
+          type: string
+          format: uuid
+        server_name:
+          type: string
+        group_id:
+          type: string
+          format: uuid
+        container_id:
+          type: string
+          description: The container's ID when the preview was opened.
+        container_name:
+          type: string
+          description: The name the preview follows.
+        port:
+          type: integer
+          minimum: 1
+          maximum: 65535
+        url:
+          type: string
+          description: The link to hand out. Empty when previews were turned off after this one was opened.
+        created_at:
+          type: string
+          format: date-time
+
+    NewPreview:
+      type: object
+      required: [container, port]
+      properties:
+        container:
+          type: string
+          description: The name or ID of a container on the server.
+          pattern: "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,254}$"
+        port:
+          type: integer
+          description: The port the app listens on inside the container.
+          minimum: 1
+          maximum: 65535
 
     Server:
       type: object

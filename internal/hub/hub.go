@@ -218,8 +218,8 @@ func (h *Hub) Client(ctx context.Context, serverID uuid.UUID) (*client.Client, e
 	return nil, docker.ErrOffline
 }
 
-// ErrNoAgent is returned by OpenTerminal for the development server, which
-// Kaze reaches without an agent.
+// ErrNoAgent is returned by OpenTerminal and OpenTCP for the development
+// server, which Kaze reaches without an agent.
 var ErrNoAgent = errors.New("hub: this server has no agent")
 
 // OpenTerminal starts a shell on the server itself and returns the stream
@@ -230,6 +230,21 @@ var ErrNoAgent = errors.New("hub: this server has no agent")
 // ErrNoAgent for the development server, and a *tunnel.RefusedError when
 // the agent will not open a shell, with the agent's reason.
 func (h *Hub) OpenTerminal(ctx context.Context, serverID uuid.UUID, size tunnel.TerminalHeader) (net.Conn, error) {
+	return h.open(ctx, serverID, tunnel.StreamTerminal, size)
+}
+
+// OpenTCP connects to a port of a container on the server and returns the
+// connection. The agent finds the container's address itself.
+//
+// The errors are those of OpenTerminal. A *tunnel.RefusedError says why the
+// port could not be reached: no such container, not running, nothing
+// listening.
+func (h *Hub) OpenTCP(ctx context.Context, serverID uuid.UUID, target tunnel.TCPHeader) (net.Conn, error) {
+	return h.open(ctx, serverID, tunnel.StreamTCP, target)
+}
+
+// open starts a stream that only an agent can serve.
+func (h *Hub) open(ctx context.Context, serverID uuid.UUID, kind tunnel.StreamType, header any) (net.Conn, error) {
 	h.mu.Lock()
 	current := h.sessions[serverID]
 	h.mu.Unlock()
@@ -242,14 +257,14 @@ func (h *Hub) OpenTerminal(ctx context.Context, serverID uuid.UUID, size tunnel.
 		return nil, docker.ErrOffline
 	}
 
-	stream, err := current.tunnel.Open(ctx, tunnel.StreamTerminal, size)
+	stream, err := current.tunnel.Open(ctx, kind, header)
 	if err != nil {
 		if errors.Is(err, tunnel.ErrClosed) {
 			// The agent went away between the lookup and the open.
 			return nil, docker.ErrOffline
 		}
 
-		return nil, fmt.Errorf("opening terminal on server %s: %w", serverID, err)
+		return nil, fmt.Errorf("opening %s stream to server %s: %w", kind, serverID, err)
 	}
 
 	return stream, nil

@@ -36,6 +36,7 @@ import (
 	"github.com/kychongdev/kaze/internal/fleet"
 	"github.com/kychongdev/kaze/internal/hub"
 	"github.com/kychongdev/kaze/internal/identity"
+	"github.com/kychongdev/kaze/internal/preview"
 	"github.com/kychongdev/kaze/internal/secret"
 	"github.com/kychongdev/kaze/internal/terminal"
 	"github.com/kychongdev/kaze/internal/testdb"
@@ -232,6 +233,11 @@ func newHarness(t *testing.T, options ...harnessOption) *harness {
 	agents := hub.New(logger)
 	dockerService := docker.New(agents)
 
+	previewDomain, err := url.Parse(testPreviewDomain)
+	require.NoError(t, err)
+
+	previews := preview.New(pool, agents, previewDomain, logger)
+
 	server, err := New(
 		t.Context(),
 		Config{PublicURL: publicURL, SessionIdle: time.Hour, SessionMax: 2 * time.Hour},
@@ -244,6 +250,7 @@ func newHarness(t *testing.T, options ...harnessOption) *harness {
 			Docker:   dockerService,
 			Hub:      agents,
 			Terminal: terminal.New(pool, agents),
+			Previews: previews,
 			Logger:   logger,
 		},
 		WithClock(clock.Now),
@@ -251,7 +258,9 @@ func newHarness(t *testing.T, options ...harnessOption) *harness {
 	require.NoError(t, err)
 	t.Cleanup(server.Close)
 
-	httpServer := httptest.NewServer(server)
+	// As in the real server, requests for a preview hostname never reach
+	// the API.
+	httpServer := httptest.NewServer(previews.Route(server))
 	t.Cleanup(httpServer.Close)
 
 	timedURL := ""
@@ -301,6 +310,10 @@ func newHarness(t *testing.T, options ...harnessOption) *harness {
 
 	return h
 }
+
+// testPreviewDomain is the preview domain of every harness. Nothing is
+// looked up in DNS: tests send the Host header themselves.
+const testPreviewDomain = "http://preview.test"
 
 // Test agents retry quickly, so a reconnect does not slow a test down.
 const (

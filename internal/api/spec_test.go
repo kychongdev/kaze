@@ -38,9 +38,13 @@ func TestLoadSpec(t *testing.T) {
 
 	// EnrollAgent is called by a server that joins: its proof is the
 	// one-time enrollment token in the request.
+	//
+	// CheckPreviewHost is asked by the web server in front of Kaze, which
+	// has no login. It answers only "this hostname is an open preview" or
+	// not, which anyone can find out by opening the hostname.
 	assert.ElementsMatch(
 		t,
-		[]string{"Login", "LoginTotp", "Logout", "GetSetup", "CompleteSetup", "EnrollAgent"},
+		[]string{"Login", "LoginTotp", "Logout", "GetSetup", "CompleteSetup", "EnrollAgent", "CheckPreviewHost"},
 		public,
 	)
 

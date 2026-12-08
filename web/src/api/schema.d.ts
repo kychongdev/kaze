@@ -289,6 +289,102 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/previews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Open previews on the servers where the current user holds `preview.view`.
+         * @description A preview's link is its only protection, so this list is as
+         *     sensitive as the apps behind it.
+         */
+        get: operations["listPreviews"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/previews/tls-check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Whether a hostname is an open preview. For the web server in front of Kaze.
+         * @description With a preview domain of your own, the web server in front of Kaze
+         *     gets a certificate for a preview hostname the first time it is used.
+         *     It asks here first (Caddy: `on_demand_tls { ask ... }`), so nobody
+         *     can make it fetch certificates for made-up names.
+         *
+         *     Answers 200 for the hostname of an open preview and 404 for anything
+         *     else. It says nothing a visitor of that hostname could not find out.
+         */
+        get: operations["checkPreviewHost"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/previews/{pid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                pid: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Close a preview. Its link stops working at once. */
+        delete: operations["closePreview"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/servers/{id}/previews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Open a preview for one port of a container.
+         * @description Returns a link that anyone can open, without logging in, until the
+         *     preview is closed. It carries web traffic only (HTTP and WebSockets).
+         *
+         *     The preview follows the container by name, so it keeps working when
+         *     the container is edited and recreated. Opening the same port of the
+         *     same container again returns the preview that is already there.
+         *
+         *     Answers 409 when this Kaze has no preview domain
+         *     (`KAZE_PREVIEW_DOMAIN`).
+         */
+        post: operations["openPreview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/servers": {
         parameters: {
             query?: never;
@@ -1358,6 +1454,35 @@ export interface components {
             /** @enum {string} */
             result: "ok" | "denied" | "error";
         };
+        PreviewList: {
+            /** @description False when this Kaze has no preview domain, so none can be opened. */
+            is_enabled: boolean;
+            previews: components["schemas"]["Preview"][];
+        };
+        Preview: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            server_id: string;
+            server_name: string;
+            /** Format: uuid */
+            group_id: string;
+            /** @description The container's ID when the preview was opened. */
+            container_id: string;
+            /** @description The name the preview follows. */
+            container_name: string;
+            port: number;
+            /** @description The link to hand out. Empty when previews were turned off after this one was opened. */
+            url: string;
+            /** Format: date-time */
+            created_at: string;
+        };
+        NewPreview: {
+            /** @description The name or ID of a container on the server. */
+            container: string;
+            /** @description The port the app listens on inside the container. */
+            port: number;
+        };
         Server: {
             /** Format: uuid */
             id: string;
@@ -2403,6 +2528,96 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AuditEntry"][];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listPreviews: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The open previews, newest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreviewList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    checkPreviewHost: {
+        parameters: {
+            query: {
+                domain: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The hostname is an open preview. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    closePreview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                pid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Closed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    openPreview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewPreview"];
+            };
+        };
+        responses: {
+            /** @description The preview, new or already open. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Preview"];
                 };
             };
             default: components["responses"]["Problem"];
