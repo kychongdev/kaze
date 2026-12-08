@@ -17,6 +17,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/client"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -691,6 +692,106 @@ func TestRecreateContainer(t *testing.T) {
 
 	_, err = f.raw.ContainerInspect(ctx, old.ID, client.ContainerInspectOptions{})
 	require.Error(t, err)
+}
+
+// unnamedVolumes creates a container with two volumes without a name: one
+// on a path the container declares as a volume, one asked for as a mount
+// without a source. It returns the container's name and a function that
+// gives the volume on each path now.
+func (f *fixture) unnamedVolumes() (name string, volumesOf func() map[string]string) {
+	f.t.Helper()
+
+	ctx := f.t.Context()
+	name = unique("unnamed")
+
+	_, err := f.raw.ContainerCreate(ctx, client.ContainerCreateOptions{
+		Name: name,
+		Config: &container.Config{
+			Image:   testImage,
+			Cmd:     idle,
+			Volumes: map[string]struct{}{"/declared": {}},
+		},
+		HostConfig: &container.HostConfig{
+			Mounts: []mount.Mount{{Type: mount.TypeVolume, Target: "/asked"}},
+		},
+	})
+	require.NoError(f.t, err)
+	f.removeLater(name)
+
+	volumesOf = func() map[string]string {
+		names := map[string]string{}
+		for _, point := range f.inspect(name).Mounts {
+			names[point.Destination] = point.Name
+		}
+
+		return names
+	}
+
+	first := volumesOf()
+	require.Len(f.t, first, 2)
+	require.NotEmpty(f.t, first["/declared"])
+	require.NotEmpty(f.t, first["/asked"])
+
+	f.t.Cleanup(func() {
+		cleanupCtx := context.WithoutCancel(ctx)
+
+		// Cleanups run last first: the container still exists here, and
+		// a volume in use cannot be removed.
+		err := f.service.RemoveContainer(cleanupCtx, f.serverID, name, RemoveParams{Force: true, WithVolumes: true})
+		if err != nil {
+			requireKind(f.t, KindNotFound, err)
+		}
+
+		for _, volume := range first {
+			err := f.service.RemoveVolume(cleanupCtx, f.serverID, volume, true)
+			if err != nil {
+				requireKind(f.t, KindNotFound, err)
+			}
+		}
+	})
+
+	return name, volumesOf
+}
+
+// A volume without a name holds data like any other. An edit that has
+// nothing to do with mounts must not swap it for an empty one.
+func TestRecreateContainer_KeepsUnnamedVolumes(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	ctx := t.Context()
+	name, volumesOf := f.unnamedVolumes()
+	before := volumesOf()
+
+	restart := RestartPolicy{Name: "unless-stopped"}
+
+	_, err := f.service.RecreateContainer(ctx, f.serverID, name, Edit{Restart: &restart})
+	require.NoError(t, err)
+	assert.Equal(t, before, volumesOf(), "the new container has the old one's volumes")
+
+	// A second edit finds them as volumes with a name, and keeps them too.
+	env := []string{"A=b"}
+
+	_, err = f.service.RecreateContainer(ctx, f.serverID, name, Edit{Env: &env})
+	require.NoError(t, err)
+	assert.Equal(t, before, volumesOf())
+}
+
+// An edit of the mounts takes away the volume that was asked for as a
+// mount. The path the container declares stays a volume whatever the
+// mounts are, so it keeps its data.
+func TestRecreateContainer_NewMountsKeepDeclaredVolume(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	name, volumesOf := f.unnamedVolumes()
+	before := volumesOf()
+
+	noMounts := []Mount{}
+
+	_, err := f.service.RecreateContainer(t.Context(), f.serverID, name, Edit{Mounts: &noMounts})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"/declared": before["/declared"]}, volumesOf())
 }
 
 func TestRecreateContainer_NewImage(t *testing.T) {

@@ -5,12 +5,14 @@ import (
 	"crypto/rand"
 	"errors"
 	"maps"
+	"path"
 	"slices"
 	"strings"
 
 	cerrdefs "github.com/containerd/errdefs"
 	"github.com/google/uuid"
 	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/client"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
@@ -44,8 +46,9 @@ type Edit struct {
 //
 // The old container is kept, stopped and renamed, until the new one runs.
 // If the new one cannot be created or started, it is removed and the old
-// one is put back. Data the old container kept outside a volume is not
-// carried over.
+// one is put back. The new container gets the old one's volumes, also
+// those Docker named itself. Data the old container kept outside a volume
+// is not carried over.
 func (s *Service) RecreateContainer(
 	ctx context.Context,
 	serverID uuid.UUID,
@@ -124,6 +127,10 @@ func planRecreate(
 		config.Hostname = ""
 	}
 
+	// Before the image's defaults are dropped: the paths an image declares
+	// as volumes are still listed here.
+	keepUnnamedVolumes(old, &config, &hostConfig)
+
 	imageDefaults, err := imageConfig(ctx, docker, old.Image)
 	if err != nil {
 		return recreatePlan{}, err
@@ -142,6 +149,78 @@ func planRecreate(
 			NetworkingConfig: networkingConfig(old),
 		},
 	}, nil
+}
+
+// keepUnnamedVolumes gives the new container the volumes Docker made up
+// for the old one. A path that is a volume without a name, because the
+// image declares it or it was asked for without one, gets a new and empty
+// volume in every new container; the old one would be left behind with the
+// data in it. Each such path that the new container still has, and that
+// nothing else is mounted on, is pointed at the old volume by its name.
+func keepUnnamedVolumes(old container.InspectResponse, config *container.Config, hostConfig *container.HostConfig) {
+	wasNamed := mountedPaths(old.HostConfig)
+	isMounted := mountedPaths(hostConfig)
+
+	for _, point := range old.Mounts {
+		target := path.Clean(point.Destination)
+
+		isUnnamed := point.Type == mount.TypeVolume && point.Name != "" && !wasNamed[target]
+		if !isUnnamed || isMounted[target] {
+			continue
+		}
+
+		// Asked for as a mount without a source: the same mount, now with
+		// the volume it got.
+		index := slices.IndexFunc(hostConfig.Mounts, func(asked mount.Mount) bool {
+			return asked.Type == mount.TypeVolume && asked.Source == "" && path.Clean(asked.Target) == target
+		})
+		if index >= 0 {
+			hostConfig.Mounts = slices.Clone(hostConfig.Mounts)
+			hostConfig.Mounts[index].Source = point.Name
+
+			continue
+		}
+
+		isDeclared := slices.ContainsFunc(slices.Collect(maps.Keys(config.Volumes)), func(declared string) bool {
+			return path.Clean(declared) == target
+		})
+		if !isDeclared {
+			continue
+		}
+
+		bind := point.Name + ":" + point.Destination
+		if !point.RW {
+			bind += ":ro"
+		}
+
+		hostConfig.Binds = append(slices.Clone(hostConfig.Binds), bind)
+	}
+}
+
+// mountedPaths returns the paths inside a container that its settings
+// mount something on by name or by path. A volume asked for without a
+// source is not among them.
+func mountedPaths(hostConfig *container.HostConfig) map[string]bool {
+	paths := map[string]bool{}
+
+	for _, bind := range hostConfig.Binds {
+		// source:target or source:target:options
+		if parts := strings.Split(bind, ":"); len(parts) >= 2 {
+			paths[path.Clean(parts[1])] = true
+		}
+	}
+
+	for _, asked := range hostConfig.Mounts {
+		if asked.Type != mount.TypeVolume || asked.Source != "" {
+			paths[path.Clean(asked.Target)] = true
+		}
+	}
+
+	for target := range hostConfig.Tmpfs {
+		paths[path.Clean(target)] = true
+	}
+
+	return paths
 }
 
 // applyEdit writes the requested changes into copies of the old settings.
