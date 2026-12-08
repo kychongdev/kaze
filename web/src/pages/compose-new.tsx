@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react"
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query"
 import { Link, useBlocker, useNavigate } from "@tanstack/react-router"
-import { RiUploadCloud2Line } from "@remixicon/react"
+import { CloudUploadIcon } from "lucide-react"
 
 import { can } from "@/api/client"
 import { composeProjectsQuery, meQuery, serverQuery } from "@/api/queries"
@@ -181,7 +181,7 @@ export function ComposeNewPage({ serverId }: { serverId: string }) {
             {deploy.isRunning ? (
               <Spinner data-icon="inline-start" />
             ) : (
-              <RiUploadCloud2Line data-icon="inline-start" />
+              <CloudUploadIcon data-icon="inline-start" />
             )}
             Deploy
           </Button>

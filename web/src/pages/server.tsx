@@ -1,11 +1,7 @@
 import { useState } from "react"
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
-import {
-  RiLineChartLine,
-  RiStackLine,
-  RiTerminalBoxLine,
-} from "@remixicon/react"
+import { ChartLineIcon, LayersIcon, SquareTerminalIcon } from "lucide-react"
 
 import { can, isStatus, type Container, type Server } from "@/api/client"
 import { containersQuery, meQuery, serverQuery } from "@/api/queries"
@@ -108,7 +104,7 @@ export function ServerPage({ serverId }: { serverId: string }) {
                 search={{}}
                 className={buttonVariants({ variant: "outline" })}
               >
-                <RiLineChartLine data-icon="inline-start" />
+                <ChartLineIcon data-icon="inline-start" />
                 Metrics
               </Link>
             ) : null}
@@ -118,7 +114,7 @@ export function ServerPage({ serverId }: { serverId: string }) {
                 params={{ serverId }}
                 className={buttonVariants({ variant: "outline" })}
               >
-                <RiStackLine data-icon="inline-start" />
+                <LayersIcon data-icon="inline-start" />
                 Compose
               </Link>
             ) : null}
@@ -130,7 +126,7 @@ export function ServerPage({ serverId }: { serverId: string }) {
                 params={{ serverId }}
                 className={buttonVariants({ variant: "outline" })}
               >
-                <RiTerminalBoxLine data-icon="inline-start" />
+                <SquareTerminalIcon data-icon="inline-start" />
                 Terminal
               </Link>
             ) : null}

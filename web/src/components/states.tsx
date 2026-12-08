@@ -1,4 +1,4 @@
-import { RiRefreshLine } from "@remixicon/react"
+import { RefreshCwIcon } from "lucide-react"
 
 import { messageOf } from "@/api/client"
 import {
@@ -28,7 +28,7 @@ export function LoadError({
       {onRetry ? (
         <AlertAction>
           <Button variant="outline" size="sm" onClick={onRetry}>
-            <RiRefreshLine data-icon="inline-start" />
+            <RefreshCwIcon data-icon="inline-start" />
             Try again
           </Button>
         </AlertAction>

@@ -1,12 +1,12 @@
 import { cn } from "cn"
-import { RiLoaderLine } from "@remixicon/react"
+import { LoaderIcon } from "lucide-react"
 
 function Spinner({
   className,
   ...props
 }: Omit<React.ComponentProps<"svg">, "children">) {
   return (
-    <RiLoaderLine
+    <LoaderIcon
       data-slot="spinner"
       role="status"
       aria-label="Loading"

@@ -1,5 +1,5 @@
 import { useRef, useState } from "react"
-import { RiRefreshLine } from "@remixicon/react"
+import { RefreshCwIcon } from "lucide-react"
 
 import { messageOf } from "@/api/client"
 import {
@@ -190,7 +190,7 @@ function LogStream({
           </Field>
           {status === "ended" ? (
             <Button variant="outline" size="sm" onClick={onReconnect}>
-              <RiRefreshLine data-icon="inline-start" />
+              <RefreshCwIcon data-icon="inline-start" />
               Open again
             </Button>
           ) : null}
@@ -203,7 +203,7 @@ function LogStream({
           <AlertDescription>{messageOf(error)}</AlertDescription>
           <AlertAction>
             <Button variant="outline" size="sm" onClick={onReconnect}>
-              <RiRefreshLine data-icon="inline-start" />
+              <RefreshCwIcon data-icon="inline-start" />
               Try again
             </Button>
           </AlertAction>

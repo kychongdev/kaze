@@ -7,15 +7,15 @@ import {
 } from "@tanstack/react-query"
 import { Link, useBlocker, useNavigate } from "@tanstack/react-router"
 import {
-  RiDeleteBinLine,
-  RiDownloadCloud2Line,
-  RiFileTextLine,
-  RiHistoryLine,
-  RiImportLine,
-  RiRestartLine,
-  RiStopLine,
-  RiUploadCloud2Line,
-} from "@remixicon/react"
+  CloudDownloadIcon,
+  CloudUploadIcon,
+  FileTextIcon,
+  HistoryIcon,
+  ImportIcon,
+  RotateCcwIcon,
+  SquareIcon,
+  Trash2Icon,
+} from "lucide-react"
 import { toast } from "sonner"
 
 import {
@@ -307,7 +307,7 @@ function ProjectActions({
           })
         }
       >
-        <RiDownloadCloud2Line data-icon="inline-start" />
+        <CloudDownloadIcon data-icon="inline-start" />
         Pull
       </Button>
       <Button
@@ -319,7 +319,7 @@ function ProjectActions({
           })
         }
       >
-        <RiRestartLine data-icon="inline-start" />
+        <RotateCcwIcon data-icon="inline-start" />
         Restart
       </Button>
       <AlertDialog
@@ -332,7 +332,7 @@ function ProjectActions({
         <AlertDialogTrigger
           render={<Button variant="outline" disabled={run.isRunning} />}
         >
-          <RiStopLine data-icon="inline-start" />
+          <SquareIcon data-icon="inline-start" />
           Down
         </AlertDialogTrigger>
         <AlertDialogContent>
@@ -429,7 +429,7 @@ function DeleteProject({
       <AlertDialogTrigger
         render={<Button variant="destructive" disabled={run.isRunning} />}
       >
-        <RiDeleteBinLine data-icon="inline-start" />
+        <Trash2Icon data-icon="inline-start" />
         Delete
       </AlertDialogTrigger>
       <AlertDialogContent>
@@ -714,7 +714,7 @@ function EditAndDeploy({
             {run.isRunning ? (
               <Spinner data-icon="inline-start" />
             ) : (
-              <RiUploadCloud2Line data-icon="inline-start" />
+              <CloudUploadIcon data-icon="inline-start" />
             )}
             {overtakenBy === undefined
               ? "Deploy"
@@ -887,7 +887,7 @@ function ViewFiles({
   return (
     <Dialog open={isOpen} onOpenChange={setIsOpen}>
       <DialogTrigger render={<Button variant="ghost" size="sm" />}>
-        <RiFileTextLine data-icon="inline-start" />
+        <FileTextIcon data-icon="inline-start" />
         Files
       </DialogTrigger>
       <DialogContent className="sm:max-w-3xl">
@@ -965,7 +965,7 @@ function Rollback({
       <AlertDialogTrigger
         render={<Button variant="ghost" size="sm" disabled={run.isRunning} />}
       >
-        <RiHistoryLine data-icon="inline-start" />
+        <HistoryIcon data-icon="inline-start" />
         Roll back
       </AlertDialogTrigger>
       <AlertDialogContent>
@@ -1073,7 +1073,7 @@ function ImportProject({
               {importFiles.isPending ? (
                 <Spinner data-icon="inline-start" />
               ) : (
-                <RiImportLine data-icon="inline-start" />
+                <ImportIcon data-icon="inline-start" />
               )}
               Import files
             </Button>

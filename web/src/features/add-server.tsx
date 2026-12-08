@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react"
 import { useMutation, useQuery } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
-import { RiAddLine } from "@remixicon/react"
+import { PlusIcon } from "lucide-react"
 
 import {
   api,
@@ -58,7 +58,7 @@ export function AddServer({ me }: { me: Me }) {
   return (
     <Dialog open={isOpen} onOpenChange={setIsOpen}>
       <DialogTrigger render={<Button />}>
-        <RiAddLine data-icon="inline-start" />
+        <PlusIcon data-icon="inline-start" />
         Add server
       </DialogTrigger>
       {/* Mounted only while open, so every opening starts from an empty form. */}

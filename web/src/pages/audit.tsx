@@ -1,7 +1,7 @@
 import { Fragment, useState } from "react"
 import { useInfiniteQuery, useSuspenseQuery } from "@tanstack/react-query"
 import { useNavigate } from "@tanstack/react-router"
-import { RiCloseLine } from "@remixicon/react"
+import { XIcon } from "lucide-react"
 
 import { api, can, unwrap, type AuditEntry } from "@/api/client"
 import { meQuery } from "@/api/queries"
@@ -353,7 +353,7 @@ function Narrowed({
         aria-label={`Stop narrowing by ${label.toLowerCase()}`}
         onClick={onClear}
       >
-        <RiCloseLine />
+        <XIcon />
       </Button>
     </p>
   )

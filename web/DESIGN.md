@@ -12,22 +12,32 @@ Dial: ENERGY 1 / RHYTHM 2 / MOTION 1
 ## Identity
 
 - **Name and mark.** "Kaze" is Japanese for wind. The mark is three lines of
-  wind in the brand green (`src/components/logo.tsx`). It is a stand-in until
+  wind in the accent red (`src/components/logo.tsx`). It is a stand-in until
   there is a designed logo.
 - **Typeface.** Public Sans for headings, Noto Sans for text, both chosen with
   the shadcn preset. The system's fixed-width font for logs, IDs and commands,
   where every character must be the same width.
-- **Shape.** Square corners everywhere, from the `sera` style. Buttons, tabs
+- **Shape.** Square corners everywhere, from the `sera` style and `--radius: 0`. Buttons, tabs
   and table headings are small capitals with wide spacing: that is the style
   the preset was chosen for, so it stays.
+- **Icons.** Lucide (`lucide-react`), outline style, imported with the `Icon`
+  suffix (`ServerIcon`), so they never clash with a component or type of the
+  same name. A button that shows only an icon has a label for screen readers.
 
 ## Color
 
 - Neutral greys carry everything.
-- **Green is the one accent.** It marks the main action of a screen and the
-  states "online" and "running". Nothing else is green.
-- Red is for errors and for removing things. Amber is for states that need a
-  look but are not failures (paused, agent needs upgrade).
+- **Red is the accent.** It fills the main action of a screen and draws the
+  logo. Errors and removing things use the brighter `destructive` red, and a
+  button that removes something is a pale red tint, never a solid fill, so it
+  does not look like the main action.
+- **Green means "online" and "running"**, and nothing else. It is a state
+  colour (`--brand`), not the accent.
+- Amber is for states that need a look but are not failures (paused, agent
+  needs upgrade).
+- The dark theme's `--primary` is too dark to draw on the background (2.4:1);
+  it is for fills behind light text. Red drawn on the background, such as the
+  logo, uses `--sidebar-primary`, which passes in both themes.
 - A state is never told by color alone: it is always a word, and the mark in
   front of the word also differs in shape.
 - Logs and the terminal are dark in both themes, because program output

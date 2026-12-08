@@ -1,6 +1,6 @@
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
-import { RiAddLine } from "@remixicon/react"
+import { PlusIcon } from "lucide-react"
 
 import { meQuery, permissionsQuery, rolesQuery } from "@/api/queries"
 import { NotAllowed, SUPERADMIN_ONLY } from "@/components/not-allowed"
@@ -51,7 +51,7 @@ function RolesList() {
 
   const addLink = (
     <Link to="/roles/new" className={buttonVariants()}>
-      <RiAddLine data-icon="inline-start" />
+      <PlusIcon data-icon="inline-start" />
       Add role
     </Link>
   )

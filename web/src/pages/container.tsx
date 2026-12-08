@@ -6,7 +6,7 @@ import {
   useSuspenseQuery,
 } from "@tanstack/react-query"
 import { Link, useNavigate } from "@tanstack/react-router"
-import { RiDeleteBinLine } from "@remixicon/react"
+import { Trash2Icon } from "lucide-react"
 import { toast } from "sonner"
 
 import { api, can, isStatus, messageOf, unwrap } from "@/api/client"
@@ -322,7 +322,7 @@ function RemoveContainer({
           <Button variant="destructive" size="sm" disabled={remove.isPending} />
         }
       >
-        <RiDeleteBinLine data-icon="inline-start" />
+        <Trash2Icon data-icon="inline-start" />
         Remove
       </AlertDialogTrigger>
       {isRunning ? (

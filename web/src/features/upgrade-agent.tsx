@@ -1,6 +1,6 @@
 import { useState } from "react"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
-import { RiArrowUpCircleLine } from "@remixicon/react"
+import { CircleArrowUpIcon } from "lucide-react"
 import { toast } from "sonner"
 
 import { api, messageOf, unwrap, type Server } from "@/api/client"
@@ -60,7 +60,7 @@ export function UpgradeAgent({
   return (
     <>
       <Alert className="mb-6">
-        <RiArrowUpCircleLine />
+        <CircleArrowUpIcon />
         <AlertTitle>The agent can be upgraded</AlertTitle>
         <AlertDescription>
           <p>

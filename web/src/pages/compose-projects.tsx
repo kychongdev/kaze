@@ -1,6 +1,6 @@
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
-import { RiAddLine } from "@remixicon/react"
+import { PlusIcon } from "lucide-react"
 
 import { can, type ComposeProject } from "@/api/client"
 import { composeProjectsQuery, meQuery, serverQuery } from "@/api/queries"
@@ -56,7 +56,7 @@ export function ComposeProjectsPage({ serverId }: { serverId: string }) {
         params={{ serverId }}
         className={buttonVariants()}
       >
-        <RiAddLine data-icon="inline-start" />
+        <PlusIcon data-icon="inline-start" />
         New project
       </Link>
     ) : null

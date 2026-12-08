@@ -1,5 +1,5 @@
 import { useRef, useState } from "react"
-import { RiCheckLine, RiFileCopyLine } from "@remixicon/react"
+import { CheckIcon, CopyIcon } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { useMountEffect } from "@/lib/use-mount-effect"
@@ -40,9 +40,9 @@ export function CopyButton({ text, label }: { text: string; label: string }) {
       aria-label={label}
     >
       {state === "copied" ? (
-        <RiCheckLine data-icon="inline-start" />
+        <CheckIcon data-icon="inline-start" />
       ) : (
-        <RiFileCopyLine data-icon="inline-start" />
+        <CopyIcon data-icon="inline-start" />
       )}
       <span aria-live="polite">
         {state === "copied"

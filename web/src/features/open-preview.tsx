@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
-import { RiExternalLinkLine, RiLinksLine } from "@remixicon/react"
+import { ExternalLinkIcon, LinkIcon } from "lucide-react"
 
 import { api, messageOf, unwrap, type Preview } from "@/api/client"
 import { CopyButton } from "@/components/copy-button"
@@ -47,7 +47,7 @@ export function OpenPreview({
   return (
     <Dialog open={isOpen} onOpenChange={setIsOpen}>
       <DialogTrigger render={<Button variant="outline" size="sm" />}>
-        <RiLinksLine data-icon="inline-start" />
+        <LinkIcon data-icon="inline-start" />
         Preview
       </DialogTrigger>
       {/* Mounted only while open, so every opening starts from an empty form. */}
@@ -197,7 +197,7 @@ function Opened({ preview, onDone }: { preview: Preview; onDone: () => void }) {
             rel="noreferrer"
             className={buttonVariants({ variant: "outline", size: "xs" })}
           >
-            <RiExternalLinkLine data-icon="inline-start" />
+            <ExternalLinkIcon data-icon="inline-start" />
             Open it
             <span className="sr-only"> in a new tab</span>
           </a>

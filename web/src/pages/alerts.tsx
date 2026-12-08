@@ -7,7 +7,7 @@ import {
   useSuspenseQuery,
 } from "@tanstack/react-query"
 import { Link, useNavigate } from "@tanstack/react-router"
-import { RiAddLine } from "@remixicon/react"
+import { PlusIcon } from "lucide-react"
 import { toast } from "sonner"
 
 import {
@@ -453,7 +453,7 @@ function Rules({ me }: { me: Me }) {
 
   const addButton = canManage ? (
     <Button onClick={() => setTask({ kind: "create" })}>
-      <RiAddLine data-icon="inline-start" />
+      <PlusIcon data-icon="inline-start" />
       Add rule
     </Button>
   ) : null
@@ -980,7 +980,7 @@ function Channels() {
 
   const addButton = canManage ? (
     <Button onClick={() => setTask({ kind: "create" })}>
-      <RiAddLine data-icon="inline-start" />
+      <PlusIcon data-icon="inline-start" />
       Add channel
     </Button>
   ) : null

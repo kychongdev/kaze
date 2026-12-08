@@ -1,7 +1,7 @@
 import { useRef, useState } from "react"
 import { FitAddon } from "@xterm/addon-fit"
 import { Terminal as Xterm } from "@xterm/xterm"
-import { RiRefreshLine } from "@remixicon/react"
+import { RefreshCwIcon } from "lucide-react"
 
 import "@xterm/xterm/css/xterm.css"
 
@@ -224,7 +224,7 @@ function TerminalSession({
         </p>
         {isOver ? (
           <Button variant="outline" size="sm" onClick={onReconnect}>
-            <RiRefreshLine data-icon="inline-start" />
+            <RefreshCwIcon data-icon="inline-start" />
             Open a new shell
           </Button>
         ) : null}

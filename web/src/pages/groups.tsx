@@ -5,7 +5,7 @@ import {
   useQueryClient,
   useSuspenseQuery,
 } from "@tanstack/react-query"
-import { RiAddLine } from "@remixicon/react"
+import { PlusIcon } from "lucide-react"
 import { toast } from "sonner"
 
 import { api, messageOf, unwrap, type Group } from "@/api/client"
@@ -122,7 +122,7 @@ function GroupsList({ onTask }: { onTask: (task: Task) => void }) {
 
   const addButton = (
     <Button onClick={() => onTask({ kind: "create" })}>
-      <RiAddLine data-icon="inline-start" />
+      <PlusIcon data-icon="inline-start" />
       Add group
     </Button>
   )

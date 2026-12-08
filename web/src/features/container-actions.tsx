@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query"
-import { RiPlayLine, RiRestartLine, RiStopLine } from "@remixicon/react"
+import { PlayIcon, RotateCcwIcon, SquareIcon } from "lucide-react"
 import { toast } from "sonner"
 
 import { api, messageOf, unwrap } from "@/api/client"
@@ -26,9 +26,9 @@ const LABEL: Record<Action, string> = {
 }
 
 const ICON = {
-  start: RiPlayLine,
-  stop: RiStopLine,
-  restart: RiRestartLine,
+  start: PlayIcon,
+  stop: SquareIcon,
+  restart: RotateCcwIcon,
 }
 
 /** Runs start, stop and restart for one container and reports the outcome. */

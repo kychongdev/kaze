@@ -6,16 +6,16 @@ import {
 } from "@tanstack/react-query"
 import { Link, Outlet, useLocation, useNavigate } from "@tanstack/react-router"
 import {
-  RiAlarmWarningLine,
-  RiExpandUpDownLine,
-  RiFolder3Line,
-  RiGroupLine,
-  RiHistoryLine,
-  RiLinksLine,
-  RiServerLine,
-  RiShieldUserLine,
-  type RemixiconComponentType,
-} from "@remixicon/react"
+  BellRingIcon,
+  ChevronsUpDownIcon,
+  FolderIcon,
+  HistoryIcon,
+  LinkIcon,
+  type LucideIcon,
+  ServerIcon,
+  ShieldUserIcon,
+  UsersIcon,
+} from "lucide-react"
 
 import { api, can, unwrap } from "@/api/client"
 import { meQuery } from "@/api/queries"
@@ -60,27 +60,27 @@ type Area = {
     | "/users"
     | "/roles"
   label: string
-  icon: RemixiconComponentType
+  icon: LucideIcon
 }
 
-const SERVERS: Area = { to: "/servers", label: "Servers", icon: RiServerLine }
+const SERVERS: Area = { to: "/servers", label: "Servers", icon: ServerIcon }
 const PREVIEWS: Area = {
   to: "/previews",
   label: "Previews",
-  icon: RiLinksLine,
+  icon: LinkIcon,
 }
 const ALERTS: Area = {
   to: "/alerts",
   label: "Alerts",
-  icon: RiAlarmWarningLine,
+  icon: BellRingIcon,
 }
-const AUDIT: Area = { to: "/audit", label: "Audit log", icon: RiHistoryLine }
+const AUDIT: Area = { to: "/audit", label: "Audit log", icon: HistoryIcon }
 
 /** The areas only superadmins can use. Others are not shown a way in. */
 const ADMIN_AREAS: Area[] = [
-  { to: "/groups", label: "Groups", icon: RiFolder3Line },
-  { to: "/users", label: "Users", icon: RiGroupLine },
-  { to: "/roles", label: "Roles", icon: RiShieldUserLine },
+  { to: "/groups", label: "Groups", icon: FolderIcon },
+  { to: "/users", label: "Users", icon: UsersIcon },
+  { to: "/roles", label: "Roles", icon: ShieldUserIcon },
 ]
 
 /** Where the browser remembers whether the sidebar is narrow. */
@@ -266,7 +266,7 @@ function AccountMenu() {
                 {me.user.email}
               </span>
             </span>
-            <RiExpandUpDownLine
+            <ChevronsUpDownIcon
               aria-hidden="true"
               className="ml-auto group-data-[collapsible=icon]:hidden"
             />

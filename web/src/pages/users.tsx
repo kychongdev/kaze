@@ -6,7 +6,7 @@ import {
   useSuspenseQuery,
 } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
-import { RiAddLine } from "@remixicon/react"
+import { PlusIcon } from "lucide-react"
 
 import { api, messageOf, unwrap } from "@/api/client"
 import { meQuery, usersQuery } from "@/api/queries"
@@ -158,7 +158,7 @@ function AddUser() {
   return (
     <Dialog open={isOpen} onOpenChange={setIsOpen}>
       <DialogTrigger render={<Button />}>
-        <RiAddLine data-icon="inline-start" />
+        <PlusIcon data-icon="inline-start" />
         Add user
       </DialogTrigger>
       {/* Mounted only while open, so every opening starts from an empty form. */}
