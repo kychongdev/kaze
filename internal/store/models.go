@@ -20,6 +20,51 @@ type AgentCredential struct {
 	CreatedAt time.Time
 }
 
+type AlertChannel struct {
+	ID        uuid.UUID
+	Name      string
+	Kind      string
+	ConfigEnc []byte
+	Target    string
+	CreatedBy *uuid.UUID
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+type AlertEvent struct {
+	ID            uuid.UUID
+	RuleID        *uuid.UUID
+	RuleName      string
+	Kind          string
+	ServerID      *uuid.UUID
+	ServerName    string
+	GroupID       *uuid.UUID
+	Message       string
+	StartedAt     time.Time
+	ResolvedAt    *time.Time
+	Resolution    *string
+	DeliveryError *string
+}
+
+type AlertRule struct {
+	ID              uuid.UUID
+	Name            string
+	Kind            string
+	ThresholdPct    *float32
+	DurationSeconds int32
+	ServerID        *uuid.UUID
+	GroupID         *uuid.UUID
+	IsEnabled       bool
+	CreatedBy       *uuid.UUID
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+}
+
+type AlertRuleChannel struct {
+	RuleID    uuid.UUID
+	ChannelID uuid.UUID
+}
+
 type AppState struct {
 	Key   string
 	Value string

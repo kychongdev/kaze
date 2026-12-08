@@ -1,0 +1,684 @@
+package alerts
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"math"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/kychongdev/kaze/internal/access"
+	"github.com/kychongdev/kaze/internal/fleet"
+	"github.com/kychongdev/kaze/internal/hub"
+	"github.com/kychongdev/kaze/internal/store"
+	"github.com/kychongdev/kaze/internal/tunnel"
+)
+
+type tunnelDisk = tunnel.DiskSample
+
+const (
+	// outboxSize is how many notifications may wait to be sent. More are
+	// dropped, and their events say so.
+	outboxSize = 256
+	// senders is how many notifications are sent at the same time.
+	senders = 4
+	// pruneInterval is how often old events are deleted.
+	pruneInterval = time.Hour
+)
+
+// defaultRetryDelays are the waits before the second and third attempt to
+// reach a channel.
+var defaultRetryDelays = []time.Duration{5 * time.Second, 30 * time.Second}
+
+// The states of a notification.
+const (
+	StateFiring   = "firing"
+	StateResolved = "resolved"
+	StateTest     = "test"
+)
+
+// Notification is what a channel is told.
+type Notification struct {
+	State      string
+	RuleID     uuid.UUID
+	RuleName   string
+	Kind       string
+	ServerID   uuid.UUID
+	ServerName string
+	// Message says what was seen, such as "CPU at 97%".
+	Message    string
+	StartedAt  time.Time
+	ResolvedAt *time.Time
+	// URL is the server's page in the dashboard.
+	URL string
+}
+
+// Subject is a one-line summary, for the subject of an email.
+func (n Notification) Subject() string {
+	switch n.State {
+	case StateFiring:
+		return fmt.Sprintf("[Kaze] %s: %s", n.ServerName, n.RuleName)
+	case StateResolved:
+		return fmt.Sprintf("[Kaze] Recovered: %s: %s", n.ServerName, n.RuleName)
+	default:
+		return "[Kaze] Test notification"
+	}
+}
+
+// Text is the whole notification as plain text.
+func (n Notification) Text() string {
+	var text strings.Builder
+
+	switch n.State {
+	case StateFiring:
+		fmt.Fprintf(&text, "Alert on %s: %s.\nRule: %s.", n.ServerName, n.Message, n.RuleName)
+	case StateResolved:
+		fmt.Fprintf(&text, "Recovered on %s: %s.\nRule: %s.", n.ServerName, n.Message, n.RuleName)
+	default:
+		text.WriteString(n.Message)
+	}
+
+	if n.URL != "" {
+		text.WriteString("\n" + n.URL)
+	}
+
+	return text.String()
+}
+
+// delivery is a notification waiting to be sent to the channels of a rule.
+type delivery struct {
+	eventID    uuid.UUID
+	channelIDs []uuid.UUID
+	note       Notification
+}
+
+type watchKey struct {
+	ruleID   uuid.UUID
+	serverID uuid.UUID
+}
+
+// watch is what the checks know about one rule and one server.
+type watch struct {
+	// since is when the condition was first seen in a row; zero while it
+	// does not hold.
+	since time.Time
+	// eventID is the open event while the rule fires; zero otherwise.
+	eventID   uuid.UUID
+	startedAt time.Time
+	// ruleUpdatedAt is the version of the rule the watch belongs to. A
+	// changed rule starts from nothing; zero adopts the current version.
+	ruleUpdatedAt time.Time
+}
+
+// reading is what a check found.
+type reading struct {
+	// isKnown is false when there is nothing to judge by, such as no
+	// metrics from a server that is offline. Nothing changes then.
+	isKnown     bool
+	isBreaching bool
+	// message says what was seen, in words.
+	message string
+}
+
+// Run checks the rules every interval and sends notifications, until ctx
+// is cancelled.
+func (s *Service) Run(ctx context.Context) {
+	if err := s.loadOpen(ctx); err != nil {
+		s.logger.ErrorContext(ctx, "loading open alerts failed", slog.Any("error", err))
+	}
+
+	var workers sync.WaitGroup
+
+	for range senders {
+		workers.Go(func() { s.send(ctx) })
+	}
+
+	defer workers.Wait()
+
+	ticker := time.NewTicker(s.interval)
+	defer ticker.Stop()
+
+	lastPrune := time.Time{}
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+
+		now := s.now()
+
+		if err := s.check(ctx, now); err != nil && ctx.Err() == nil {
+			s.logger.ErrorContext(ctx, "checking alert rules failed", slog.Any("error", err))
+		}
+
+		if now.Sub(lastPrune) >= pruneInterval {
+			lastPrune = now
+			s.prune(ctx, now)
+		}
+
+		s.markChecked()
+	}
+}
+
+// Checked returns a channel that is closed after the next round of checks
+// ends, for tests.
+func (s *Service) Checked() <-chan struct{} {
+	s.checkedMu.Lock()
+	defer s.checkedMu.Unlock()
+
+	return s.checked
+}
+
+func (s *Service) markChecked() {
+	s.checkedMu.Lock()
+	defer s.checkedMu.Unlock()
+
+	close(s.checked)
+	s.checked = make(chan struct{})
+}
+
+// loadOpen picks up the events that were open when Kaze stopped, so a
+// restart does not notify again.
+func (s *Service) loadOpen(ctx context.Context) error {
+	rows, err := s.queries.ListOpenAlertEvents(ctx)
+	if err != nil {
+		return fmt.Errorf("listing open alert events: %w", err)
+	}
+
+	for _, row := range rows {
+		if row.RuleID == nil || row.ServerID == nil {
+			s.resolveQuietly(ctx, row.ID)
+
+			continue
+		}
+
+		s.watches[watchKey{ruleID: *row.RuleID, serverID: *row.ServerID}] = &watch{
+			since:     row.StartedAt,
+			eventID:   row.ID,
+			startedAt: row.StartedAt,
+		}
+	}
+
+	return nil
+}
+
+// check runs every enabled rule against the servers it covers.
+func (s *Service) check(ctx context.Context, now time.Time) error {
+	rules, err := s.queries.ListAlertRules(ctx)
+	if err != nil {
+		return fmt.Errorf("listing alert rules: %w", err)
+	}
+
+	links, err := s.queries.ListAlertRuleChannels(ctx)
+	if err != nil {
+		return fmt.Errorf("listing alert rule channels: %w", err)
+	}
+
+	channelsOf := map[uuid.UUID][]uuid.UUID{}
+	for _, link := range links {
+		channelsOf[link.RuleID] = append(channelsOf[link.RuleID], link.ChannelID)
+	}
+
+	servers, err := s.servers.ListServers(ctx, access.Scope{All: true})
+	if err != nil {
+		return fmt.Errorf("listing servers: %w", err)
+	}
+
+	covered := map[watchKey]bool{}
+
+	for _, row := range rules {
+		if !row.IsEnabled {
+			continue
+		}
+
+		rule := toRule(row, channelsOf[row.ID])
+
+		for _, server := range servers {
+			if !covers(rule, server) {
+				continue
+			}
+
+			key := watchKey{ruleID: rule.ID, serverID: server.ID}
+			covered[key] = true
+
+			s.step(ctx, now, key, rule, server)
+		}
+	}
+
+	// A rule that was turned off or deleted, or a server that left a
+	// rule's scope, ends its events without a notification.
+	for key, current := range s.watches {
+		if covered[key] {
+			continue
+		}
+
+		if current.eventID != uuid.Nil {
+			s.resolveQuietly(ctx, current.eventID)
+		}
+
+		delete(s.watches, key)
+	}
+
+	return nil
+}
+
+// covers reports whether a rule watches a server. A server whose agent
+// never connected is left out: it is not set up yet.
+func covers(rule Rule, server fleet.Server) bool {
+	if server.LastSeenAt == nil {
+		return false
+	}
+
+	switch {
+	case rule.ServerID != nil:
+		return *rule.ServerID == server.ID
+	case rule.GroupID != nil:
+		return *rule.GroupID == server.GroupID
+	default:
+		return true
+	}
+}
+
+// step moves one rule and server on by one check.
+func (s *Service) step(ctx context.Context, now time.Time, key watchKey, rule Rule, server fleet.Server) {
+	current := s.watches[key]
+
+	if current != nil && !current.ruleUpdatedAt.IsZero() && !current.ruleUpdatedAt.Equal(rule.UpdatedAt) {
+		// The rule changed. Changing it ended its events; one this check
+		// opened just before is ended here.
+		if current.eventID != uuid.Nil {
+			s.resolveQuietly(ctx, current.eventID)
+		}
+
+		current = nil
+	}
+
+	if current == nil {
+		current = &watch{}
+		s.watches[key] = current
+	}
+
+	current.ruleUpdatedAt = rule.UpdatedAt
+
+	found := s.read(rule, server)
+	if !found.isKnown {
+		return
+	}
+
+	isFiring := current.eventID != uuid.Nil
+
+	if !found.isBreaching {
+		current.since = time.Time{}
+
+		if isFiring {
+			s.recover(ctx, now, current, rule, server)
+		}
+
+		return
+	}
+
+	// A condition counts from the first check that sees it: Kaze cannot
+	// know how long a server was offline before it started, or before the
+	// rule was made.
+	if current.since.IsZero() {
+		current.since = now
+	}
+
+	if isFiring || now.Sub(current.since) < rule.Duration {
+		return
+	}
+
+	s.fire(ctx, now, current, rule, server, found.message)
+}
+
+// read checks the condition of a rule on a server now.
+func (s *Service) read(rule Rule, server fleet.Server) reading {
+	status := s.status.Status(server.ID)
+
+	if rule.Kind == RuleOffline {
+		return readOffline(status)
+	}
+
+	// Metrics count only while they arrive: an offline server's last
+	// sample says nothing about now.
+	if status != hub.StatusOnline || rule.ThresholdPct == nil {
+		return reading{}
+	}
+
+	sample, hasSample := s.samples.Latest(server.ID)
+	if !hasSample {
+		return reading{}
+	}
+
+	what, value, isMeasured := measure(rule.Kind, sample)
+	if !isMeasured {
+		return reading{}
+	}
+
+	threshold := *rule.ThresholdPct
+
+	if value > threshold {
+		return reading{
+			isKnown:     true,
+			isBreaching: true,
+			message:     fmt.Sprintf("%s at %s, above %s", what, formatPct(value), formatPct(threshold)),
+		}
+	}
+
+	return reading{
+		isKnown: true,
+		message: fmt.Sprintf("%s at %s, back below %s", what, formatPct(value), formatPct(threshold)),
+	}
+}
+
+func readOffline(status hub.Status) reading {
+	switch status {
+	case hub.StatusOnline:
+		return reading{isKnown: true, message: "back online"}
+	case hub.StatusOutdated:
+		return reading{isKnown: true, isBreaching: true, message: "offline: its agent is too old to connect and must be upgraded"}
+	case hub.StatusOffline, hub.StatusUnknown:
+		return reading{isKnown: true, isBreaching: true, message: "offline: its agent is not connected"}
+	default:
+		return reading{isKnown: true, isBreaching: true, message: "offline"}
+	}
+}
+
+// measure picks what a rule of the kind looks at out of a sample, as a
+// percentage, and says what it is.
+func measure(kind string, sample tunnel.MetricsSample) (what string, value float64, isMeasured bool) {
+	switch kind {
+	case RuleCPU:
+		return "CPU", sample.CPUPercent, true
+	case RuleMemory:
+		if sample.MemTotal == 0 {
+			return "", 0, false
+		}
+
+		return "memory", percent(sample.MemUsed, sample.MemTotal), true
+	case RuleDisk:
+		mount, used, hasDisk := fullestDisk(sample.Disks)
+		if !hasDisk {
+			return "", 0, false
+		}
+
+		return "disk " + mount, used, true
+	default:
+		return "", 0, false
+	}
+}
+
+func (s *Service) fire(ctx context.Context, now time.Time, current *watch, rule Rule, server fleet.Server, message string) {
+	if rule.Duration > 0 {
+		message += " for " + spanWords(now.Sub(current.since))
+	}
+
+	row, err := s.queries.OpenAlertEvent(ctx, store.OpenAlertEventParams{
+		ID:         uuid.Must(uuid.NewV7()),
+		RuleID:     &rule.ID,
+		RuleName:   rule.Name,
+		Kind:       rule.Kind,
+		ServerID:   &server.ID,
+		ServerName: server.Name,
+		GroupID:    &server.GroupID,
+		Message:    message,
+		StartedAt:  now,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			// An event is open already that these checks did not know of.
+			// It stands for this one.
+			s.logger.WarnContext(ctx, "alert event already open", slog.String("rule_id", rule.ID.String()), slog.String("server_id", server.ID.String()))
+
+			return
+		}
+
+		s.logger.ErrorContext(ctx, "recording an alert failed", slog.Any("error", err))
+
+		return
+	}
+
+	current.eventID = row.ID
+	current.startedAt = row.StartedAt
+
+	s.logger.InfoContext(ctx, "alert fired",
+		slog.String("rule_id", rule.ID.String()),
+		slog.String("server_id", server.ID.String()),
+		slog.String("kind", rule.Kind),
+	)
+
+	s.queue(ctx, delivery{
+		eventID:    row.ID,
+		channelIDs: rule.ChannelIDs,
+		note: Notification{
+			State:      StateFiring,
+			RuleID:     rule.ID,
+			RuleName:   rule.Name,
+			Kind:       rule.Kind,
+			ServerID:   server.ID,
+			ServerName: server.Name,
+			Message:    message,
+			StartedAt:  row.StartedAt,
+			URL:        s.link("/servers/" + server.ID.String()),
+		},
+	})
+}
+
+func (s *Service) recover(ctx context.Context, now time.Time, current *watch, rule Rule, server fleet.Server) {
+	eventID := current.eventID
+
+	row, err := s.queries.ResolveAlertEvent(ctx, store.ResolveAlertEventParams{
+		ID:         eventID,
+		ResolvedAt: &now,
+		Resolution: new(ResolutionRecovered),
+	})
+
+	current.eventID = uuid.Nil
+
+	if err != nil {
+		if !errors.Is(err, pgx.ErrNoRows) {
+			s.logger.ErrorContext(ctx, "recording a recovery failed", slog.Any("error", err))
+		}
+
+		return
+	}
+
+	message := s.read(rule, server).message + " after " + spanWords(now.Sub(row.StartedAt))
+
+	s.logger.InfoContext(ctx, "alert recovered",
+		slog.String("rule_id", rule.ID.String()),
+		slog.String("server_id", server.ID.String()),
+	)
+
+	s.queue(ctx, delivery{
+		eventID:    eventID,
+		channelIDs: rule.ChannelIDs,
+		note: Notification{
+			State:      StateResolved,
+			RuleID:     rule.ID,
+			RuleName:   rule.Name,
+			Kind:       rule.Kind,
+			ServerID:   server.ID,
+			ServerName: server.Name,
+			Message:    message,
+			StartedAt:  row.StartedAt,
+			ResolvedAt: row.ResolvedAt,
+			URL:        s.link("/servers/" + server.ID.String()),
+		},
+	})
+}
+
+// resolveQuietly ends an event without a notification, because its rule
+// or server changed.
+func (s *Service) resolveQuietly(ctx context.Context, eventID uuid.UUID) {
+	now := s.now()
+
+	_, err := s.queries.ResolveAlertEvent(ctx, store.ResolveAlertEventParams{
+		ID:         eventID,
+		ResolvedAt: &now,
+		Resolution: new(ResolutionRuleChanged),
+	})
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		s.logger.ErrorContext(ctx, "ending an alert failed", slog.Any("error", err))
+	}
+}
+
+func (s *Service) queue(ctx context.Context, item delivery) {
+	if len(item.channelIDs) == 0 {
+		return
+	}
+
+	select {
+	case s.outbox <- item:
+	default:
+		s.logger.WarnContext(ctx, "too many alert notifications waiting: one was dropped")
+		s.noteFailure(ctx, item.eventID, "Not sent: too many notifications were waiting.")
+	}
+}
+
+// send delivers queued notifications until ctx is cancelled.
+func (s *Service) send(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case item := <-s.outbox:
+			s.deliverAll(ctx, item)
+		}
+	}
+}
+
+func (s *Service) deliverAll(ctx context.Context, item delivery) {
+	rows, err := s.queries.ListAlertChannelsByIDs(ctx, item.channelIDs)
+	if err != nil {
+		s.logger.ErrorContext(ctx, "listing alert channels failed", slog.Any("error", err))
+
+		return
+	}
+
+	for _, row := range rows {
+		config, err := s.openConfig(row.ConfigEnc)
+		if err == nil {
+			err = s.deliverWithRetries(ctx, row.Kind, config, item.note)
+		}
+
+		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+
+			s.logger.WarnContext(ctx, "alert notification not delivered",
+				slog.String("channel_id", row.ID.String()),
+				slog.String("kind", row.Kind),
+				slog.Any("error", err),
+			)
+			s.noteFailure(ctx, item.eventID, fmt.Sprintf("Not sent to %s: %v", row.Name, err))
+		}
+	}
+}
+
+func (s *Service) deliverWithRetries(ctx context.Context, kind string, config channelConfig, note Notification) error {
+	err := s.deliver(ctx, kind, config, note)
+
+	for _, delay := range s.retryDelays {
+		if err == nil || errors.Is(err, ErrEmailOff) {
+			return err
+		}
+
+		timer := time.NewTimer(delay)
+
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+
+			return ctx.Err()
+		case <-timer.C:
+		}
+
+		err = s.deliver(ctx, kind, config, note)
+	}
+
+	return err
+}
+
+func (s *Service) noteFailure(ctx context.Context, eventID uuid.UUID, message string) {
+	if err := s.queries.SetAlertEventDeliveryError(ctx, store.SetAlertEventDeliveryErrorParams{
+		ID:            eventID,
+		DeliveryError: &message,
+	}); err != nil {
+		s.logger.ErrorContext(ctx, "recording a delivery failure failed", slog.Any("error", err))
+	}
+}
+
+func (s *Service) prune(ctx context.Context, now time.Time) {
+	deleted, err := s.queries.DeleteOldAlertEvents(ctx, new(now.Add(-eventRetention)))
+	if err != nil {
+		s.logger.ErrorContext(ctx, "deleting old alert events failed", slog.Any("error", err))
+
+		return
+	}
+
+	if deleted > 0 {
+		s.logger.InfoContext(ctx, "deleted old alert events", slog.Int64("events", deleted))
+	}
+}
+
+func percent(used, total uint64) float64 {
+	return float64(used) / float64(total) * 100
+}
+
+// fullestDisk returns the mount that is fullest, by share used.
+func fullestDisk(disks []tunnelDisk) (mount string, usedPct float64, found bool) {
+	for _, disk := range disks {
+		if disk.Total == 0 {
+			continue
+		}
+
+		share := percent(disk.Used, disk.Total)
+		if !found || share > usedPct {
+			mount, usedPct, found = disk.Mount, share, true
+		}
+	}
+
+	return mount, usedPct, found
+}
+
+// formatPct writes a percentage without needless decimals: 90%, 97.5%.
+func formatPct(value float64) string {
+	rounded := math.Round(value*10) / 10
+	if rounded == math.Trunc(rounded) {
+		return fmt.Sprintf("%.0f%%", rounded)
+	}
+
+	return fmt.Sprintf("%.1f%%", rounded)
+}
+
+// spanWords writes a duration the way people say it: "5 minutes".
+func spanWords(span time.Duration) string {
+	switch {
+	case span < time.Minute:
+		return plural(int(span/time.Second), "second")
+	case span < time.Hour:
+		return plural(int(span/time.Minute), "minute")
+	case span < 48*time.Hour:
+		return plural(int(span/time.Hour), "hour")
+	default:
+		return plural(int(span/(24*time.Hour)), "day")
+	}
+}
+
+func plural(count int, unit string) string {
+	if count == 1 {
+		return "1 " + unit
+	}
+
+	return fmt.Sprintf("%d %ss", count, unit)
+}

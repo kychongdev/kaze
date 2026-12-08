@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/mail"
 	"net/netip"
 	"net/url"
 	"regexp"
@@ -81,6 +82,66 @@ type Config struct {
 	// DevDockerHost, when set, makes Kaze manage the Docker daemon at this
 	// address as a server named "local", without an agent. Development only.
 	DevDockerHost string
+	// SMTP is the mail server alerts are sent through by email.
+	SMTP SMTP
+}
+
+// The ways Kaze can talk to a mail server, for KAZE_SMTP_SECURITY.
+const (
+	// SMTPStartTLS starts plain and switches to TLS: port 587.
+	SMTPStartTLS = "starttls"
+	// SMTPTLS speaks TLS from the start: port 465.
+	SMTPTLS = "tls"
+	// SMTPNone sends in the clear, for a mail server on the same machine
+	// or network. A password is never sent this way.
+	SMTPNone = "none"
+)
+
+// SMTP is the mail server Kaze sends email through. Email is off while
+// Host is empty.
+type SMTP struct {
+	Host     string `env:"KAZE_SMTP_HOST"`
+	Port     int    `env:"KAZE_SMTP_PORT"     envDefault:"587"`
+	Security string `env:"KAZE_SMTP_SECURITY" envDefault:"starttls"`
+	Username string `env:"KAZE_SMTP_USERNAME"`
+	// Password is secret: never log it.
+	Password string `env:"KAZE_SMTP_PASSWORD"` // #nosec G117 -- a setting read from the environment, never logged
+	// From is the sender, such as "Kaze <kaze@example.com>".
+	From string `env:"KAZE_SMTP_FROM"`
+}
+
+// IsEnabled reports whether a mail server is set up.
+func (s SMTP) IsEnabled() bool { return s.Host != "" }
+
+func (s SMTP) validate() error {
+	if !s.IsEnabled() {
+		return nil
+	}
+
+	if s.Port < 1 || s.Port > 65535 {
+		return invalid("KAZE_SMTP_PORT must be a port number")
+	}
+
+	switch s.Security {
+	case SMTPStartTLS, SMTPTLS, SMTPNone:
+	default:
+		return invalid("KAZE_SMTP_SECURITY must be starttls, tls or none")
+	}
+
+	if (s.Username == "") != (s.Password == "") {
+		return invalid("KAZE_SMTP_USERNAME and KAZE_SMTP_PASSWORD are set together or not at all")
+	}
+
+	if s.Security == SMTPNone && s.Username != "" {
+		return invalid("KAZE_SMTP_SECURITY=none sends in the clear, so it cannot be used with a password")
+	}
+
+	from, err := mail.ParseAddress(s.From)
+	if err != nil || from.Address == "" {
+		return invalid("KAZE_SMTP_FROM must be an email address, such as Kaze <kaze@example.com>")
+	}
+
+	return nil
 }
 
 // Database holds the PostgreSQL settings. `kaze migrate` needs only these.
@@ -128,6 +189,7 @@ type settings struct {
 	PreviewDomain  string        `env:"KAZE_PREVIEW_DOMAIN"`
 	TrustedProxies []string      `env:"KAZE_TRUSTED_PROXIES" envSeparator:","`
 	DevDockerHost  string        `env:"KAZE_DEV_DOCKER_HOST"`
+	SMTP           SMTP
 }
 
 // Load reads and checks every setting.
@@ -149,7 +211,10 @@ func Load() (Config, error) {
 		TerminalIdle:   raw.TerminalIdle,
 		Metrics:        raw.Metrics,
 		DevDockerHost:  strings.TrimSpace(raw.DevDockerHost),
+		SMTP:           raw.SMTP,
 	}
+
+	cfg.SMTP.Host = strings.TrimSpace(cfg.SMTP.Host)
 
 	var err error
 
@@ -218,6 +283,10 @@ func (c Config) validate() error {
 
 	if c.TerminalIdle < minTerminalIdle {
 		return invalid("KAZE_TERMINAL_IDLE must be at least 1m")
+	}
+
+	if err := c.SMTP.validate(); err != nil {
+		return err
 	}
 
 	if err := c.Metrics.validate(); err != nil {

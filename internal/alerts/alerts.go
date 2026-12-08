@@ -1,0 +1,892 @@
+// Package alerts watches servers and says when something is wrong.
+//
+// A rule says what is wrong: a server is offline, or its CPU, memory or
+// fullest disk is above a threshold, for at least a while. Every 15
+// seconds Kaze checks each rule against the servers it covers. When a
+// condition has lasted long enough the rule fires: Kaze records an event
+// and notifies the rule's channels once. When the condition ends Kaze
+// notifies once more and closes the event.
+//
+// What is checked is what Kaze already holds: whether the server's agent is
+// connected, and the newest sample of its metrics. Nothing is asked of a
+// server for alerts.
+package alerts
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/kychongdev/kaze/internal/access"
+	"github.com/kychongdev/kaze/internal/fleet"
+	"github.com/kychongdev/kaze/internal/hub"
+	"github.com/kychongdev/kaze/internal/secret"
+	"github.com/kychongdev/kaze/internal/store"
+	"github.com/kychongdev/kaze/internal/tunnel"
+)
+
+const (
+	// checkInterval is how often every rule is checked.
+	checkInterval = 15 * time.Second
+	// sendTimeout is how long one attempt to reach a channel may take.
+	sendTimeout = 10 * time.Second
+	// eventRetention is how long an ended event is kept.
+	eventRetention = 365 * 24 * time.Hour
+	// maxChannelsPerRule keeps a rule from notifying half the world.
+	maxChannelsPerRule = 10
+	// minOfflineDuration keeps an offline rule from firing for an agent
+	// that reconnects after Kaze or the network restarted.
+	minOfflineDuration = time.Minute
+	// maxDuration is the longest a condition can be asked to last.
+	maxDuration = 24 * time.Hour
+	// maxNameLength is the longest name of a rule or channel.
+	maxNameLength = 64
+	// defaultTelegramBase is where the Telegram bot API is.
+	defaultTelegramBase = "https://api.telegram.org"
+	// timeFormat is how times are written in notifications.
+	timeFormat = time.RFC3339
+)
+
+// The kinds of rule.
+const (
+	RuleOffline = "offline"
+	RuleCPU     = "cpu"
+	RuleMemory  = "memory"
+	RuleDisk    = "disk"
+)
+
+// How an event ended.
+const (
+	ResolutionRecovered   = "recovered"
+	ResolutionRuleChanged = "rule_changed"
+)
+
+// Errors returned by this package. Callers match them with errors.Is.
+var (
+	// ErrNotFound is returned for a rule or channel that does not exist.
+	ErrNotFound = errors.New("alerts: not found")
+	// ErrInvalid is returned for settings that cannot be used. The error
+	// is an *InvalidError that says why, in words for people.
+	ErrInvalid = errors.New("alerts: invalid settings")
+	// ErrNameTaken is returned for a channel name already in use.
+	ErrNameTaken = errors.New("alerts: name already in use")
+	// ErrEmailOff is returned for an email channel while Kaze has no SMTP
+	// server set up.
+	ErrEmailOff = errors.New("alerts: email is not set up")
+)
+
+// InvalidError says what is wrong with settings. It matches ErrInvalid.
+type InvalidError struct {
+	Reason string
+}
+
+func (e *InvalidError) Error() string { return "alerts: " + e.Reason }
+
+// Is reports whether target is ErrInvalid.
+func (e *InvalidError) Is(target error) bool { return target == ErrInvalid }
+
+func invalid(reason string) error { return &InvalidError{Reason: reason} }
+
+// ServerLister lists the servers Kaze manages.
+type ServerLister interface {
+	ListServers(ctx context.Context, scope access.Scope) ([]fleet.Server, error)
+}
+
+// StatusSource says whether a server's agent is connected.
+type StatusSource interface {
+	Status(serverID uuid.UUID) hub.Status
+}
+
+// SampleSource gives the newest metrics sample of a server.
+type SampleSource interface {
+	Latest(serverID uuid.UUID) (tunnel.MetricsSample, bool)
+}
+
+// Mailer sends email.
+type Mailer interface {
+	Send(ctx context.Context, to []string, subject, body string) error
+}
+
+// Channel is where notifications go. Its secret settings are never part of
+// it: Target says where it sends without them.
+type Channel struct {
+	ID        uuid.UUID
+	Name      string
+	Kind      string
+	Target    string
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+// Rule says when to notify.
+type Rule struct {
+	ID   uuid.UUID
+	Name string
+	Kind string
+	// ThresholdPct is nil for an offline rule.
+	ThresholdPct *float64
+	Duration     time.Duration
+	// ServerID or GroupID limit the rule to one server or one group. Both
+	// nil means every server.
+	ServerID   *uuid.UUID
+	GroupID    *uuid.UUID
+	IsEnabled  bool
+	ChannelIDs []uuid.UUID
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
+}
+
+// RuleParams describes a rule to create, or what a rule becomes. The kind
+// of a rule cannot change.
+type RuleParams struct {
+	Name         string
+	Kind         string
+	ThresholdPct *float64
+	Duration     time.Duration
+	ServerID     *uuid.UUID
+	GroupID      *uuid.UUID
+	IsEnabled    bool
+	ChannelIDs   []uuid.UUID
+}
+
+// Event is one time a rule fired for a server.
+type Event struct {
+	ID         uuid.UUID
+	RuleID     *uuid.UUID
+	RuleName   string
+	Kind       string
+	ServerID   *uuid.UUID
+	ServerName string
+	GroupID    *uuid.UUID
+	Message    string
+	StartedAt  time.Time
+	// ResolvedAt and Resolution are nil while the event is open.
+	ResolvedAt    *time.Time
+	Resolution    *string
+	DeliveryError *string
+}
+
+// EventFilter narrows a list of events.
+type EventFilter struct {
+	AllGroups bool
+	GroupIDs  []uuid.UUID
+	OnlyOpen  bool
+	// BeforeID continues a list after the event with this ID.
+	BeforeID *uuid.UUID
+	Limit    int
+}
+
+// Service manages rules, channels and events, and checks the rules. Create
+// one with New and run its checks with Run.
+type Service struct {
+	pool    *pgxpool.Pool
+	queries *store.Queries
+	sealer  *secret.Sealer
+	servers ServerLister
+	status  StatusSource
+	samples SampleSource
+	mailer  Mailer
+	// publicURL is where the dashboard is, for links in notifications.
+	publicURL *url.URL
+	logger    *slog.Logger
+
+	client       *http.Client
+	telegramBase string
+	now          func() time.Time
+	interval     time.Duration
+	retryDelays  []time.Duration
+
+	// outbox holds notifications waiting to be sent.
+	outbox chan delivery
+
+	// watches is the state of every rule and server pair, kept by the
+	// checks alone.
+	watches map[watchKey]*watch
+
+	// checked is closed and replaced after every round of checks, for
+	// tests that wait for one.
+	checkedMu sync.Mutex
+	checked   chan struct{}
+}
+
+// Option changes how a Service behaves.
+type Option func(*Service)
+
+// WithClock replaces the clock, for tests.
+func WithClock(now func() time.Time) Option {
+	return func(s *Service) { s.now = now }
+}
+
+// WithInterval changes how often the rules are checked, for tests.
+func WithInterval(interval time.Duration) Option {
+	return func(s *Service) { s.interval = interval }
+}
+
+// WithRetryDelays changes the waits between attempts to reach a channel,
+// for tests.
+func WithRetryDelays(delays ...time.Duration) Option {
+	return func(s *Service) { s.retryDelays = delays }
+}
+
+// WithTelegramBase changes where the Telegram bot API is, for tests.
+func WithTelegramBase(base string) Option {
+	return func(s *Service) { s.telegramBase = strings.TrimRight(base, "/") }
+}
+
+// New returns a Service. mailer may be nil when Kaze has no SMTP server;
+// email channels are then refused.
+func New(
+	pool *pgxpool.Pool,
+	sealer *secret.Sealer,
+	servers ServerLister,
+	status StatusSource,
+	samples SampleSource,
+	mailer Mailer,
+	publicURL *url.URL,
+	logger *slog.Logger,
+	opts ...Option,
+) *Service {
+	s := &Service{
+		pool:      pool,
+		queries:   store.New(pool),
+		sealer:    sealer,
+		servers:   servers,
+		status:    status,
+		samples:   samples,
+		mailer:    mailer,
+		publicURL: publicURL,
+		logger:    logger,
+		client: &http.Client{
+			Timeout: sendTimeout,
+			// A redirect is not followed: the address someone entered is
+			// the only one Kaze posts to.
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
+		telegramBase: defaultTelegramBase,
+		now:          time.Now,
+		interval:     checkInterval,
+		retryDelays:  defaultRetryDelays,
+		outbox:       make(chan delivery, outboxSize),
+		watches:      map[watchKey]*watch{},
+		checked:      make(chan struct{}),
+	}
+
+	for _, opt := range opts {
+		opt(s)
+	}
+
+	return s
+}
+
+// IsEmailEnabled reports whether Kaze can send email.
+func (s *Service) IsEmailEnabled() bool { return s.mailer != nil }
+
+// ListChannels returns every channel, by name.
+func (s *Service) ListChannels(ctx context.Context) ([]Channel, error) {
+	rows, err := s.queries.ListAlertChannels(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("listing alert channels: %w", err)
+	}
+
+	channels := make([]Channel, 0, len(rows))
+	for _, row := range rows {
+		channels = append(channels, toChannel(row))
+	}
+
+	return channels, nil
+}
+
+// GetChannel returns one channel.
+func (s *Service) GetChannel(ctx context.Context, id uuid.UUID) (Channel, error) {
+	row, err := s.queries.GetAlertChannel(ctx, id)
+	if err != nil {
+		return Channel{}, notFoundOr(err, "getting alert channel")
+	}
+
+	return toChannel(row), nil
+}
+
+// CreateChannel adds a channel.
+func (s *Service) CreateChannel(ctx context.Context, params ChannelParams, createdBy *uuid.UUID) (Channel, error) {
+	name, err := checkName(params.Name)
+	if err != nil {
+		return Channel{}, err
+	}
+
+	if !isChannelKind(params.Kind) {
+		return Channel{}, invalid("The kind of channel must be webhook, slack, discord, telegram or email.")
+	}
+
+	config := cleanConfig(params.Kind, channelConfig{
+		URL:       params.URL,
+		BotToken:  params.BotToken,
+		ChatID:    params.ChatID,
+		Addresses: params.Addresses,
+	})
+
+	target, err := s.checkConfig(params.Kind, config)
+	if err != nil {
+		return Channel{}, err
+	}
+
+	sealed, err := s.sealConfig(config)
+	if err != nil {
+		return Channel{}, err
+	}
+
+	row, err := s.queries.CreateAlertChannel(ctx, store.CreateAlertChannelParams{
+		ID:        uuid.Must(uuid.NewV7()),
+		Name:      name,
+		Kind:      params.Kind,
+		ConfigEnc: sealed,
+		Target:    target,
+		CreatedBy: createdBy,
+	})
+	if err != nil {
+		if store.IsUniqueViolation(err) {
+			return Channel{}, ErrNameTaken
+		}
+
+		return Channel{}, fmt.Errorf("creating alert channel: %w", err)
+	}
+
+	return toChannel(row), nil
+}
+
+// UpdateChannel changes a channel.
+func (s *Service) UpdateChannel(ctx context.Context, id uuid.UUID, update ChannelUpdate) (Channel, error) {
+	row, err := s.queries.GetAlertChannel(ctx, id)
+	if err != nil {
+		return Channel{}, notFoundOr(err, "getting alert channel")
+	}
+
+	config, err := s.openConfig(row.ConfigEnc)
+	if err != nil {
+		return Channel{}, err
+	}
+
+	name := row.Name
+	if update.Name != nil {
+		if name, err = checkName(*update.Name); err != nil {
+			return Channel{}, err
+		}
+	}
+
+	if update.URL != nil {
+		config.URL = *update.URL
+	}
+
+	if update.BotToken != nil {
+		config.BotToken = *update.BotToken
+	}
+
+	if update.ChatID != nil {
+		config.ChatID = *update.ChatID
+	}
+
+	if update.Addresses != nil {
+		config.Addresses = update.Addresses
+	}
+
+	config = cleanConfig(row.Kind, config)
+
+	target, err := s.checkConfig(row.Kind, config)
+	if err != nil {
+		return Channel{}, err
+	}
+
+	sealed, err := s.sealConfig(config)
+	if err != nil {
+		return Channel{}, err
+	}
+
+	updated, err := s.queries.UpdateAlertChannel(ctx, store.UpdateAlertChannelParams{
+		ID:        id,
+		Name:      name,
+		ConfigEnc: sealed,
+		Target:    target,
+	})
+	if err != nil {
+		if store.IsUniqueViolation(err) {
+			return Channel{}, ErrNameTaken
+		}
+
+		return Channel{}, notFoundOr(err, "updating alert channel")
+	}
+
+	return toChannel(updated), nil
+}
+
+// DeleteChannel removes a channel. Rules that used it no longer notify it.
+func (s *Service) DeleteChannel(ctx context.Context, id uuid.UUID) error {
+	deleted, err := s.queries.DeleteAlertChannel(ctx, id)
+	if err != nil {
+		return fmt.Errorf("deleting alert channel: %w", err)
+	}
+
+	if deleted == 0 {
+		return ErrNotFound
+	}
+
+	return nil
+}
+
+// TestChannel sends a test notification to a channel now and says whether
+// it arrived.
+func (s *Service) TestChannel(ctx context.Context, id uuid.UUID) error {
+	row, err := s.queries.GetAlertChannel(ctx, id)
+	if err != nil {
+		return notFoundOr(err, "getting alert channel")
+	}
+
+	config, err := s.openConfig(row.ConfigEnc)
+	if err != nil {
+		return err
+	}
+
+	note := Notification{
+		State:   StateTest,
+		Message: fmt.Sprintf("A test from Kaze. The channel %q works.", row.Name),
+		URL:     s.link("/alerts"),
+	}
+
+	return s.deliver(ctx, row.Kind, config, note)
+}
+
+// ListRules returns every rule, by name.
+func (s *Service) ListRules(ctx context.Context) ([]Rule, error) {
+	rows, err := s.queries.ListAlertRules(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("listing alert rules: %w", err)
+	}
+
+	links, err := s.queries.ListAlertRuleChannels(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("listing alert rule channels: %w", err)
+	}
+
+	channelsOf := map[uuid.UUID][]uuid.UUID{}
+	for _, link := range links {
+		channelsOf[link.RuleID] = append(channelsOf[link.RuleID], link.ChannelID)
+	}
+
+	rules := make([]Rule, 0, len(rows))
+	for _, row := range rows {
+		rules = append(rules, toRule(row, channelsOf[row.ID]))
+	}
+
+	return rules, nil
+}
+
+// GetRule returns one rule.
+func (s *Service) GetRule(ctx context.Context, id uuid.UUID) (Rule, error) {
+	row, err := s.queries.GetAlertRule(ctx, id)
+	if err != nil {
+		return Rule{}, notFoundOr(err, "getting alert rule")
+	}
+
+	channelIDs, err := s.queries.ListChannelsOfRule(ctx, id)
+	if err != nil {
+		return Rule{}, fmt.Errorf("listing channels of alert rule: %w", err)
+	}
+
+	return toRule(row, channelIDs), nil
+}
+
+// CreateRule adds a rule.
+func (s *Service) CreateRule(ctx context.Context, params RuleParams, createdBy *uuid.UUID) (Rule, error) {
+	params, err := checkRule(params)
+	if err != nil {
+		return Rule{}, err
+	}
+
+	var created store.AlertRule
+
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		queries := s.queries.WithTx(tx)
+
+		if err := checkChannels(ctx, queries, params.ChannelIDs); err != nil {
+			return err
+		}
+
+		var err error
+
+		created, err = queries.CreateAlertRule(ctx, store.CreateAlertRuleParams{
+			ID:              uuid.Must(uuid.NewV7()),
+			Name:            params.Name,
+			Kind:            params.Kind,
+			ThresholdPct:    toFloat32(params.ThresholdPct),
+			DurationSeconds: int32(params.Duration / time.Second), // #nosec G115 -- checked to be at most a day
+			ServerID:        params.ServerID,
+			GroupID:         params.GroupID,
+			IsEnabled:       params.IsEnabled,
+			CreatedBy:       createdBy,
+		})
+		if err != nil {
+			return scopeErrorOr(err, "creating alert rule")
+		}
+
+		return setChannels(ctx, queries, created.ID, params.ChannelIDs)
+	})
+	if err != nil {
+		return Rule{}, err
+	}
+
+	return toRule(created, params.ChannelIDs), nil
+}
+
+// UpdateRule changes a rule. An event of the rule that is open ends
+// without a notification: what it was about may no longer apply.
+func (s *Service) UpdateRule(ctx context.Context, id uuid.UUID, params RuleParams) (Rule, error) {
+	var updated store.AlertRule
+
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		queries := s.queries.WithTx(tx)
+
+		current, err := queries.LockAlertRule(ctx, id)
+		if err != nil {
+			return notFoundOr(err, "getting alert rule")
+		}
+
+		// The kind stays: a CPU rule that becomes a disk rule is another
+		// rule, and its history would read wrong.
+		params.Kind = current.Kind
+
+		if params, err = checkRule(params); err != nil {
+			return err
+		}
+
+		if err := checkChannels(ctx, queries, params.ChannelIDs); err != nil {
+			return err
+		}
+
+		updated, err = queries.UpdateAlertRule(ctx, store.UpdateAlertRuleParams{
+			ID:              id,
+			Name:            params.Name,
+			ThresholdPct:    toFloat32(params.ThresholdPct),
+			DurationSeconds: int32(params.Duration / time.Second), // #nosec G115 -- checked to be at most a day
+			ServerID:        params.ServerID,
+			GroupID:         params.GroupID,
+			IsEnabled:       params.IsEnabled,
+		})
+		if err != nil {
+			return scopeErrorOr(err, "updating alert rule")
+		}
+
+		if _, err := queries.ResolveOpenAlertEventsOfRule(ctx, &id); err != nil {
+			return fmt.Errorf("ending events of alert rule: %w", err)
+		}
+
+		if err := queries.ClearAlertRuleChannels(ctx, id); err != nil {
+			return fmt.Errorf("clearing alert rule channels: %w", err)
+		}
+
+		return setChannels(ctx, queries, id, params.ChannelIDs)
+	})
+	if err != nil {
+		return Rule{}, err
+	}
+
+	return toRule(updated, params.ChannelIDs), nil
+}
+
+// DeleteRule removes a rule. Its events stay in the history, ended.
+func (s *Service) DeleteRule(ctx context.Context, id uuid.UUID) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		queries := s.queries.WithTx(tx)
+
+		if _, err := queries.ResolveOpenAlertEventsOfRule(ctx, &id); err != nil {
+			return fmt.Errorf("ending events of alert rule: %w", err)
+		}
+
+		deleted, err := queries.DeleteAlertRule(ctx, id)
+		if err != nil {
+			return fmt.Errorf("deleting alert rule: %w", err)
+		}
+
+		if deleted == 0 {
+			return ErrNotFound
+		}
+
+		return nil
+	})
+}
+
+// ListEvents returns events, newest first.
+func (s *Service) ListEvents(ctx context.Context, filter EventFilter) ([]Event, error) {
+	limit := filter.Limit
+	if limit <= 0 || limit > 200 {
+		limit = 100
+	}
+
+	params := store.ListAlertEventsParams{
+		AllGroups: filter.AllGroups,
+		GroupIds:  filter.GroupIDs,
+		OnlyOpen:  filter.OnlyOpen,
+		MaxRows:   int32(limit), // #nosec G115 -- at most 200
+	}
+
+	if params.GroupIds == nil {
+		params.GroupIds = []uuid.UUID{}
+	}
+
+	if filter.BeforeID != nil {
+		// The cursor is the event itself: the list goes on after its
+		// start time and ID.
+		before, err := s.queries.GetAlertEvent(ctx, *filter.BeforeID)
+		if err != nil {
+			return nil, notFoundOr(err, "getting alert event")
+		}
+
+		params.BeforeStartedAt = &before.StartedAt
+		params.BeforeID = &before.ID
+	}
+
+	rows, err := s.queries.ListAlertEvents(ctx, params)
+	if err != nil {
+		return nil, fmt.Errorf("listing alert events: %w", err)
+	}
+
+	events := make([]Event, 0, len(rows))
+	for _, row := range rows {
+		events = append(events, toEvent(row))
+	}
+
+	return events, nil
+}
+
+// checkRule checks a rule's settings and returns them cleaned up.
+func checkRule(params RuleParams) (RuleParams, error) {
+	name, err := checkName(params.Name)
+	if err != nil {
+		return params, err
+	}
+
+	params.Name = name
+
+	if err := checkCondition(params); err != nil {
+		return params, err
+	}
+
+	if params.Duration < 0 || params.Duration > maxDuration {
+		return params, invalid("How long it must last is at most a day.")
+	}
+
+	params.Duration = params.Duration.Truncate(time.Second)
+
+	if params.ServerID != nil && params.GroupID != nil {
+		return params, invalid("A rule is for one server, one group or every server, not a server and a group.")
+	}
+
+	if len(params.ChannelIDs) > maxChannelsPerRule {
+		return params, invalid(fmt.Sprintf("A rule notifies at most %d channels.", maxChannelsPerRule))
+	}
+
+	params.ChannelIDs = unique(params.ChannelIDs)
+
+	return params, nil
+}
+
+// checkCondition checks what a rule watches for, by its kind.
+func checkCondition(params RuleParams) error {
+	switch params.Kind {
+	case RuleOffline:
+		if params.ThresholdPct != nil {
+			return invalid("An offline rule has no threshold.")
+		}
+
+		if params.Duration < minOfflineDuration {
+			return invalid("An offline rule waits at least a minute, so an agent that reconnects quickly does not set it off.")
+		}
+	case RuleCPU, RuleMemory, RuleDisk:
+		if params.ThresholdPct == nil || *params.ThresholdPct <= 0 || *params.ThresholdPct > 100 {
+			return invalid("The threshold is a percentage above 0 and at most 100.")
+		}
+	default:
+		return invalid("The kind of rule must be offline, cpu, memory or disk.")
+	}
+
+	return nil
+}
+
+func checkName(raw string) (string, error) {
+	name := strings.TrimSpace(raw)
+	if name == "" || len([]rune(name)) > maxNameLength {
+		return "", invalid(fmt.Sprintf("Enter a name of at most %d characters.", maxNameLength))
+	}
+
+	return name, nil
+}
+
+func checkChannels(ctx context.Context, queries *store.Queries, ids []uuid.UUID) error {
+	if len(ids) == 0 {
+		return nil
+	}
+
+	count, err := queries.CountAlertChannels(ctx, ids)
+	if err != nil {
+		return fmt.Errorf("counting alert channels: %w", err)
+	}
+
+	if int(count) != len(ids) {
+		return invalid("One of the channels does not exist anymore.")
+	}
+
+	return nil
+}
+
+func setChannels(ctx context.Context, queries *store.Queries, ruleID uuid.UUID, ids []uuid.UUID) error {
+	if len(ids) == 0 {
+		return nil
+	}
+
+	if err := queries.AddAlertRuleChannels(ctx, store.AddAlertRuleChannelsParams{RuleID: ruleID, ChannelIds: ids}); err != nil {
+		return fmt.Errorf("setting alert rule channels: %w", err)
+	}
+
+	return nil
+}
+
+// scopeErrorOr turns a rule's server or group that does not exist into
+// words.
+func scopeErrorOr(err error, doing string) error {
+	if store.IsForeignKeyViolation(err) {
+		return invalid("The server or group of the rule does not exist anymore.")
+	}
+
+	return fmt.Errorf("%s: %w", doing, err)
+}
+
+func notFoundOr(err error, doing string) error {
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+
+	return fmt.Errorf("%s: %w", doing, err)
+}
+
+func (s *Service) sealConfig(config channelConfig) ([]byte, error) {
+	plain, err := json.Marshal(config)
+	if err != nil {
+		return nil, fmt.Errorf("encoding channel settings: %w", err)
+	}
+
+	sealed, err := s.sealer.Seal(plain)
+	if err != nil {
+		return nil, fmt.Errorf("encrypting channel settings: %w", err)
+	}
+
+	return sealed, nil
+}
+
+func (s *Service) openConfig(sealed []byte) (channelConfig, error) {
+	plain, err := s.sealer.Open(sealed)
+	if err != nil {
+		return channelConfig{}, fmt.Errorf("decrypting channel settings: %w", err)
+	}
+
+	var config channelConfig
+	if err := json.Unmarshal(plain, &config); err != nil {
+		return channelConfig{}, fmt.Errorf("decoding channel settings: %w", err)
+	}
+
+	return config, nil
+}
+
+// link is an address in the dashboard.
+func (s *Service) link(path string) string {
+	if s.publicURL == nil {
+		return ""
+	}
+
+	return s.publicURL.JoinPath(path).String()
+}
+
+func toChannel(row store.AlertChannel) Channel {
+	return Channel{
+		ID:        row.ID,
+		Name:      row.Name,
+		Kind:      row.Kind,
+		Target:    row.Target,
+		CreatedAt: row.CreatedAt,
+		UpdatedAt: row.UpdatedAt,
+	}
+}
+
+func toRule(row store.AlertRule, channelIDs []uuid.UUID) Rule {
+	rule := Rule{
+		ID:         row.ID,
+		Name:       row.Name,
+		Kind:       row.Kind,
+		Duration:   time.Duration(row.DurationSeconds) * time.Second,
+		ServerID:   row.ServerID,
+		GroupID:    row.GroupID,
+		IsEnabled:  row.IsEnabled,
+		ChannelIDs: channelIDs,
+		CreatedAt:  row.CreatedAt,
+		UpdatedAt:  row.UpdatedAt,
+	}
+
+	if rule.ChannelIDs == nil {
+		rule.ChannelIDs = []uuid.UUID{}
+	}
+
+	if row.ThresholdPct != nil {
+		threshold := float64(*row.ThresholdPct)
+		rule.ThresholdPct = &threshold
+	}
+
+	return rule
+}
+
+func toEvent(row store.AlertEvent) Event {
+	return Event{
+		ID:            row.ID,
+		RuleID:        row.RuleID,
+		RuleName:      row.RuleName,
+		Kind:          row.Kind,
+		ServerID:      row.ServerID,
+		ServerName:    row.ServerName,
+		GroupID:       row.GroupID,
+		Message:       row.Message,
+		StartedAt:     row.StartedAt,
+		ResolvedAt:    row.ResolvedAt,
+		Resolution:    row.Resolution,
+		DeliveryError: row.DeliveryError,
+	}
+}
+
+func toFloat32(value *float64) *float32 {
+	if value == nil {
+		return nil
+	}
+
+	converted := float32(*value)
+
+	return &converted
+}
+
+func unique(ids []uuid.UUID) []uuid.UUID {
+	seen := make(map[uuid.UUID]bool, len(ids))
+	kept := make([]uuid.UUID, 0, len(ids))
+
+	for _, id := range ids {
+		if !seen[id] {
+			seen[id] = true
+			kept = append(kept, id)
+		}
+	}
+
+	return kept
+}

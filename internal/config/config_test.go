@@ -39,6 +39,12 @@ func setEnv(t *testing.T, overrides map[string]string) {
 		"KAZE_LOG_FORMAT":      "json",
 		"KAZE_LOG_LEVEL":       "info",
 		"KAZE_DEV_DOCKER_HOST": "",
+		"KAZE_SMTP_HOST":       "",
+		"KAZE_SMTP_PORT":       "587",
+		"KAZE_SMTP_SECURITY":   "starttls",
+		"KAZE_SMTP_USERNAME":   "",
+		"KAZE_SMTP_PASSWORD":   "",
+		"KAZE_SMTP_FROM":       "",
 	}
 
 	maps.Copy(env, overrides)
@@ -151,6 +157,31 @@ func TestLoad_Invalid(t *testing.T) { //nolint:paralleltest // changes environme
 		{name: "bad proxy", overrides: map[string]string{"KAZE_TRUSTED_PROXIES": "10.0.0.1,proxy"}, mentions: "KAZE_TRUSTED_PROXIES"},
 		{name: "bad proxy range", overrides: map[string]string{"KAZE_TRUSTED_PROXIES": "10.0.0.0/99"}, mentions: "KAZE_TRUSTED_PROXIES"},
 		{name: "zero db connections", overrides: map[string]string{"KAZE_DB_MAX_CONNS": "0"}, mentions: "KAZE_DB_MAX_CONNS"},
+		{name: "smtp without a sender", overrides: map[string]string{"KAZE_SMTP_HOST": "smtp.example.com"}, mentions: "KAZE_SMTP_FROM"},
+		{
+			name:      "smtp with an unknown security",
+			overrides: map[string]string{"KAZE_SMTP_HOST": "smtp.example.com", "KAZE_SMTP_FROM": "kaze@example.com", "KAZE_SMTP_SECURITY": "ssl"},
+			mentions:  "KAZE_SMTP_SECURITY",
+		},
+		{
+			name:      "smtp with a bad port",
+			overrides: map[string]string{"KAZE_SMTP_HOST": "smtp.example.com", "KAZE_SMTP_FROM": "kaze@example.com", "KAZE_SMTP_PORT": "70000"},
+			mentions:  "KAZE_SMTP_PORT",
+		},
+		{
+			name:      "smtp with a user name and no password",
+			overrides: map[string]string{"KAZE_SMTP_HOST": "smtp.example.com", "KAZE_SMTP_FROM": "kaze@example.com", "KAZE_SMTP_USERNAME": "kaze"},
+			mentions:  "KAZE_SMTP_PASSWORD",
+		},
+		{
+			// The password would travel in the clear.
+			name: "smtp password without encryption",
+			overrides: map[string]string{
+				"KAZE_SMTP_HOST": "smtp.example.com", "KAZE_SMTP_FROM": "kaze@example.com", "KAZE_SMTP_SECURITY": "none",
+				"KAZE_SMTP_USERNAME": "kaze", "KAZE_SMTP_PASSWORD": "pw",
+			},
+			mentions: "KAZE_SMTP_SECURITY",
+		},
 	}
 
 	for _, tt := range tests { //nolint:paralleltest // changes environment variables
@@ -163,6 +194,29 @@ func TestLoad_Invalid(t *testing.T) { //nolint:paralleltest // changes environme
 			assert.Contains(t, err.Error(), tt.mentions)
 		})
 	}
+}
+
+func TestLoad_SMTP(t *testing.T) { //nolint:paralleltest // changes environment variables
+	setEnv(t, nil)
+
+	cfg, err := Load()
+	require.NoError(t, err)
+	assert.False(t, cfg.SMTP.IsEnabled(), "email is off unless a mail server is set")
+
+	setEnv(t, map[string]string{
+		"KAZE_SMTP_HOST":     " smtp.example.com ",
+		"KAZE_SMTP_FROM":     "Kaze <kaze@example.com>",
+		"KAZE_SMTP_USERNAME": "kaze",
+		"KAZE_SMTP_PASSWORD": "pw",
+	})
+
+	cfg, err = Load()
+	require.NoError(t, err)
+	assert.Equal(t, SMTP{
+		Host: "smtp.example.com", Port: 587, Security: SMTPStartTLS,
+		Username: "kaze", Password: "pw", From: "Kaze <kaze@example.com>",
+	}, cfg.SMTP)
+	assert.True(t, cfg.SMTP.IsEnabled())
 }
 
 func TestLoad_ErrorsDoNotLeakSecrets(t *testing.T) { //nolint:paralleltest // changes environment variables
