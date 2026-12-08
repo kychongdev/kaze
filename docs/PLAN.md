@@ -260,8 +260,8 @@ One function, `can(user, permission, server)`, is the only place this is decided
 | | `preview.remove` | Close a preview |
 | Compose | `compose.view` | List projects and their containers |
 | | `compose.view_file` | Read the stored Compose and `.env` files |
-| | `compose.deploy` | Save a new version, deploy, roll back, import |
-| | `compose.remove` | Take a project down and delete it |
+| | `compose.deploy` | Save a new version, deploy, roll back, import, pull, restart, take down |
+| | `compose.remove` | Delete a project, and remove its volumes when taking it down |
 | Alerts | `alert.view` | See rules and past alerts |
 | | `alert.manage` | Create and change rules and delivery channels |
 | Audit | `audit.view` | Read audit entries for the group's servers |
@@ -396,7 +396,7 @@ Serving `terminal` and `metrics` did not need a new protocol version: version 1 
 Rules for specific streams:
 
 - **`tcp`:** the agent looks up the container's address from Docker itself and connects only to that. It will not connect to arbitrary hosts or ports: the header must look like a container name, and what is not a container on that server is refused. A container on the host's own network is reached at 127.0.0.1; one on several networks at the address of the first network by name. A refusal says why in words ("The container is not running."), and the preview page repeats them.
-- **`command`:** the allowlist starts with `compose_up`, `compose_down`, `compose_pull` and `compose_ps`; phase 9 adds `stack_deploy` and `stack_rm`. The agent builds the argument list from typed fields and never runs a string from the server through a shell.
+- **`command`:** the allowlist is `compose_up`, `compose_pull`, `compose_restart` and `compose_down`; phase 9 adds `stack_deploy` and `stack_rm`. The project's files follow the header, and the agent sends back what the command prints, then its exit code. The agent builds the argument list from typed fields and never runs a string from the server through a shell.
 
 ### Agent settings
 
@@ -406,9 +406,9 @@ Rules for specific streams:
 | `no_terminal` | off | Disables the terminal stream on this host. Set at enrollment with `--no-terminal`. It lives in the agent's own config file, so Kaze cannot turn the terminal back on |
 | `ca_file` | system roots | A private CA for verifying the control plane |
 | `docker_host` | `unix:///var/run/docker.sock` | Where the Docker daemon listens |
-| Projects directory | `/var/lib/kaze/projects` | Where Compose files are written before running |
+| `projects_dir` | `/var/lib/kaze/projects` | Where Compose files are written before running. Each project gets a folder of its own, readable by root only |
 
-Settings live in `/etc/kaze/agent.json`, next to the address of Kaze, the server ID and the credential. `ca_file` and `docker_host` exist now; the others come with their phases.
+Settings live in `/etc/kaze/agent.json`, next to the address of Kaze, the server ID and the credential. All of these exist now.
 
 ### Other behaviour
 
@@ -550,7 +550,7 @@ Docker cannot change most settings on an existing container, so editing means re
 3. Kaze shows what will change. If the container has data outside a volume, it warns that the data will be lost. (This step is the dashboard's; the API only applies the edit.)
 4. Kaze pulls the image if needed, stops and renames the old container, creates and starts the new one, then removes the old one. If the new one fails to start, the old one is put back.
 
-A container that was stopped stays stopped. A container that removes itself when it stops (`--rm`) is refused, because there would be nothing to put back. Containers that belong to a Compose project are not treated differently yet; phase 7 decides whether editing them here should be refused.
+A container that was stopped stays stopped. A container that removes itself when it stops (`--rm`) is refused, because there would be nothing to put back. Containers that belong to a Compose project are not treated differently yet; whether editing them here should be refused is still open (section 18).
 
 This also covers "update to a newer image".
 
@@ -891,6 +891,18 @@ Done when: live and historical CPU, memory, disk and network data is available f
 
 Done when: a Compose project can be created, changed, rolled back and removed from the dashboard on a remote server.
 
+**Status: built** (December 2026). Clicked through in a browser against a real Kaze, with an agent whose Docker was a throwaway daemon in a container: a file with a `build` section refused with the reason, a project deployed, changed and deployed again, the files of an old version read, a rollback, down, deploy again and delete, in light and dark and at phone width. The tests run real `docker compose` against a Docker daemon in a container, at the level of the agent, the service and the API.
+
+What differs from the first plan:
+
+- The agent runs `compose_restart` too. It does not run `compose_ps`: Kaze reads a project's containers from Docker by label.
+- Deploys run `docker compose up --detach --remove-orphans`, so a service dropped from the file is removed. The group's registry logins go with each command, in a `DOCKER_CONFIG` folder that is deleted afterwards. A command keeps running when Kaze goes away, at most an hour, and one command runs per project at a time.
+- The agent does not report up front whether the Compose plugin is installed. A command on a server without it is refused with words that say so.
+- Taking a project down needs `compose.deploy`, as deploying a different file can already remove every container; removing its volumes needs `compose.remove`. Deleting removes only the `compose.yaml` and `.env` Kaze wrote, and the folder if nothing else is in it. "Only forget it" deletes the project in Kaze and leaves the server as it is; for a server that cannot be reached it is the only choice.
+- Rollback saves a copy of the old version as a new one, so the history says what ran when. The current version is never pruned.
+- The page for a new project is at `/servers/{id}/new-compose-project`, so a project named `new` has a page of its own.
+- What the agent needs: the `docker` command line with its Compose plugin. The test suite needs it too, on the machine that runs it.
+
 ### Phase 8: alerts, email and agent upgrades
 
 - Alert rules, evaluation and webhook delivery.
@@ -929,6 +941,8 @@ Done when: every endpoint in the Swarm table works against a multi-node test swa
 | Whether preview traffic needs a rate limit, and whether the visitor's address should be passed to the app when the request came through a trusted proxy | Before previews are used on the open internet for long |
 | Whether sqlc and the other tools fully support Postgres 19, which was released on 2026-11-19 | Confirmed in phase 1: sqlc 1.31.1, pgx 5.13, goose 3.30 and testcontainers all work against `postgres:19` |
 | A human review of `internal/store/migration/00001_init.sql` (column types, indexes, the monthly audit partitions). It was written during the build and has only been tested on small data | Before the first real deployment |
+| A human review of `internal/store/migration/00007_projects.sql` (the `projects` and `project_versions` tables) | Before the first real deployment |
+| Whether editing or removing a container that belongs to a Compose project should be refused on the container's page. Today it is allowed, and the next deploy of the project puts the container back as the file says | Before the first real deployment |
 | Whether a superadmin who has not finished setup should count as "active" when Kaze refuses to remove the last superadmin (today it does; `kaze user reset` is the way out) | Before the first real deployment |
 
 ## 19. Out of scope
