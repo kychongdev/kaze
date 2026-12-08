@@ -196,7 +196,7 @@ internal/
   swarm/       cluster routing, Swarm resources, stacks               (phase 9)
 web/           React app (Vite, shadcn/ui), embedded with go:embed; screens start after phase 3
 deploy/        compose.dev.yaml (development database); later the reference Compose file and Caddyfile
-.github/       CI: tests, lint, security scans, Dependabot
+.github/       CI: tests, lint, security scans
 Makefile, .golangci.yml, .env.example, CLAUDE.md
 docs/PLAN.md
 ```
