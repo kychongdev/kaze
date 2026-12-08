@@ -22,6 +22,7 @@ function me(access: Partial<Me["access"]>): Me {
       created_at: "2026-12-08T00:00:00Z",
     },
     access: { superadmin: false, all_groups: [], groups: [], ...access },
+    kaze_version: "1.0.0",
   }
 }
 

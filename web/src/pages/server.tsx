@@ -42,6 +42,7 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { ContainerActions } from "@/features/container-actions"
+import { UpgradeAgent } from "@/features/upgrade-agent"
 import { usePageTitle } from "@/lib/use-page-title"
 
 /** One server: what it is, and the containers on it. */
@@ -136,6 +137,12 @@ export function ServerPage({ serverId }: { serverId: string }) {
           </>
         }
       />
+      {server.data.status === "online" &&
+      !server.data.is_kaze_host &&
+      server.data.agent_version !== me.kaze_version &&
+      can(me, "server.upgrade_agent", server.data.group_id) ? (
+        <UpgradeAgent server={server.data} kazeVersion={me.kaze_version} />
+      ) : null}
       {server.data.status === "online" ? (
         <Containers server={server.data} />
       ) : (

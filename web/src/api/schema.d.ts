@@ -468,6 +468,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/servers/{id}/upgrade-agent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Upgrade the server's agent to the version of this Kaze.
+         * @description The agent downloads the binary for its platform from Kaze, checks it
+         *     against the checksum Kaze sent over the tunnel, replaces itself and
+         *     restarts. The answer comes once the new binary is in place; the server
+         *     is offline for a few seconds after. An agent that runs a Compose
+         *     command refuses until the command is done.
+         */
+        post: operations["upgradeAgent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/groups/{id}/enrollment-tokens": {
         parameters: {
             query?: never;
@@ -530,6 +556,23 @@ export interface paths {
          *     A server has one tunnel: a new connection replaces the old one.
          */
         get: operations["connectAgent"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/binary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Called by an agent that upgrades. The agent binary of this Kaze's version for one platform. */
+        get: operations["downloadAgentBinary"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1917,6 +1960,14 @@ export interface components {
         Me: {
             user: components["schemas"]["User"];
             access: components["schemas"]["EffectiveAccess"];
+            /** @description The version of Kaze, which is the version an agent is upgraded to. */
+            kaze_version: string;
+        };
+        AgentUpgrade: {
+            /** @description The version the agent ran. */
+            from_version: string;
+            /** @description The version the agent runs once it has restarted, a few seconds later. */
+            version: string;
         };
         Group: {
             /** Format: uuid */
@@ -3510,6 +3561,29 @@ export interface operations {
             default: components["responses"]["Problem"];
         };
     };
+    upgradeAgent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The new binary is in place and the agent restarts. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentUpgrade"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
     createEnrollmentToken: {
         parameters: {
             query?: never;
@@ -3582,6 +3656,32 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    downloadAgentBinary: {
+        parameters: {
+            query: {
+                os: string;
+                arch: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The binary. */
+            200: {
+                headers: {
+                    /** @description The binary's checksum in hex. */
+                    "X-Kaze-SHA256"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
             };
             default: components["responses"]["Problem"];
         };
