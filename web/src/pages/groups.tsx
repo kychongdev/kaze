@@ -158,7 +158,7 @@ function GroupsList({ onTask }: { onTask: (task: Task) => void }) {
           <TableHeader>
             <TableRow>
               <TableHead>Name</TableHead>
-              <TableHead className="hidden sm:table-cell">
+              <TableHead className="hidden @xl/page:table-cell">
                 Description
               </TableHead>
               <TableHead>Servers</TableHead>
@@ -174,7 +174,7 @@ function GroupsList({ onTask }: { onTask: (task: Task) => void }) {
               list.map((group) => (
                 <TableRow key={group.id}>
                   <TableCell className="font-medium">{group.name}</TableCell>
-                  <TableCell className="hidden whitespace-normal text-muted-foreground sm:table-cell">
+                  <TableCell className="hidden whitespace-normal text-muted-foreground @xl/page:table-cell">
                     {group.description}
                   </TableCell>
                   <TableCell className="text-muted-foreground">

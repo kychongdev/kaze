@@ -239,9 +239,15 @@ function Containers({ server }: { server: Server }) {
             <TableRow>
               <TableHead>Name</TableHead>
               <TableHead>State</TableHead>
-              <TableHead className="hidden md:table-cell">Image</TableHead>
-              <TableHead className="hidden sm:table-cell">Since</TableHead>
-              <TableHead className="hidden lg:table-cell">Ports</TableHead>
+              <TableHead className="hidden @3xl/page:table-cell">
+                Image
+              </TableHead>
+              <TableHead className="hidden @xl/page:table-cell">
+                Since
+              </TableHead>
+              <TableHead className="hidden @4xl/page:table-cell">
+                Ports
+              </TableHead>
               {canControl ? (
                 <TableHead>
                   <span className="sr-only">Actions</span>
@@ -293,13 +299,13 @@ function ContainerRow({
       <TableCell>
         <ContainerState state={container.state} />
       </TableCell>
-      <TableCell className="hidden max-w-64 truncate font-mono text-xs text-muted-foreground md:table-cell">
+      <TableCell className="hidden max-w-64 truncate font-mono text-xs text-muted-foreground @3xl/page:table-cell">
         {container.image}
       </TableCell>
-      <TableCell className="hidden text-muted-foreground sm:table-cell">
+      <TableCell className="hidden text-muted-foreground @xl/page:table-cell">
         {container.status}
       </TableCell>
-      <TableCell className="hidden font-mono text-xs text-muted-foreground lg:table-cell">
+      <TableCell className="hidden font-mono text-xs text-muted-foreground @4xl/page:table-cell">
         {formatPorts(container)}
       </TableCell>
       {canControl ? (

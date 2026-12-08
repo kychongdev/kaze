@@ -1,16 +1,23 @@
+import { useState } from "react"
 import {
   useMutation,
   useQueryClient,
   useSuspenseQuery,
 } from "@tanstack/react-query"
-import { Link, Outlet, useNavigate } from "@tanstack/react-router"
-import { RiArrowDownSLine } from "@remixicon/react"
+import { Link, Outlet, useLocation, useNavigate } from "@tanstack/react-router"
+import {
+  RiExpandUpDownLine,
+  RiFolder3Line,
+  RiGroupLine,
+  RiServerLine,
+  RiShieldUserLine,
+  type RemixiconComponentType,
+} from "@remixicon/react"
 
 import { api, unwrap } from "@/api/client"
 import { meQuery } from "@/api/queries"
 import { Logo } from "@/components/logo"
 import { useTheme } from "@/components/theme-provider"
-import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -22,15 +29,60 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
+import {
+  Sidebar,
+  SidebarContent,
+  SidebarFooter,
+  SidebarGroup,
+  SidebarGroupContent,
+  SidebarGroupLabel,
+  SidebarHeader,
+  SidebarInset,
+  SidebarMenu,
+  SidebarMenuButton,
+  SidebarMenuItem,
+  SidebarProvider,
+  SidebarRail,
+  SidebarTrigger,
+  useSidebar,
+} from "@/components/ui/sidebar"
+
+type Area = {
+  to: "/servers" | "/groups" | "/users" | "/roles"
+  label: string
+  icon: RemixiconComponentType
+}
+
+const SERVERS: Area = { to: "/servers", label: "Servers", icon: RiServerLine }
+
+/** The areas only superadmins can use. Others are not shown a way in. */
+const ADMIN_AREAS: Area[] = [
+  { to: "/groups", label: "Groups", icon: RiFolder3Line },
+  { to: "/users", label: "Users", icon: RiGroupLine },
+  { to: "/roles", label: "Roles", icon: RiShieldUserLine },
+]
+
+/** Where the browser remembers whether the sidebar is narrow. */
+const SIDEBAR_KEY = "kaze.sidebar"
 
 /**
- * The frame around every signed-in page. Kaze has one area so far, the
- * servers, so the frame is a single bar: a sidebar with one entry would
- * only take width away from the tables.
+ * The frame around every signed-in page: the areas of Kaze in a sidebar,
+ * the page next to it. The sidebar folds to a strip of icons, and on a
+ * phone it is a panel that opens over the page.
  */
 export function AppShell() {
+  const { data: me } = useSuspenseQuery(meQuery)
+  const [isOpen, setIsOpen] = useState(
+    () => localStorage.getItem(SIDEBAR_KEY) !== "narrow"
+  )
+
+  const remember = (open: boolean) => {
+    setIsOpen(open)
+    localStorage.setItem(SIDEBAR_KEY, open ? "wide" : "narrow")
+  }
+
   return (
-    <div className="flex min-h-svh flex-col">
+    <SidebarProvider open={isOpen} onOpenChange={remember}>
       <a
         href="#content"
         className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-50 focus:bg-background focus:px-3 focus:py-2 focus:text-sm focus:ring-2 focus:ring-ring"
@@ -38,54 +90,119 @@ export function AppShell() {
         Skip to content
       </a>
 
-      <header className="border-b bg-background">
-        <div className="mx-auto flex h-14 w-full max-w-7xl items-center gap-4 px-4 sm:gap-8 sm:px-6">
+      <Sidebar collapsible="icon">
+        <SidebarHeader>
+          <SidebarMenu>
+            <SidebarMenuItem>
+              <HomeLink />
+            </SidebarMenuItem>
+          </SidebarMenu>
+        </SidebarHeader>
+
+        <SidebarContent>
+          <nav aria-label="Main">
+            <SidebarGroup>
+              <SidebarGroupContent>
+                <SidebarMenu>
+                  <AreaLink area={SERVERS} />
+                </SidebarMenu>
+              </SidebarGroupContent>
+            </SidebarGroup>
+
+            {me.user.is_superadmin ? (
+              <SidebarGroup>
+                <SidebarGroupLabel>Administration</SidebarGroupLabel>
+                <SidebarGroupContent>
+                  <SidebarMenu>
+                    {ADMIN_AREAS.map((area) => (
+                      <AreaLink key={area.to} area={area} />
+                    ))}
+                  </SidebarMenu>
+                </SidebarGroupContent>
+              </SidebarGroup>
+            ) : null}
+          </nav>
+        </SidebarContent>
+
+        <SidebarFooter>
+          <AccountMenu />
+        </SidebarFooter>
+        <SidebarRail />
+      </Sidebar>
+
+      <SidebarInset className="min-w-0">
+        <header className="flex h-12 shrink-0 items-center gap-2 border-b px-2 sm:px-4">
+          <SidebarTrigger className="max-md:size-11" />
+          {/* On a phone the sidebar is closed, so the bar says where you are. */}
           <Link
             to="/servers"
-            className="flex items-center gap-2 font-heading text-base font-semibold"
+            className="flex h-11 items-center gap-2 font-heading text-base font-semibold md:hidden"
           >
             <Logo />
             Kaze
           </Link>
+        </header>
 
-          <nav aria-label="Main" className="flex h-full items-stretch">
-            <Link
-              to="/servers"
-              className="flex items-center border-b-2 px-1 text-sm"
-              // The current area is marked by a line and by weight, not by
-              // color alone.
-              activeProps={{
-                className: "border-foreground font-medium text-foreground",
-                "aria-current": "page",
-              }}
-              inactiveProps={{
-                className:
-                  "border-transparent text-muted-foreground hover:text-foreground",
-              }}
-            >
-              Servers
-            </Link>
-          </nav>
-
-          <div className="ml-auto">
-            <AccountMenu />
-          </div>
+        {/* Tables drop columns by the width of this area, not of the
+            window: the sidebar takes its share of the window. */}
+        <div
+          id="content"
+          className="@container/page mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 sm:py-8"
+        >
+          <Outlet />
         </div>
-      </header>
+      </SidebarInset>
+    </SidebarProvider>
+  )
+}
 
-      <main
-        id="content"
-        className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 sm:py-8"
+function HomeLink() {
+  const { setOpenMobile } = useSidebar()
+
+  return (
+    <SidebarMenuButton
+      render={<Link to="/servers" />}
+      className="font-heading text-base font-semibold max-md:h-11"
+      onClick={() => setOpenMobile(false)}
+    >
+      <Logo />
+      <span>Kaze</span>
+    </SidebarMenuButton>
+  )
+}
+
+function AreaLink({ area }: { area: Area }) {
+  const { setOpenMobile } = useSidebar()
+  // A page inside an area, such as one server, still belongs to the area.
+  const isCurrent = useLocation({
+    select: (location) =>
+      location.pathname === area.to ||
+      location.pathname.startsWith(`${area.to}/`),
+  })
+
+  return (
+    <SidebarMenuItem>
+      <SidebarMenuButton
+        render={<Link to={area.to} />}
+        isActive={isCurrent}
+        tooltip={area.label}
+        // The current area is marked by a line and by weight, not by a
+        // faint change of background alone.
+        className="max-md:h-11 data-active:shadow-[inset_2px_0_0_var(--sidebar-foreground)]"
+        // On a phone the panel covers the page: get out of the way.
+        onClick={() => setOpenMobile(false)}
       >
-        <Outlet />
-      </main>
-    </div>
+        <area.icon aria-hidden="true" />
+        <span>{area.label}</span>
+      </SidebarMenuButton>
+    </SidebarMenuItem>
   )
 }
 
 function AccountMenu() {
   const { data: me } = useSuspenseQuery(meQuery)
   const { theme, setTheme } = useTheme()
+  const { isMobile } = useSidebar()
   const queryClient = useQueryClient()
   const navigate = useNavigate()
 
@@ -99,49 +216,73 @@ function AccountMenu() {
   })
 
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger
-        render={
-          <Button
-            variant="ghost"
-            size="sm"
-            className="max-w-48 tracking-normal normal-case"
-          />
-        }
-      >
-        <span className="truncate">{me.user.name}</span>
-        <RiArrowDownSLine data-icon="inline-end" />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="min-w-56">
-        <DropdownMenuGroup>
-          <DropdownMenuLabel className="truncate font-normal tracking-normal normal-case">
-            {me.user.email}
-          </DropdownMenuLabel>
-        </DropdownMenuGroup>
-        <DropdownMenuSeparator />
-        <DropdownMenuGroup>
-          <DropdownMenuLabel>Theme</DropdownMenuLabel>
-          <DropdownMenuRadioGroup
-            value={theme}
-            onValueChange={(value) => setTheme(value as typeof theme)}
+    <SidebarMenu>
+      <SidebarMenuItem>
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            render={
+              <SidebarMenuButton
+                size="lg"
+                tooltip="Your account"
+                className="group-data-[collapsible=icon]:justify-center"
+              />
+            }
           >
-            <DropdownMenuRadioItem value="light">Light</DropdownMenuRadioItem>
-            <DropdownMenuRadioItem value="dark">Dark</DropdownMenuRadioItem>
-            <DropdownMenuRadioItem value="system">
-              Same as system
-            </DropdownMenuRadioItem>
-          </DropdownMenuRadioGroup>
-        </DropdownMenuGroup>
-        <DropdownMenuSeparator />
-        <DropdownMenuGroup>
-          <DropdownMenuItem
-            disabled={signOut.isPending}
-            onClick={() => signOut.mutate()}
+            <span
+              aria-hidden="true"
+              className="flex size-8 shrink-0 items-center justify-center bg-sidebar-accent font-heading text-sm font-semibold uppercase"
+            >
+              {me.user.name.trim().charAt(0) || "?"}
+            </span>
+            <span className="grid min-w-0 flex-1 leading-tight group-data-[collapsible=icon]:hidden">
+              <span className="truncate font-medium">{me.user.name}</span>
+              <span className="truncate text-xs text-sidebar-foreground/70">
+                {me.user.email}
+              </span>
+            </span>
+            <RiExpandUpDownLine
+              aria-hidden="true"
+              className="ml-auto group-data-[collapsible=icon]:hidden"
+            />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent
+            side={isMobile ? "top" : "right"}
+            align="end"
+            className="min-w-56"
           >
-            Sign out
-          </DropdownMenuItem>
-        </DropdownMenuGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
+            <DropdownMenuGroup>
+              <DropdownMenuLabel className="truncate font-normal tracking-normal normal-case">
+                {me.user.email}
+              </DropdownMenuLabel>
+            </DropdownMenuGroup>
+            <DropdownMenuSeparator />
+            <DropdownMenuGroup>
+              <DropdownMenuLabel>Theme</DropdownMenuLabel>
+              <DropdownMenuRadioGroup
+                value={theme}
+                onValueChange={(value) => setTheme(value as typeof theme)}
+              >
+                <DropdownMenuRadioItem value="light">
+                  Light
+                </DropdownMenuRadioItem>
+                <DropdownMenuRadioItem value="dark">Dark</DropdownMenuRadioItem>
+                <DropdownMenuRadioItem value="system">
+                  Same as system
+                </DropdownMenuRadioItem>
+              </DropdownMenuRadioGroup>
+            </DropdownMenuGroup>
+            <DropdownMenuSeparator />
+            <DropdownMenuGroup>
+              <DropdownMenuItem
+                disabled={signOut.isPending}
+                onClick={() => signOut.mutate()}
+              >
+                Sign out
+              </DropdownMenuItem>
+            </DropdownMenuGroup>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </SidebarMenuItem>
+    </SidebarMenu>
   )
 }

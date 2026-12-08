@@ -86,7 +86,7 @@ function RolesList() {
           <TableHeader>
             <TableRow>
               <TableHead>Name</TableHead>
-              <TableHead className="hidden sm:table-cell">
+              <TableHead className="hidden @xl/page:table-cell">
                 Description
               </TableHead>
               <TableHead>Permissions</TableHead>
@@ -107,7 +107,7 @@ function RolesList() {
                       {role.name}
                     </Link>
                   </TableCell>
-                  <TableCell className="hidden whitespace-normal text-muted-foreground sm:table-cell">
+                  <TableCell className="hidden whitespace-normal text-muted-foreground @xl/page:table-cell">
                     {role.description}
                   </TableCell>
                   <TableCell className="text-muted-foreground">

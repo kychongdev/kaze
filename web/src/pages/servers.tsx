@@ -98,10 +98,18 @@ export function ServersPage() {
             <TableRow>
               <TableHead>Name</TableHead>
               <TableHead>State</TableHead>
-              <TableHead className="hidden md:table-cell">Group</TableHead>
-              <TableHead className="hidden lg:table-cell">Machine</TableHead>
-              <TableHead className="hidden sm:table-cell">Docker</TableHead>
-              <TableHead className="hidden sm:table-cell">Last seen</TableHead>
+              <TableHead className="hidden @3xl/page:table-cell">
+                Group
+              </TableHead>
+              <TableHead className="hidden @4xl/page:table-cell">
+                Machine
+              </TableHead>
+              <TableHead className="hidden @xl/page:table-cell">
+                Docker
+              </TableHead>
+              <TableHead className="hidden @xl/page:table-cell">
+                Last seen
+              </TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -148,16 +156,16 @@ function ServerRow({
       <TableCell>
         <ServerStatus status={server.status} />
       </TableCell>
-      <TableCell className="hidden text-muted-foreground md:table-cell">
+      <TableCell className="hidden text-muted-foreground @3xl/page:table-cell">
         {groupName}
       </TableCell>
-      <TableCell className="hidden max-w-xs truncate text-muted-foreground lg:table-cell">
+      <TableCell className="hidden max-w-xs truncate text-muted-foreground @4xl/page:table-cell">
         {machine}
       </TableCell>
-      <TableCell className="hidden text-muted-foreground sm:table-cell">
+      <TableCell className="hidden text-muted-foreground @xl/page:table-cell">
         {server.docker_version}
       </TableCell>
-      <TableCell className="hidden text-muted-foreground sm:table-cell">
+      <TableCell className="hidden text-muted-foreground @xl/page:table-cell">
         {server.status === "online" ? (
           "Connected now"
         ) : server.last_seen_at ? (

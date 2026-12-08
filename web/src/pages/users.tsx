@@ -94,10 +94,16 @@ function UsersList({ myId }: { myId: string }) {
           <TableHeader>
             <TableRow>
               <TableHead>Name</TableHead>
-              <TableHead className="hidden sm:table-cell">Email</TableHead>
+              <TableHead className="hidden @xl/page:table-cell">
+                Email
+              </TableHead>
               <TableHead>State</TableHead>
-              <TableHead className="hidden md:table-cell">Access</TableHead>
-              <TableHead className="hidden lg:table-cell">Added</TableHead>
+              <TableHead className="hidden @3xl/page:table-cell">
+                Access
+              </TableHead>
+              <TableHead className="hidden @4xl/page:table-cell">
+                Added
+              </TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -120,7 +126,7 @@ function UsersList({ myId }: { myId: string }) {
                       </span>
                     ) : null}
                   </TableCell>
-                  <TableCell className="hidden text-muted-foreground sm:table-cell">
+                  <TableCell className="hidden text-muted-foreground @xl/page:table-cell">
                     {user.email}
                   </TableCell>
                   <TableCell
@@ -130,10 +136,10 @@ function UsersList({ myId }: { myId: string }) {
                   >
                     {userState(user)}
                   </TableCell>
-                  <TableCell className="hidden text-muted-foreground md:table-cell">
+                  <TableCell className="hidden text-muted-foreground @3xl/page:table-cell">
                     {user.is_superadmin ? "Superadmin" : "By roles"}
                   </TableCell>
-                  <TableCell className="hidden text-muted-foreground lg:table-cell">
+                  <TableCell className="hidden text-muted-foreground @4xl/page:table-cell">
                     {dateTime(user.created_at)}
                   </TableCell>
                 </TableRow>
