@@ -52,6 +52,107 @@ type EnrollmentToken struct {
 	CreatedAt  time.Time
 }
 
+type MetricDisk struct {
+	ServerID uuid.UUID
+	At       time.Time
+	Mount    string
+	Used     int64
+	Total    int64
+}
+
+type MetricDisk1h struct {
+	ServerID uuid.UUID
+	At       time.Time
+	Mount    string
+	UsedAvg  int64
+	UsedMax  int64
+	Total    int64
+}
+
+type MetricDisk1m struct {
+	ServerID uuid.UUID
+	At       time.Time
+	Mount    string
+	UsedAvg  int64
+	UsedMax  int64
+	Total    int64
+}
+
+type MetricHost struct {
+	ServerID  uuid.UUID
+	At        time.Time
+	CpuPct    float32
+	Load1     float32
+	Load5     float32
+	Load15    float32
+	MemUsed   int64
+	MemTotal  int64
+	SwapUsed  int64
+	SwapTotal int64
+}
+
+type MetricHost1h struct {
+	ServerID    uuid.UUID
+	At          time.Time
+	CpuPctAvg   float32
+	CpuPctMax   float32
+	Load1Avg    float32
+	Load1Max    float32
+	Load5Avg    float32
+	Load15Avg   float32
+	MemUsedAvg  int64
+	MemUsedMax  int64
+	MemTotal    int64
+	SwapUsedAvg int64
+	SwapUsedMax int64
+	SwapTotal   int64
+}
+
+type MetricHost1m struct {
+	ServerID    uuid.UUID
+	At          time.Time
+	CpuPctAvg   float32
+	CpuPctMax   float32
+	Load1Avg    float32
+	Load1Max    float32
+	Load5Avg    float32
+	Load15Avg   float32
+	MemUsedAvg  int64
+	MemUsedMax  int64
+	MemTotal    int64
+	SwapUsedAvg int64
+	SwapUsedMax int64
+	SwapTotal   int64
+}
+
+type MetricNet struct {
+	ServerID uuid.UUID
+	At       time.Time
+	Iface    string
+	RxBps    int64
+	TxBps    int64
+}
+
+type MetricNet1h struct {
+	ServerID uuid.UUID
+	At       time.Time
+	Iface    string
+	RxBpsAvg int64
+	RxBpsMax int64
+	TxBpsAvg int64
+	TxBpsMax int64
+}
+
+type MetricNet1m struct {
+	ServerID uuid.UUID
+	At       time.Time
+	Iface    string
+	RxBpsAvg int64
+	RxBpsMax int64
+	TxBpsAvg int64
+	TxBpsMax int64
+}
+
 type Preview struct {
 	ID            uuid.UUID
 	ServerID      uuid.UUID
