@@ -809,9 +809,11 @@ Done when: all of phase 2 works against a remote server through its agent.
 
 **The React UI starts here.** First screens: login with two-factor, servers, containers, logs and exec.
 
-**Status of the first screens: built** (December 2026). Sign-in with two-factor, the account setup page behind a setup link, the servers list with "add server", a server's containers with start, stop and restart, and a container's live log, terminal and details. Each was clicked through in a browser against a real Kaze with an agent and test containers, in the light and the dark theme and at phone width. Not there yet: the audit log, images, volumes, networks, registries, creating and editing containers.
+**Status of the first screens: built** (December 2026). Sign-in with two-factor, the account setup page behind a setup link, the servers list with "add server", a server's containers with start, stop and restart, and a container's live log, terminal and details. Each was clicked through in a browser against a real Kaze with an agent and test containers, in the light and the dark theme and at phone width. Not there yet: images, volumes, networks, registries, creating and editing containers.
 
 **Status of users and access: built** (December 2026). Superadmins get three more areas: groups (add, rename, delete), roles (the three built-in ones and their own, with every permission of the catalog to tick) and users (add with a setup link, rename, make superadmin, disable, delete, a new setup link to reset password and two-factor). A user's page says what they may do: roles and single permissions, each for all groups or for one. The areas are in a sidebar that folds to icons and is a panel on a phone. People who are not superadmins do not see the three new areas, and a person with no access yet is told so on the servers page instead of getting an error. Clicked through in a browser against a real Kaze, in both themes and at phone width.
+
+**Status of the audit log screen: built** (December 2026). Everyone who holds `audit.view` gets an "Audit log" area: entries newest first, 100 at a time with "load older", narrowed by day range or by picking a user or an action in a row. The filter is in the address, so a view can be sent to a colleague. "More" on a row shows everything the entry holds. The API filters an action by its exact name only, so there is no free-text search.
 
 ### Phase 4: host terminal
 
