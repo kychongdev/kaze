@@ -368,6 +368,14 @@
       "source": "kychongdev/skills",
       "sourceType": "github"
     },
+    "no-use-effect": {
+      "commit": "067beed2db7c6349b7b74d32c06d208e16508a22",
+      "computedHash": "75d06f792cb51747d0f9923eb3732ed3b6a476b1c4a607103c8834275825f78a",
+      "ref": "main",
+      "skillPath": "skills/react/no-use-effect/SKILL.md",
+      "source": "kychongdev/skills",
+      "sourceType": "github"
+    },
     "shadcn": {
       "commit": "e4734c7c1a09272e5fad0713cee2b35979eedad4",
       "computedHash": "4dee4ec2edcaf15a52f1a9288e35695376dfebc601a942277a96fa4eb40f1ef9",
@@ -376,7 +384,7 @@
       "sourceType": "github"
     },
     "vercel-composition-patterns": {
-      "commit": "b4c3b127e85ee02da8e233fcc7cfc198faf055e1",
+      "commit": "067beed2db7c6349b7b74d32c06d208e16508a22",
       "computedHash": "f711ed8b16162eaa712abbcdbbae6c926f86c57e60127735fecc3ad0dd85b3fa",
       "ref": "main",
       "skillPath": "skills/react/vercel-composition-patterns/SKILL.md",
@@ -384,7 +392,7 @@
       "sourceType": "github"
     },
     "vercel-react-best-practices": {
-      "commit": "b4c3b127e85ee02da8e233fcc7cfc198faf055e1",
+      "commit": "067beed2db7c6349b7b74d32c06d208e16508a22",
       "computedHash": "7991ed4fbecdac23f47c1a40c243e00a212a9e7f3604db93959b3ae11dffe299",
       "ref": "main",
       "skillPath": "skills/react/vercel-react-best-practices/SKILL.md",
@@ -392,7 +400,7 @@
       "sourceType": "github"
     },
     "vercel-react-native-skills": {
-      "commit": "b4c3b127e85ee02da8e233fcc7cfc198faf055e1",
+      "commit": "067beed2db7c6349b7b74d32c06d208e16508a22",
       "computedHash": "4c160f1f4e623b989cadb71f42a0813be574d172acf5e32a6411c87f3e28c05a",
       "ref": "main",
       "skillPath": "skills/react/vercel-react-native-skills/SKILL.md",
@@ -400,7 +408,7 @@
       "sourceType": "github"
     },
     "vercel-react-view-transitions": {
-      "commit": "b4c3b127e85ee02da8e233fcc7cfc198faf055e1",
+      "commit": "067beed2db7c6349b7b74d32c06d208e16508a22",
       "computedHash": "d5bdffc1f132ae0d6d9260c260ae206d48cd83cb148e3e3b75fc1a3b94b249fa",
       "ref": "main",
       "skillPath": "skills/react/vercel-react-view-transitions/SKILL.md",
