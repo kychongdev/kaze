@@ -22,9 +22,14 @@ import {
   ContainerPage,
   type ContainerTab,
 } from "@/pages/container"
+import { GroupsPage } from "@/pages/groups"
 import { LoginPage } from "@/pages/login"
+import { RolePage } from "@/pages/role"
+import { RolesPage } from "@/pages/roles"
 import { ServerPage } from "@/pages/server"
 import { ServersPage } from "@/pages/servers"
+import { UserPage } from "@/pages/user"
+import { UsersPage } from "@/pages/users"
 
 // The setup page is opened once per person and brings the QR code library
 // with it, so it is fetched only when a setup link is opened.
@@ -182,6 +187,52 @@ const containerRoute = createRoute({
   },
 })
 
+const groupsRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/groups",
+  component: GroupsPage,
+})
+
+const rolesRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/roles",
+  component: RolesPage,
+})
+
+const newRoleRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/roles/new",
+  component: function NewRoleRoute() {
+    return <RolePage />
+  },
+})
+
+const roleRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/roles/$roleId",
+  component: function RoleRoute() {
+    const { roleId } = roleRoute.useParams()
+
+    return <RolePage key={roleId} roleId={roleId} />
+  },
+})
+
+const usersRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/users",
+  component: UsersPage,
+})
+
+const userRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/users/$userId",
+  component: function UserRoute() {
+    const { userId } = userRoute.useParams()
+
+    return <UserPage key={userId} userId={userId} />
+  },
+})
+
 function PageLoading({ label }: { label: string }) {
   return (
     <div
@@ -212,7 +263,18 @@ function NotFound() {
 const routeTree = rootRoute.addChildren([
   loginRoute,
   setupRoute,
-  appRoute.addChildren([indexRoute, serversRoute, serverRoute, containerRoute]),
+  appRoute.addChildren([
+    indexRoute,
+    serversRoute,
+    serverRoute,
+    containerRoute,
+    groupsRoute,
+    rolesRoute,
+    newRoleRoute,
+    roleRoute,
+    usersRoute,
+    userRoute,
+  ]),
 ])
 
 export const router = createRouter({

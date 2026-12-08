@@ -8,6 +8,11 @@ export type Server = Schemas["Server"]
 export type Container = Schemas["Container"]
 export type Group = Schemas["Group"]
 export type EnrollmentToken = Schemas["EnrollmentToken"]
+export type User = Schemas["User"]
+export type Role = Schemas["Role"]
+export type Permission = Schemas["Permission"]
+export type Access = Schemas["Access"]
+export type SetupLink = Schemas["SetupLink"]
 
 /** Where the API lives. The dashboard is served from the same origin. */
 export const API_BASE = "/api/v1"

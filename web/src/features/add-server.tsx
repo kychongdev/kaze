@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react"
 import { useMutation, useQuery } from "@tanstack/react-query"
+import { Link } from "@tanstack/react-router"
 import { RiAddLine } from "@remixicon/react"
 
 import {
@@ -127,12 +128,18 @@ function AddServerDialog({ me, onDone }: { me: Me; onDone: () => void }) {
         <Alert>
           <AlertTitle>There is no server group yet</AlertTitle>
           <AlertDescription>
-            Every server belongs to a group. Make the first group together with
-            its first server, on the machine Kaze runs on:
-            <code className="mt-2 block font-mono text-xs wrap-anywhere text-foreground">
-              kaze token create --group production --create-group --server-name
-              web-1
-            </code>
+            Every server belongs to a group.{" "}
+            {me.user.is_superadmin ? (
+              <>
+                Add one on the{" "}
+                <Link to="/groups" onClick={onDone}>
+                  groups page
+                </Link>{" "}
+                first, then come back here.
+              </>
+            ) : (
+              "Ask a superadmin to add a group and give you access to it."
+            )}
           </AlertDescription>
         </Alert>
       ) : (

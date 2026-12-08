@@ -16,6 +16,7 @@ import {
   serverQuery,
   type ContainerDetails,
 } from "@/api/queries"
+import { NotAllowed } from "@/components/not-allowed"
 import { PageHeader } from "@/components/page-header"
 import { ServerUnreachable } from "@/components/server-unreachable"
 import { LoadError } from "@/components/states"
@@ -215,13 +216,19 @@ export function ContainerPage({
           {canReadLogs ? (
             <LogViewer serverId={serverId} containerId={containerId} />
           ) : (
-            <NotAllowed what="read the logs of containers" />
+            <NotAllowed>
+              Your account may not read the logs of containers in this server's
+              group. A Kaze administrator can change that.
+            </NotAllowed>
           )}
         </TabsContent>
 
         <TabsContent value="terminal">
           {!canExec ? (
-            <NotAllowed what="open a terminal in containers" />
+            <NotAllowed>
+              Your account may not open a terminal in containers in this
+              server's group. A Kaze administrator can change that.
+            </NotAllowed>
           ) : !isRunning ? (
             <Empty className="border">
               <EmptyHeader>
@@ -256,20 +263,6 @@ export function ContainerPage({
         </TabsContent>
       </Tabs>
     </>
-  )
-}
-
-function NotAllowed({ what }: { what: string }) {
-  return (
-    <Empty className="border">
-      <EmptyHeader>
-        <EmptyTitle>Not available to you</EmptyTitle>
-        <EmptyDescription>
-          Your account may not {what} in this server's group. A Kaze
-          administrator can change that.
-        </EmptyDescription>
-      </EmptyHeader>
-    </Empty>
   )
 }
 
@@ -308,12 +301,7 @@ function RemoveContainer({
     <AlertDialog>
       <AlertDialogTrigger
         render={
-          <Button
-            variant="destructive"
-            size="sm"
-            className="max-sm:h-11"
-            disabled={remove.isPending}
-          />
+          <Button variant="destructive" size="sm" disabled={remove.isPending} />
         }
       >
         <RiDeleteBinLine data-icon="inline-start" />

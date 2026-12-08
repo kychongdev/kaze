@@ -90,7 +90,7 @@ export function ContainerActions({
               key={action}
               variant="outline"
               size="sm"
-              className="max-sm:h-11"
+
               disabled={run.isPending}
               onClick={() => run.mutate(action)}
             >
@@ -111,7 +111,7 @@ export function ContainerActions({
                 <Button
                   variant="ghost"
                   size="icon-sm"
-                  className="max-sm:size-11"
+
                   aria-label={`${LABEL[action]} ${name}`}
                   disabled={run.isPending}
                   onClick={() => run.mutate(action)}

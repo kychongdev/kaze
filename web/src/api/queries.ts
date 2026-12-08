@@ -18,6 +18,41 @@ export const groupsQuery = queryOptions({
   refetchInterval: 6 * REFRESH_MS,
 })
 
+export const usersQuery = queryOptions({
+  queryKey: ["users"],
+  queryFn: () => unwrap(api.GET("/users")),
+})
+
+export function userQuery(userId: string) {
+  return queryOptions({
+    queryKey: ["users", userId],
+    queryFn: () =>
+      unwrap(api.GET("/users/{id}", { params: { path: { id: userId } } })),
+  })
+}
+
+export function userAccessQuery(userId: string) {
+  return queryOptions({
+    queryKey: ["users", userId, "access"],
+    queryFn: () =>
+      unwrap(
+        api.GET("/users/{id}/access", { params: { path: { id: userId } } })
+      ),
+  })
+}
+
+export const rolesQuery = queryOptions({
+  queryKey: ["roles"],
+  queryFn: () => unwrap(api.GET("/roles")),
+})
+
+/** The fixed list of things a user can be allowed to do. It never changes while Kaze runs. */
+export const permissionsQuery = queryOptions({
+  queryKey: ["permissions"],
+  queryFn: () => unwrap(api.GET("/permissions")),
+  staleTime: Infinity,
+})
+
 export const serversQuery = queryOptions({
   queryKey: ["servers"],
   queryFn: () => unwrap(api.GET("/servers")),

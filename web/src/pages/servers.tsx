@@ -3,6 +3,7 @@ import { Link } from "@tanstack/react-router"
 
 import { can, type Server } from "@/api/client"
 import { groupsQuery, meQuery, serversQuery } from "@/api/queries"
+import { NotAllowed } from "@/components/not-allowed"
 import { PageHeader } from "@/components/page-header"
 import { LoadError, LoadingRows } from "@/components/states"
 import { ServerStatus } from "@/components/status"
@@ -36,8 +37,21 @@ export function ServersPage() {
   usePageTitle("Servers")
 
   const { data: me } = useSuspenseQuery(meQuery)
-  const servers = useQuery(serversQuery)
-  const groups = useQuery(groupsQuery)
+  const canView = can(me, "server.view")
+  const servers = useQuery({ ...serversQuery, enabled: canView })
+  const groups = useQuery({ ...groupsQuery, enabled: canView })
+
+  if (!canView) {
+    return (
+      <>
+        <PageHeader title="Servers" />
+        <NotAllowed>
+          Your account has not been given access to any servers yet. A Kaze
+          administrator can give you a role for a server group.
+        </NotAllowed>
+      </>
+    )
+  }
 
   const groupNames = new Map(
     (groups.data ?? []).map((group) => [group.id, group.name])

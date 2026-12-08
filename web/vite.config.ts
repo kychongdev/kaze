@@ -15,6 +15,7 @@ export default defineConfig({
     // The tests cover logic that needs no page: a plain Node run is enough.
     environment: "node",
     include: ["src/**/*.test.ts"],
+    alias: { "@": resolve(import.meta.dirname, "./src") },
   },
   server: {
     // In development the dashboard runs here and the API in `kaze server`.

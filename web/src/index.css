@@ -140,6 +140,12 @@
     }
   html {
     @apply font-sans;
+    color-scheme: light;
+    }
+
+  /* Scrollbars and other browser-drawn parts follow the theme. */
+  html.dark {
+    color-scheme: dark;
     }
 
   /* Everything that can be clicked says so with the cursor. The reset
