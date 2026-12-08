@@ -164,6 +164,30 @@ type Preview struct {
 	CreatedAt     time.Time
 }
 
+type Project struct {
+	ID               uuid.UUID
+	Kind             string
+	ServerID         uuid.UUID
+	Name             string
+	CurrentVersionID *uuid.UUID
+	CreatedBy        *uuid.UUID
+	CreatedAt        time.Time
+}
+
+type ProjectVersion struct {
+	ID           uuid.UUID
+	ProjectID    uuid.UUID
+	Version      int32
+	ComposeEnc   []byte
+	EnvEnc       []byte
+	Source       string
+	RestoredFrom *int32
+	CreatedBy    *uuid.UUID
+	CreatedAt    time.Time
+	DeployedAt   *time.Time
+	ExitCode     *int32
+}
+
 type Registry struct {
 	ID          uuid.UUID
 	GroupID     uuid.UUID
