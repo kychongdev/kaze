@@ -52,6 +52,17 @@ type EnrollmentToken struct {
 	CreatedAt  time.Time
 }
 
+type Preview struct {
+	ID            uuid.UUID
+	ServerID      uuid.UUID
+	ContainerID   string
+	ContainerName string
+	Port          int32
+	Name          string
+	CreatedBy     *uuid.UUID
+	CreatedAt     time.Time
+}
+
 type Registry struct {
 	ID          uuid.UUID
 	GroupID     uuid.UUID
