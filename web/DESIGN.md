@@ -14,8 +14,7 @@ Dial: ENERGY 1 / RHYTHM 2 / MOTION 1
 - **Name and mark.** "Kaze" is Japanese for wind. The mark is three lines of
   wind in the accent red (`src/components/logo.tsx`). It is a stand-in until
   there is a designed logo.
-- **Typeface.** Public Sans for headings, Noto Sans for text, both chosen with
-  the shadcn preset. The system's fixed-width font for logs, IDs and commands,
+- **Typeface.** Noto Sans for headings and text alike. The system's fixed-width font for logs, IDs and commands,
   where every character must be the same width.
 - **Shape.** Square corners everywhere, from the `sera` style and `--radius: 0`. Buttons, tabs
   and table headings are small capitals with wide spacing: that is the style

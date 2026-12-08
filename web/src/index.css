@@ -2,7 +2,6 @@
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 @import "@fontsource-variable/noto-sans";
-@import "@fontsource-variable/public-sans";
 
 @custom-variant dark (&:is(.dark *));
 
@@ -92,7 +91,7 @@
 
 @theme inline {
   --font-sans: "Noto Sans Variable", sans-serif;
-  --font-heading: "Public Sans Variable", sans-serif;
+  --font-heading: "Noto Sans Variable", sans-serif;
   /* Logs, IDs and commands need every character to be the same width. The
        system's own fixed-width font does that without another download. */
   --font-mono:
