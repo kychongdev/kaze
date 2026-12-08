@@ -171,7 +171,7 @@ func TestAgent_Enroll(t *testing.T) {
 	require.True(t, isListed)
 	assert.Equal(t, cfg.ServerID, enrolled.Id)
 	assert.Equal(t, h.group.ID, enrolled.GroupId)
-	assert.Equal(t, openapi.Offline, enrolled.Status, "enrolled, but its agent is not running yet")
+	assert.Equal(t, openapi.ServerStatusOffline, enrolled.Status, "enrolled, but its agent is not running yet")
 	assert.True(t, enrolled.IsKazeHost)
 	assert.Equal(t, "test", enrolled.AgentVersion)
 	assert.NotEmpty(t, enrolled.Arch)
@@ -191,7 +191,7 @@ func TestAgent_Enroll(t *testing.T) {
 	require.Eventually(t, func() bool {
 		server, _ := h.serverByName(admin, "web-1")
 
-		return server.Status == openapi.Online && server.DockerVersion != "" && server.LastSeenAt != nil
+		return server.Status == openapi.ServerStatusOnline && server.DockerVersion != "" && server.LastSeenAt != nil
 	}, waitFor, waitCheck)
 
 	admin.get(serverRoute + "/docker/info").expect(http.StatusOK)
@@ -318,7 +318,7 @@ func TestAgent_OutdatedProtocol(t *testing.T) {
 	// The dashboard can say why the server is not online.
 	server, isListed := h.serverByName(admin, "old")
 	require.True(t, isListed)
-	assert.Equal(t, openapi.AgentOutdated, server.Status)
+	assert.Equal(t, openapi.ServerStatusAgentOutdated, server.Status)
 	admin.get("/servers/" + server.Id.String() + "/docker/info").problem(http.StatusServiceUnavailable)
 
 	// Once a compatible agent connects it is an ordinary server again.
@@ -326,7 +326,7 @@ func TestAgent_OutdatedProtocol(t *testing.T) {
 	h.awaitStatus(old.ServerID, hub.StatusOnline)
 
 	server, _ = h.serverByName(admin, "old")
-	assert.Equal(t, openapi.Online, server.Status)
+	assert.Equal(t, openapi.ServerStatusOnline, server.Status)
 }
 
 func TestAgent_ReconnectAndReplace(t *testing.T) {
@@ -339,7 +339,7 @@ func TestAgent_ReconnectAndReplace(t *testing.T) {
 	var before openapi.Server
 
 	admin.get(serverRoute).expect(http.StatusOK).decode(&before)
-	require.Equal(t, openapi.Online, before.Status)
+	require.Equal(t, openapi.ServerStatusOnline, before.Status)
 	require.NotNil(t, before.LastSeenAt)
 
 	// The agent goes away: the server is offline at once, and "last seen"
@@ -352,7 +352,7 @@ func TestAgent_ReconnectAndReplace(t *testing.T) {
 	require.Eventually(t, func() bool {
 		admin.get(serverRoute).expect(http.StatusOK).decode(&offline)
 
-		return offline.Status == openapi.Offline && offline.LastSeenAt != nil && offline.LastSeenAt.After(*before.LastSeenAt)
+		return offline.Status == openapi.ServerStatusOffline && offline.LastSeenAt != nil && offline.LastSeenAt.After(*before.LastSeenAt)
 	}, waitFor, waitCheck)
 
 	assert.Equal(t, "The server is offline.", admin.get(serverRoute+"/docker/containers").problem(http.StatusServiceUnavailable))

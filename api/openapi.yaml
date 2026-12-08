@@ -33,6 +33,7 @@ tags:
   - name: agents
   - name: metrics
   - name: compose
+  - name: alerts
 
 paths:
   /auth/login:
@@ -2124,6 +2125,209 @@ paths:
         default:
           $ref: "#/components/responses/Problem"
 
+  /alert-channels:
+    get:
+      tags: [alerts]
+      operationId: listAlertChannels
+      summary: Where alerts are sent. Secret settings, such as webhook addresses, are never returned.
+      x-kaze-access: permission:alert.view
+      responses:
+        "200":
+          description: The channels.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AlertChannelList"
+        default:
+          $ref: "#/components/responses/Problem"
+    post:
+      tags: [alerts]
+      operationId: createAlertChannel
+      description: |
+        A channel can be told about any server, so managing channels needs
+        `alert.manage` for every group.
+      x-kaze-access: permission:alert.manage
+      x-kaze-audit: alert_channel.create
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateAlertChannelRequest"
+      responses:
+        "201":
+          description: Created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AlertChannel"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /alert-channels/{channelId}:
+    parameters:
+      - $ref: "#/components/parameters/ChannelId"
+    patch:
+      tags: [alerts]
+      operationId: updateAlertChannel
+      summary: Change a channel. Settings that are left out keep their value.
+      x-kaze-access: permission:alert.manage
+      x-kaze-audit: alert_channel.update
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateAlertChannelRequest"
+      responses:
+        "200":
+          description: Updated.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AlertChannel"
+        default:
+          $ref: "#/components/responses/Problem"
+    delete:
+      tags: [alerts]
+      operationId: deleteAlertChannel
+      x-kaze-access: permission:alert.manage
+      x-kaze-audit: alert_channel.delete
+      responses:
+        "204":
+          description: Deleted. Rules that used it no longer notify it.
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /alert-channels/{channelId}/test:
+    parameters:
+      - $ref: "#/components/parameters/ChannelId"
+    post:
+      tags: [alerts]
+      operationId: testAlertChannel
+      summary: Send a test notification now.
+      x-kaze-access: permission:alert.manage
+      x-kaze-audit: alert_channel.test
+      responses:
+        "204":
+          description: The channel took it.
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /alert-rules:
+    get:
+      tags: [alerts]
+      operationId: listAlertRules
+      description: |
+        Rules for every server are shown to everyone who holds `alert.view`;
+        rules for a group or a server only to those who hold it for that group.
+      x-kaze-access: permission:alert.view
+      responses:
+        "200":
+          description: The rules.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/AlertRule"
+        default:
+          $ref: "#/components/responses/Problem"
+    post:
+      tags: [alerts]
+      operationId: createAlertRule
+      description: |
+        Needs `alert.manage` for the rule's group, or for every group when the
+        rule covers every server.
+      x-kaze-access: permission:alert.manage
+      x-kaze-audit: alert_rule.create
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AlertRuleRequest"
+      responses:
+        "201":
+          description: Created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AlertRule"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /alert-rules/{ruleId}:
+    parameters:
+      - $ref: "#/components/parameters/RuleId"
+    put:
+      tags: [alerts]
+      operationId: updateAlertRule
+      summary: Replace a rule's settings. Its kind stays. An open alert of the rule ends without a notification.
+      x-kaze-access: permission:alert.manage
+      x-kaze-audit: alert_rule.update
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AlertRuleRequest"
+      responses:
+        "200":
+          description: Updated.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AlertRule"
+        default:
+          $ref: "#/components/responses/Problem"
+    delete:
+      tags: [alerts]
+      operationId: deleteAlertRule
+      x-kaze-access: permission:alert.manage
+      x-kaze-audit: alert_rule.delete
+      responses:
+        "204":
+          description: Deleted. Its past alerts stay in the history.
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /alert-events:
+    get:
+      tags: [alerts]
+      operationId: listAlertEvents
+      summary: Alerts that fired, newest first, for the servers of the groups the user holds `alert.view` for.
+      x-kaze-access: permission:alert.view
+      parameters:
+        - name: open
+          in: query
+          description: Only alerts that have not recovered.
+          schema:
+            type: boolean
+        - name: before_id
+          in: query
+          description: Continue after this alert.
+          schema:
+            type: string
+            format: uuid
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+      responses:
+        "200":
+          description: The alerts.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/AlertEvent"
+        default:
+          $ref: "#/components/responses/Problem"
+
 components:
   parameters:
     Id:
@@ -2141,6 +2345,20 @@ components:
         type: string
         minLength: 20
         maxLength: 100
+    ChannelId:
+      name: channelId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    RuleId:
+      name: ruleId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
     RegistryId:
       name: rid
       in: path
@@ -3649,6 +3867,224 @@ components:
           items:
             type: string
             format: uuid
+
+    AlertChannelKind:
+      type: string
+      enum: [webhook, slack, discord, telegram, email]
+      description: |
+        webhook posts Kaze's own JSON; slack and discord post to their incoming
+        webhooks; telegram sends through a bot to one chat; email goes through
+        the SMTP server Kaze is set up with.
+
+    AlertChannel:
+      type: object
+      required: [id, name, kind, target, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        kind:
+          $ref: "#/components/schemas/AlertChannelKind"
+        target:
+          type: string
+          description: Where it sends, without the secret part, such as hooks.slack.com or the email addresses.
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    AlertChannelList:
+      type: object
+      required: [channels, email_enabled, can_manage]
+      properties:
+        channels:
+          type: array
+          items:
+            $ref: "#/components/schemas/AlertChannel"
+        email_enabled:
+          type: boolean
+          description: Whether Kaze has a mail server, so email channels can be made.
+        can_manage:
+          type: boolean
+          description: Whether the user may add, change, test and delete channels.
+
+    CreateAlertChannelRequest:
+      type: object
+      required: [name, kind]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 64
+        kind:
+          $ref: "#/components/schemas/AlertChannelKind"
+        url:
+          type: string
+          maxLength: 2048
+          description: For webhook, slack and discord.
+        bot_token:
+          type: string
+          maxLength: 200
+          description: For telegram.
+        chat_id:
+          type: string
+          maxLength: 64
+          description: For telegram.
+        addresses:
+          type: array
+          maxItems: 20
+          items:
+            type: string
+            maxLength: 254
+          description: For email.
+
+    UpdateAlertChannelRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 64
+        url:
+          type: string
+          maxLength: 2048
+        bot_token:
+          type: string
+          maxLength: 200
+        chat_id:
+          type: string
+          maxLength: 64
+        addresses:
+          type: array
+          maxItems: 20
+          items:
+            type: string
+            maxLength: 254
+
+    AlertRuleKind:
+      type: string
+      enum: [offline, cpu, memory, disk]
+      description: disk looks at the fullest mounted disk.
+
+    AlertRule:
+      type: object
+      required: [id, name, kind, duration_seconds, is_enabled, channel_ids, can_manage, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        kind:
+          $ref: "#/components/schemas/AlertRuleKind"
+        threshold_pct:
+          type: number
+          format: double
+          description: Percent. Absent for offline rules.
+        duration_seconds:
+          type: integer
+          description: How long the condition must last before the rule fires.
+        server_id:
+          type: string
+          format: uuid
+          description: The one server the rule covers.
+        group_id:
+          type: string
+          format: uuid
+          description: The group whose servers the rule covers. Neither this nor server_id means every server.
+        is_enabled:
+          type: boolean
+        channel_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+        can_manage:
+          type: boolean
+          description: Whether the user may change and delete the rule.
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    AlertRuleRequest:
+      type: object
+      required: [name, kind, duration_seconds, is_enabled, channel_ids]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 64
+        kind:
+          $ref: "#/components/schemas/AlertRuleKind"
+        threshold_pct:
+          type: number
+          format: double
+          minimum: 0
+          maximum: 100
+        duration_seconds:
+          type: integer
+          minimum: 0
+          maximum: 86400
+        server_id:
+          type: string
+          format: uuid
+        group_id:
+          type: string
+          format: uuid
+        is_enabled:
+          type: boolean
+        channel_ids:
+          type: array
+          maxItems: 10
+          items:
+            type: string
+            format: uuid
+
+    AlertEvent:
+      type: object
+      required: [id, rule_name, kind, server_name, message, started_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        rule_id:
+          type: string
+          format: uuid
+          description: Absent once the rule was deleted.
+        rule_name:
+          type: string
+        kind:
+          $ref: "#/components/schemas/AlertRuleKind"
+        server_id:
+          type: string
+          format: uuid
+          description: Absent once the server was deleted.
+        server_name:
+          type: string
+        message:
+          type: string
+          description: What was seen when it fired, such as "CPU at 97%, above 90% for 5 minutes".
+        started_at:
+          type: string
+          format: date-time
+        resolved_at:
+          type: string
+          format: date-time
+          description: Absent while the alert is open.
+        resolution:
+          type: string
+          enum: [recovered, rule_changed]
+          description: recovered, or rule_changed when its rule was changed, turned off or deleted, or the server left the rule.
+        delivery_error:
+          type: string
+          description: The last channel that could not be reached for this alert, and why.
 
     Registry:
       type: object

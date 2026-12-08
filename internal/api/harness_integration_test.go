@@ -30,6 +30,7 @@ import (
 
 	"github.com/kychongdev/kaze/internal/access"
 	"github.com/kychongdev/kaze/internal/agent"
+	"github.com/kychongdev/kaze/internal/alerts"
 	"github.com/kychongdev/kaze/internal/api/openapi"
 	"github.com/kychongdev/kaze/internal/audit"
 	"github.com/kychongdev/kaze/internal/compose"
@@ -254,6 +255,8 @@ func newHarness(t *testing.T, options ...harnessOption) *harness {
 
 	previews := preview.New(pool, agents, previewDomain, logger)
 	projects := compose.New(pool, sealer, agents, dockerService, fleetService, logger)
+	// The alert checks do not run: the alerts package tests them.
+	watcher := alerts.New(pool, sealer, fleetService, agents, hostMetrics, nil, publicURL, logger)
 
 	server, err := New(
 		t.Context(),
@@ -270,6 +273,7 @@ func newHarness(t *testing.T, options ...harnessOption) *harness {
 			Previews: previews,
 			Metrics:  hostMetrics,
 			Compose:  projects,
+			Alerts:   watcher,
 			Logger:   logger,
 		},
 		WithClock(clock.Now),

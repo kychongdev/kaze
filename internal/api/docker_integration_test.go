@@ -34,7 +34,7 @@ func TestDocker_Servers(t *testing.T) {
 	assert.Equal(t, h.server.ID, servers[0].Id)
 	assert.Equal(t, "local", servers[0].Name)
 	assert.Equal(t, h.group.ID, servers[0].GroupId)
-	assert.Equal(t, openapi.Online, servers[0].Status)
+	assert.Equal(t, openapi.ServerStatusOnline, servers[0].Status)
 	assert.Equal(t, "test", servers[0].AgentVersion)
 	assert.NotNil(t, servers[0].LastSeenAt)
 

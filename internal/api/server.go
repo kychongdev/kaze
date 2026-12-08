@@ -28,6 +28,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/kychongdev/kaze/internal/access"
+	"github.com/kychongdev/kaze/internal/alerts"
 	"github.com/kychongdev/kaze/internal/api/openapi"
 	"github.com/kychongdev/kaze/internal/audit"
 	"github.com/kychongdev/kaze/internal/compose"
@@ -113,6 +114,8 @@ type Deps struct {
 	Metrics *metrics.Service
 	// Compose stores and deploys the Compose projects of the servers.
 	Compose *compose.Service
+	// Alerts keeps the alert rules, channels and the alerts that fired.
+	Alerts *alerts.Service
 	// Previews stores the open previews. Their traffic does not come
 	// through this package: see preview.Service.ServeHTTP.
 	Previews *preview.Service
@@ -150,6 +153,7 @@ type Server struct {
 	previews *preview.Service
 	metrics  *metrics.Service
 	compose  *compose.Service
+	alerts   *alerts.Service
 	// terminalIdle closes a terminal that got no input for this long.
 	terminalIdle time.Duration
 	ui           fs.FS
@@ -202,6 +206,7 @@ func New(ctx context.Context, cfg Config, deps Deps, opts ...Option) (*Server, e
 		terminal:       deps.Terminal,
 		previews:       deps.Previews,
 		compose:        deps.Compose,
+		alerts:         deps.Alerts,
 		metrics:        deps.Metrics,
 		terminalIdle:   cmp.Or(cfg.TerminalIdle, defaultTerminalIdle),
 		ui:             deps.UI,

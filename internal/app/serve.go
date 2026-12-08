@@ -11,10 +11,12 @@ import (
 	"sync"
 	"time"
 
+	"github.com/kychongdev/kaze/internal/alerts"
 	"github.com/kychongdev/kaze/internal/api"
 	"github.com/kychongdev/kaze/internal/compose"
 	"github.com/kychongdev/kaze/internal/docker"
 	"github.com/kychongdev/kaze/internal/hub"
+	"github.com/kychongdev/kaze/internal/mail"
 	"github.com/kychongdev/kaze/internal/metrics"
 	"github.com/kychongdev/kaze/internal/preview"
 	"github.com/kychongdev/kaze/internal/store"
@@ -75,6 +77,13 @@ func (a *App) Serve(ctx context.Context) error {
 	dockerService := docker.New(agents)
 	projects := compose.New(a.pool, a.sealer, agents, dockerService, a.fleet, a.logger)
 
+	mailer, err := a.mailer()
+	if err != nil {
+		return err
+	}
+
+	watcher := alerts.New(a.pool, a.sealer, a.fleet, agents, hostMetrics, mailer, a.cfg.PublicURL, a.logger)
+
 	handler, err := api.New(
 		ctx,
 		api.Config{
@@ -95,6 +104,7 @@ func (a *App) Serve(ctx context.Context) error {
 			Terminal: shells,
 			Previews: previews,
 			Compose:  projects,
+			Alerts:   watcher,
 			Metrics:  hostMetrics,
 			UI:       a.dashboard(ctx),
 			Logger:   a.logger,
@@ -126,7 +136,29 @@ func (a *App) Serve(ctx context.Context) error {
 		ErrorLog:          slog.NewLogLogger(a.logger.Handler(), slog.LevelWarn),
 	}
 
-	return a.run(ctx, server, listener, agents, hostMetrics)
+	return a.run(ctx, server, listener, agents, hostMetrics.Run, watcher.Run)
+}
+
+// mailer returns what sends email, or nil when no mail server is set up.
+// A nil interface, not a nil *mail.Sender: alerts checks for nil.
+func (a *App) mailer() (alerts.Mailer, error) {
+	if !a.cfg.SMTP.IsEnabled() {
+		return nil, nil //nolint:nilnil // no mail server is not an error
+	}
+
+	sender, err := mail.New(mail.Config{
+		Host:     a.cfg.SMTP.Host,
+		Port:     a.cfg.SMTP.Port,
+		Security: a.cfg.SMTP.Security,
+		Username: a.cfg.SMTP.Username,
+		Password: a.cfg.SMTP.Password,
+		From:     a.cfg.SMTP.From,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("setting up email: %w", err)
+	}
+
+	return sender, nil
 }
 
 // dashboard returns the files of the dashboard that was built into this
@@ -172,7 +204,7 @@ func (a *App) run(
 	server *http.Server,
 	listener net.Listener,
 	agents *hub.Hub,
-	hostMetrics *metrics.Service,
+	jobs ...func(ctx context.Context),
 ) error {
 	// background is cancelled when run returns, whatever the reason, so the
 	// maintenance loops never outlive the server. It ends after the agents
@@ -183,7 +215,10 @@ func (a *App) run(
 	var workers sync.WaitGroup
 
 	workers.Go(func() { a.audit.Run(background) })
-	workers.Go(func() { hostMetrics.Run(background) })
+
+	for _, job := range jobs {
+		workers.Go(func() { job(background) })
+	}
 
 	serveErr := make(chan error, 1)
 

@@ -17,13 +17,13 @@ import (
 // toAPIServer adds what only the hub knows, whether the server can be
 // reached right now, to what is stored about it.
 func (s *Server) toAPIServer(server fleet.Server) openapi.Server {
-	status := openapi.Offline
+	status := openapi.ServerStatusOffline
 
 	switch s.hub.Status(server.ID) {
 	case hub.StatusOnline:
-		status = openapi.Online
+		status = openapi.ServerStatusOnline
 	case hub.StatusOutdated:
-		status = openapi.AgentOutdated
+		status = openapi.ServerStatusAgentOutdated
 	case hub.StatusOffline, hub.StatusUnknown:
 	}
 

@@ -1600,6 +1600,125 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/alert-channels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Where alerts are sent. Secret settings, such as webhook addresses, are never returned. */
+        get: operations["listAlertChannels"];
+        put?: never;
+        /**
+         * @description A channel can be told about any server, so managing channels needs
+         *     `alert.manage` for every group.
+         */
+        post: operations["createAlertChannel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/alert-channels/{channelId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                channelId: components["parameters"]["ChannelId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["deleteAlertChannel"];
+        options?: never;
+        head?: never;
+        /** Change a channel. Settings that are left out keep their value. */
+        patch: operations["updateAlertChannel"];
+        trace?: never;
+    };
+    "/alert-channels/{channelId}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                channelId: components["parameters"]["ChannelId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send a test notification now. */
+        post: operations["testAlertChannel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/alert-rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * @description Rules for every server are shown to everyone who holds `alert.view`;
+         *     rules for a group or a server only to those who hold it for that group.
+         */
+        get: operations["listAlertRules"];
+        put?: never;
+        /**
+         * @description Needs `alert.manage` for the rule's group, or for every group when the
+         *     rule covers every server.
+         */
+        post: operations["createAlertRule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/alert-rules/{ruleId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ruleId: components["parameters"]["RuleId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** Replace a rule's settings. Its kind stays. An open alert of the rule ends without a notification. */
+        put: operations["updateAlertRule"];
+        post?: never;
+        delete: operations["deleteAlertRule"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/alert-events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Alerts that fired, newest first, for the servers of the groups the user holds `alert.view` for. */
+        get: operations["listAlertEvents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -2320,6 +2439,133 @@ export interface components {
             /** @description Servers that did not answer; their ports are not in the list. */
             unreachable: string[];
         };
+        /**
+         * @description webhook posts Kaze's own JSON; slack and discord post to their incoming
+         *     webhooks; telegram sends through a bot to one chat; email goes through
+         *     the SMTP server Kaze is set up with.
+         * @enum {string}
+         */
+        AlertChannelKind: "webhook" | "slack" | "discord" | "telegram" | "email";
+        AlertChannel: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            kind: components["schemas"]["AlertChannelKind"];
+            /** @description Where it sends, without the secret part, such as hooks.slack.com or the email addresses. */
+            target: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        AlertChannelList: {
+            channels: components["schemas"]["AlertChannel"][];
+            /** @description Whether Kaze has a mail server, so email channels can be made. */
+            email_enabled: boolean;
+            /** @description Whether the user may add, change, test and delete channels. */
+            can_manage: boolean;
+        };
+        CreateAlertChannelRequest: {
+            name: string;
+            kind: components["schemas"]["AlertChannelKind"];
+            /** @description For webhook, slack and discord. */
+            url?: string;
+            /** @description For telegram. */
+            bot_token?: string;
+            /** @description For telegram. */
+            chat_id?: string;
+            /** @description For email. */
+            addresses?: string[];
+        };
+        UpdateAlertChannelRequest: {
+            name?: string;
+            url?: string;
+            bot_token?: string;
+            chat_id?: string;
+            addresses?: string[];
+        };
+        /**
+         * @description disk looks at the fullest mounted disk.
+         * @enum {string}
+         */
+        AlertRuleKind: "offline" | "cpu" | "memory" | "disk";
+        AlertRule: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            kind: components["schemas"]["AlertRuleKind"];
+            /**
+             * Format: double
+             * @description Percent. Absent for offline rules.
+             */
+            threshold_pct?: number;
+            /** @description How long the condition must last before the rule fires. */
+            duration_seconds: number;
+            /**
+             * Format: uuid
+             * @description The one server the rule covers.
+             */
+            server_id?: string;
+            /**
+             * Format: uuid
+             * @description The group whose servers the rule covers. Neither this nor server_id means every server.
+             */
+            group_id?: string;
+            is_enabled: boolean;
+            channel_ids: string[];
+            /** @description Whether the user may change and delete the rule. */
+            can_manage: boolean;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        AlertRuleRequest: {
+            name: string;
+            kind: components["schemas"]["AlertRuleKind"];
+            /** Format: double */
+            threshold_pct?: number;
+            duration_seconds: number;
+            /** Format: uuid */
+            server_id?: string;
+            /** Format: uuid */
+            group_id?: string;
+            is_enabled: boolean;
+            channel_ids: string[];
+        };
+        AlertEvent: {
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: uuid
+             * @description Absent once the rule was deleted.
+             */
+            rule_id?: string;
+            rule_name: string;
+            kind: components["schemas"]["AlertRuleKind"];
+            /**
+             * Format: uuid
+             * @description Absent once the server was deleted.
+             */
+            server_id?: string;
+            server_name: string;
+            /** @description What was seen when it fired, such as "CPU at 97%, above 90% for 5 minutes". */
+            message: string;
+            /** Format: date-time */
+            started_at: string;
+            /**
+             * Format: date-time
+             * @description Absent while the alert is open.
+             */
+            resolved_at?: string;
+            /**
+             * @description recovered, or rule_changed when its rule was changed, turned off or deleted, or the server left the rule.
+             * @enum {string}
+             */
+            resolution?: "recovered" | "rule_changed";
+            /** @description The last channel that could not be reached for this alert, and why. */
+            delivery_error?: string;
+        };
         Registry: {
             /** Format: uuid */
             id: string;
@@ -2382,6 +2628,8 @@ export interface components {
     parameters: {
         Id: string;
         SetupToken: string;
+        ChannelId: string;
+        RuleId: string;
         RegistryId: string;
         /** @description A Compose project name. */
         ProjectName: string;
@@ -4694,6 +4942,242 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ComposeVersion"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listAlertChannels: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The channels. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertChannelList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    createAlertChannel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateAlertChannelRequest"];
+            };
+        };
+        responses: {
+            /** @description Created. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertChannel"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    deleteAlertChannel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                channelId: components["parameters"]["ChannelId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. Rules that used it no longer notify it. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    updateAlertChannel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                channelId: components["parameters"]["ChannelId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateAlertChannelRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertChannel"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    testAlertChannel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                channelId: components["parameters"]["ChannelId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The channel took it. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listAlertRules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The rules. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertRule"][];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    createAlertRule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AlertRuleRequest"];
+            };
+        };
+        responses: {
+            /** @description Created. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertRule"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    updateAlertRule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ruleId: components["parameters"]["RuleId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AlertRuleRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertRule"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    deleteAlertRule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ruleId: components["parameters"]["RuleId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. Its past alerts stay in the history. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listAlertEvents: {
+        parameters: {
+            query?: {
+                /** @description Only alerts that have not recovered. */
+                open?: boolean;
+                /** @description Continue after this alert. */
+                before_id?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The alerts. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertEvent"][];
                 };
             };
             default: components["responses"]["Problem"];
