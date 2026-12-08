@@ -103,6 +103,20 @@ func (q *Queries) DeleteProject(ctx context.Context, id uuid.UUID) (int64, error
 	return result.RowsAffected(), nil
 }
 
+const deleteProjectWithoutCurrentVersion = `-- name: DeleteProjectWithoutCurrentVersion :execrows
+DELETE FROM projects WHERE id = $1 AND current_version_id IS NULL
+`
+
+// Removes a project whose first deploy never reached the server, so it
+// does not stay behind as a project with nothing in it.
+func (q *Queries) DeleteProjectWithoutCurrentVersion(ctx context.Context, id uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteProjectWithoutCurrentVersion, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const finishProjectVersionDeploy = `-- name: FinishProjectVersionDeploy :exec
 UPDATE project_versions SET deployed_at = $1, exit_code = $2 WHERE id = $3
 `

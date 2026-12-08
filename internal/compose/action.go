@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 
@@ -23,9 +25,11 @@ const finishTimeout = 10 * time.Second
 // not manage yet is created; one that runs on the server but was started
 // by hand must be imported first, so its history starts with what runs.
 //
-// The new version is the current one from the moment it is saved, even
-// when the deploy fails: the server has its files from then on. It returns
-// a *CommandError when Compose failed.
+// The new version becomes the current one when its files have reached the
+// server, even when Compose then fails: the server has them from then on.
+// A deploy that never got that far (the server is offline, the agent
+// refuses) leaves the current version as it was. It returns a
+// *CommandError when Compose failed.
 func (s *Service) Deploy(
 	ctx context.Context,
 	target Target,
@@ -145,7 +149,7 @@ func (s *Service) Import(ctx context.Context, serverID uuid.UUID, name string, f
 		return Version{}, ErrAlreadyManaged
 	}
 
-	row, err := s.saveVersion(ctx, serverID, name, files, newVersion{source: SourceImport, userID: userID})
+	row, err := s.saveVersion(ctx, serverID, name, files, newVersion{source: SourceImport, userID: userID, isCurrent: true})
 	if err != nil {
 		return Version{}, err
 	}
@@ -181,7 +185,7 @@ func (s *Service) Down(ctx context.Context, target Target, name string, removeVo
 
 	return s.run(ctx, target, tunnel.CommandHeader{
 		Name: tunnel.CommandComposeDown, Project: name, RemoveVolumes: removeVolumes,
-	}, Files{}, output)
+	}, Files{}, output, nil)
 }
 
 // DeleteParams says how to delete a project.
@@ -211,7 +215,7 @@ func (s *Service) Delete(ctx context.Context, target Target, name string, params
 	if !params.ForgetOnly {
 		err := s.run(ctx, target, tunnel.CommandHeader{
 			Name: tunnel.CommandComposeDown, Project: name, RemoveVolumes: params.RemoveVolumes, RemoveFiles: true,
-		}, Files{}, output)
+		}, Files{}, output, nil)
 		if err != nil {
 			return err
 		}
@@ -269,7 +273,7 @@ func (s *Service) runOnCurrent(ctx context.Context, target Target, name string, 
 		return err
 	}
 
-	return s.run(ctx, target, tunnel.CommandHeader{Name: command, Project: name}, files, output)
+	return s.run(ctx, target, tunnel.CommandHeader{Name: command, Project: name}, files, output, nil)
 }
 
 // newVersion is what a new version is made of, besides its files.
@@ -277,6 +281,9 @@ type newVersion struct {
 	source       string
 	restoredFrom *int32
 	userID       *uuid.UUID
+	// isCurrent makes the version the current one at once. A version that
+	// is deployed becomes current only when its files reached the server.
+	isCurrent bool
 }
 
 // saveVersion stores files as the next version of a project, creating the
@@ -325,9 +332,11 @@ func (s *Service) saveVersion(
 			return fmt.Errorf("saving project version: %w", err)
 		}
 
-		err = q.SetProjectCurrentVersion(ctx, store.SetProjectCurrentVersionParams{ID: project.ID, VersionID: &saved.ID})
-		if err != nil {
-			return fmt.Errorf("setting current version: %w", err)
+		if params.isCurrent {
+			err = q.SetProjectCurrentVersion(ctx, store.SetProjectCurrentVersionParams{ID: project.ID, VersionID: &saved.ID})
+			if err != nil {
+				return fmt.Errorf("setting current version: %w", err)
+			}
 		}
 
 		_, err = q.PruneProjectVersions(ctx, store.PruneProjectVersionsParams{ProjectID: project.ID, Keep: keptVersions})
@@ -356,7 +365,32 @@ func (s *Service) deployVersion(
 ) (Version, error) {
 	header := tunnel.CommandHeader{Name: tunnel.CommandComposeUp, Project: name}
 
-	runErr := s.run(ctx, target, header, files, output)
+	// Set once the files are on their way to the server. From then on the
+	// version is what the server has, whatever Compose makes of it.
+	hasStarted := false
+
+	var startErr error
+
+	runErr := s.run(ctx, target, header, files, output, func() {
+		hasStarted = true
+
+		startCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), finishTimeout)
+		defer cancel()
+
+		startErr = s.queries.SetProjectCurrentVersion(startCtx, store.SetProjectCurrentVersionParams{
+			ID: row.ProjectID, VersionID: &row.ID,
+		})
+	})
+
+	if startErr != nil {
+		return toVersion(row), errors.Join(runErr, fmt.Errorf("setting current version: %w", startErr))
+	}
+
+	if !hasStarted {
+		s.forgetIfNeverDeployed(ctx, row.ProjectID)
+
+		return toVersion(row), runErr
+	}
 
 	code, hasEnded := exitCodeOf(runErr)
 	if !hasEnded {
@@ -381,6 +415,17 @@ func (s *Service) deployVersion(
 	return toVersion(row), runErr
 }
 
+// forgetIfNeverDeployed removes a project whose first deploy never reached
+// the server: it would be a managed project with no version to show.
+func (s *Service) forgetIfNeverDeployed(ctx context.Context, projectID uuid.UUID) {
+	forgetCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), finishTimeout)
+	defer cancel()
+
+	if _, err := s.queries.DeleteProjectWithoutCurrentVersion(forgetCtx, projectID); err != nil {
+		s.logger.WarnContext(ctx, "removing a project that was never deployed", slog.Any("error", err))
+	}
+}
+
 // exitCodeOf returns the exit code of a command that ran to its end.
 func exitCodeOf(err error) (code int32, hasEnded bool) {
 	if err == nil {
@@ -400,7 +445,17 @@ func exitCodeOf(err error) (code int32, hasEnded bool) {
 // The command keeps running when ctx is cancelled: it is detached from the
 // request, so a closed browser tab does not stop a deploy halfway. The
 // agent itself also finishes a command Kaze stopped listening to.
-func (s *Service) run(ctx context.Context, target Target, header tunnel.CommandHeader, files Files, output OutputFunc) error {
+//
+// onStarted, if not nil, is called once the files are sent: from then on
+// the server has them.
+func (s *Service) run(
+	ctx context.Context,
+	target Target,
+	header tunnel.CommandHeader,
+	files Files,
+	output OutputFunc,
+	onStarted func(),
+) error {
 	if header.Name != tunnel.CommandComposeDown {
 		header.Files = []tunnel.CommandFile{{Name: tunnel.FileCompose, Size: int64(len(files.Compose))}}
 		if files.Env != "" {
@@ -433,6 +488,26 @@ func (s *Service) run(ctx context.Context, target Target, header tunnel.CommandH
 		}
 	}
 
+	if onStarted != nil {
+		onStarted()
+	}
+
+	return s.passOutputOn(ctx, conn, target, header, output)
+}
+
+// passOutputOn reads what a command prints until its exit frame and hands
+// it to output. It returns a *CommandError when the command failed.
+func (s *Service) passOutputOn(
+	ctx context.Context,
+	conn net.Conn,
+	target Target,
+	header tunnel.CommandHeader,
+	output OutputFunc,
+) error {
+	// Output arrives cut by size, not by character. What is left of a
+	// character at the end of a piece waits for the rest of it.
+	var partial [2][]byte
+
 	for {
 		frame, err := tunnel.ReadOutput(conn, nil)
 		if err != nil {
@@ -453,8 +528,20 @@ func (s *Service) run(ctx context.Context, target Target, header tunnel.CommandH
 
 			return nil
 		case tunnel.OutputStdout, tunnel.OutputStderr:
-			// A watcher that left does not stop the command.
-			_ = output(Output{IsStderr: frame.Kind == tunnel.OutputStderr, Text: string(frame.Data)})
+			isStderr := frame.Kind == tunnel.OutputStderr
+
+			index := 0
+			if isStderr {
+				index = 1
+			}
+
+			text, rest := wholeCharacters(append(partial[index], frame.Data...))
+			partial[index] = rest
+
+			if text != "" {
+				// A watcher that left does not stop the command.
+				_ = output(Output{IsStderr: isStderr, Text: text})
+			}
 		}
 	}
 }
@@ -472,4 +559,24 @@ func (s *Service) loginsOf(ctx context.Context, groupID uuid.UUID) ([]tunnel.Reg
 	}
 
 	return logins, nil
+}
+
+// wholeCharacters splits data into the text up to its last whole
+// character and the bytes of an unfinished one at its end, which is at
+// most three bytes. Bytes that are no text at all are passed on as they
+// are: holding them back would not make them text.
+func wholeCharacters(data []byte) (text string, rest []byte) {
+	for cut := 1; cut < utf8.UTFMax && cut <= len(data); cut++ {
+		tail := data[len(data)-cut:]
+
+		if utf8.RuneStart(tail[0]) {
+			if !utf8.FullRune(tail) {
+				return string(data[:len(data)-cut]), append([]byte(nil), tail...)
+			}
+
+			break
+		}
+	}
+
+	return string(data), nil
 }

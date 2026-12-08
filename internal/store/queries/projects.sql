@@ -74,3 +74,8 @@ WHERE project_versions.project_id = @project_id
   AND project_versions.version <= (
       SELECT MAX(newest.version) - @keep::integer FROM project_versions AS newest WHERE newest.project_id = @project_id
   );
+
+-- name: DeleteProjectWithoutCurrentVersion :execrows
+-- Removes a project whose first deploy never reached the server, so it
+-- does not stay behind as a project with nothing in it.
+DELETE FROM projects WHERE id = @id AND current_version_id IS NULL;

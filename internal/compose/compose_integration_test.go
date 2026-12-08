@@ -304,21 +304,62 @@ func TestDeploy_LostConnectionLeavesTheVersionUnfinished(t *testing.T) {
 	assert.Nil(t, version.ExitCode)
 }
 
-func TestDeploy_RefusedByTheAgentKeepsTheVersion(t *testing.T) {
+func TestDeploy_ThatNeverReachedTheServerChangesNothing(t *testing.T) {
 	t.Parallel()
 
 	f := newFixture(t)
-	f.agent.refusal = &tunnel.RefusedError{Reason: "Docker Compose is not installed on this server."}
+	refusal := &tunnel.RefusedError{Reason: "Docker Compose is not installed on this server."}
+
+	// A first deploy the agent refuses leaves no project behind: there
+	// would be nothing in it.
+	f.agent.refusal = refusal
 
 	_, err := f.service.Deploy(t.Context(), f.target, "shop", Files{Compose: shopV1}, &f.user, ignore)
 
 	_, isRefused := err.(*tunnel.RefusedError) //nolint:errorlint // returned unwrapped
-	assert.True(t, isRefused, "got %v", err)
+	require.True(t, isRefused, "got %v", err)
 
+	_, err = f.service.Get(t.Context(), f.target.ServerID, "shop")
+	require.ErrorIs(t, err, ErrNotFound)
+
+	// A project that is deployed, and then a deploy the agent refuses: the
+	// server still has the first version, so that is still the current one.
+	f.agent.refusal = nil
+
+	_, err = f.service.Deploy(t.Context(), f.target, "shop", Files{Compose: shopV1, Env: "A=1"}, &f.user, ignore)
+	require.NoError(t, err)
+
+	f.agent.refusal = refusal
+
+	_, err = f.service.Deploy(t.Context(), f.target, "shop", Files{Compose: shopV2}, &f.user, ignore)
+	require.Error(t, err)
+
+	project, err := f.service.Get(t.Context(), f.target.ServerID, "shop")
+	require.NoError(t, err)
+	require.NotNil(t, project.Current)
+	assert.Equal(t, 1, project.Current.Number, "what the server has is still version 1")
+
+	files, _, err := f.service.Files(t.Context(), f.target.ServerID, "shop", 0)
+	require.NoError(t, err)
+	assert.Equal(t, Files{Compose: shopV1, Env: "A=1"}, files, "pull and restart keep using what the server has")
+
+	// The attempt stays in the history, as a version that was not deployed.
 	versions, err := f.service.Versions(t.Context(), f.target.ServerID, "shop")
 	require.NoError(t, err)
-	require.Len(t, versions, 1)
+	require.Len(t, versions, 2)
+	assert.Equal(t, 2, versions[0].Number)
 	assert.Nil(t, versions[0].DeployedAt)
+
+	// The next deploy that works is version 3 and the current one.
+	f.agent.refusal = nil
+
+	third, err := f.service.Deploy(t.Context(), f.target, "shop", Files{Compose: shopV2}, &f.user, ignore)
+	require.NoError(t, err)
+	assert.Equal(t, 3, third.Number)
+
+	project, err = f.service.Get(t.Context(), f.target.ServerID, "shop")
+	require.NoError(t, err)
+	assert.Equal(t, 3, project.Current.Number)
 }
 
 func TestDeploy_ChecksBeforeSaving(t *testing.T) {
