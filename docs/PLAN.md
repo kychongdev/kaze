@@ -884,6 +884,17 @@ Done when: live and historical CPU, memory, disk and network data is available f
 
 ### Phase 7: Compose projects
 
+**Fixed after a review** (December 2026):
+
+- A command was meant to run to its end whatever happens to Kaze, but it ran on the context of the connection: a lost connection or a restart of Kaze interrupted `docker compose up` halfway. It now runs on the agent's own lifetime. The agent does not wait for it before it connects again, and the project stays locked until the command has ended. Only stopping the agent interrupts a command.
+- A new version became the current one as soon as it was saved. When the server was offline or the agent refused, the "current" version was one the server never got, and pull and restart used its files. A version now becomes current when its files have reached the server. A first deploy that never got there leaves no project behind.
+- A request with a Compose file was capped at 1 MiB in all, though each of the two files may be 1 MiB. Compose requests may now be 5 MiB.
+- Output is cut by size on its way to the browser; a character cut in two is now put together again, and so is a line.
+- The dashboard: what is typed survives the server dropping out and a failed refresh; leaving with text that was not deployed asks first; "New project" refuses a name that is taken instead of overwriting that project; deploying text that started from an older version than the current one says so; a connection that broke off is not called a failed deploy; the log keeps 5000 lines and does not pull a reader back to its end.
+- `TestServer_RateLimitCredentials` counted twenty wrong passwords within one real minute, which a busy machine does not manage. It uses wrong enrollment tokens now, which are refused at once and count against the same limit.
+
+Not done: the output of a command is still not kept. Whoever was not watching sees only the exit code.
+
 - `command` stream with the Compose allowlist.
 - Project and version storage, encrypted.
 - Deploy, rollback, down, pull and restart.
