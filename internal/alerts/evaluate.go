@@ -384,9 +384,9 @@ func readOffline(status hub.Status) reading {
 	case hub.StatusOnline:
 		return reading{isKnown: true, message: "back online"}
 	case hub.StatusOutdated:
-		return reading{isKnown: true, isBreaching: true, message: "offline: its agent is too old to connect and must be upgraded"}
+		return reading{isKnown: true, isBreaching: true, message: "its agent is too old to connect, offline"}
 	case hub.StatusOffline, hub.StatusUnknown:
-		return reading{isKnown: true, isBreaching: true, message: "offline: its agent is not connected"}
+		return reading{isKnown: true, isBreaching: true, message: "offline"}
 	default:
 		return reading{isKnown: true, isBreaching: true, message: "offline"}
 	}
