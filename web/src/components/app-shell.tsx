@@ -6,6 +6,7 @@ import {
 } from "@tanstack/react-query"
 import { Link, Outlet, useLocation, useNavigate } from "@tanstack/react-router"
 import {
+  RiAlarmWarningLine,
   RiExpandUpDownLine,
   RiFolder3Line,
   RiGroupLine,
@@ -50,7 +51,14 @@ import {
 } from "@/components/ui/sidebar"
 
 type Area = {
-  to: "/servers" | "/previews" | "/audit" | "/groups" | "/users" | "/roles"
+  to:
+    | "/servers"
+    | "/previews"
+    | "/alerts"
+    | "/audit"
+    | "/groups"
+    | "/users"
+    | "/roles"
   label: string
   icon: RemixiconComponentType
 }
@@ -60,6 +68,11 @@ const PREVIEWS: Area = {
   to: "/previews",
   label: "Previews",
   icon: RiLinksLine,
+}
+const ALERTS: Area = {
+  to: "/alerts",
+  label: "Alerts",
+  icon: RiAlarmWarningLine,
 }
 const AUDIT: Area = { to: "/audit", label: "Audit log", icon: RiHistoryLine }
 
@@ -116,6 +129,7 @@ export function AppShell() {
                   {can(me, "preview.view") ? (
                     <AreaLink area={PREVIEWS} />
                   ) : null}
+                  {can(me, "alert.view") ? <AreaLink area={ALERTS} /> : null}
                   {can(me, "audit.view") ? <AreaLink area={AUDIT} /> : null}
                 </SidebarMenu>
               </SidebarGroupContent>

@@ -59,6 +59,16 @@ export const previewsQuery = queryOptions({
   refetchInterval: 6 * REFRESH_MS,
 })
 
+export const alertChannelsQuery = queryOptions({
+  queryKey: ["alerts", "channels"],
+  queryFn: () => unwrap(api.GET("/alert-channels")),
+})
+
+export const alertRulesQuery = queryOptions({
+  queryKey: ["alerts", "rules"],
+  queryFn: () => unwrap(api.GET("/alert-rules")),
+})
+
 export const serversQuery = queryOptions({
   queryKey: ["servers"],
   queryFn: () => unwrap(api.GET("/servers")),

@@ -18,6 +18,7 @@ import { buttonVariants } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { dayOf, type AuditFilter } from "@/lib/audit"
 import { usePageTitle } from "@/lib/use-page-title"
+import { ALERT_TABS, AlertsPage, type AlertTab } from "@/pages/alerts"
 import { AuditPage } from "@/pages/audit"
 import {
   CONTAINER_TABS,
@@ -271,6 +272,19 @@ const previewsRoute = createRoute({
   component: PreviewsPage,
 })
 
+const alertsRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/alerts",
+  validateSearch: (search: Record<string, unknown>): { tab?: AlertTab } => ({
+    tab: ALERT_TABS.find((tab) => tab === search.tab),
+  }),
+  component: function AlertsRoute() {
+    const { tab } = alertsRoute.useSearch()
+
+    return <AlertsPage tab={tab ?? "alerts"} />
+  },
+})
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 const auditRoute = createRoute({
@@ -382,6 +396,7 @@ const routeTree = rootRoute.addChildren([
     composeProjectRoute,
     containerRoute,
     previewsRoute,
+    alertsRoute,
     auditRoute,
     groupsRoute,
     rolesRoute,

@@ -1,4 +1,4 @@
-import type { AuditEntry, Server } from "@/api/client"
+import type { AlertEvent, AuditEntry, Server } from "@/api/client"
 import { cn } from "@/lib/utils"
 
 type Tone = "good" | "bad" | "warn" | "idle"
@@ -126,4 +126,16 @@ export function DeployResult({
   ) : (
     <Status tone="bad">{`Failed (exit ${exitCode})`}</Status>
   )
+}
+
+/** Whether an alert still holds. */
+export function AlertState({ event }: { event: AlertEvent }) {
+  switch (event.resolution) {
+    case undefined:
+      return <Status tone="bad">Firing</Status>
+    case "recovered":
+      return <Status tone="good">Recovered</Status>
+    default:
+      return <Status tone="idle">Closed</Status>
+  }
 }

@@ -18,6 +18,11 @@ export type Preview = Schemas["Preview"]
 export type ComposeProject = Schemas["ComposeProject"]
 export type ComposeProjectDetail = Schemas["ComposeProjectDetail"]
 export type ComposeVersion = Schemas["ComposeVersion"]
+export type AlertChannel = Schemas["AlertChannel"]
+export type AlertChannelKind = Schemas["AlertChannelKind"]
+export type AlertRule = Schemas["AlertRule"]
+export type AlertRuleKind = Schemas["AlertRuleKind"]
+export type AlertEvent = Schemas["AlertEvent"]
 
 /** Where the API lives. The dashboard is served from the same origin. */
 export const API_BASE = "/api/v1"
