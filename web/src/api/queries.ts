@@ -65,6 +65,13 @@ export const serversQuery = queryOptions({
   refetchInterval: REFRESH_MS,
 })
 
+/** The newest sample of every server with metrics the user may see. */
+export const metricsOverviewQuery = queryOptions({
+  queryKey: ["metrics", "overview"],
+  queryFn: () => unwrap(api.GET("/metrics/overview")),
+  refetchInterval: REFRESH_MS,
+})
+
 export function serverQuery(serverId: string) {
   return queryOptions({
     queryKey: ["servers", serverId],

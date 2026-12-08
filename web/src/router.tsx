@@ -29,7 +29,9 @@ import { LoginPage } from "@/pages/login"
 import { PreviewsPage } from "@/pages/previews"
 import { RolePage } from "@/pages/role"
 import { RolesPage } from "@/pages/roles"
+import { METRICS_RANGES, type MetricsRange } from "@/lib/metrics"
 import { ServerPage } from "@/pages/server"
+import { ServerMetricsPage } from "@/pages/server-metrics"
 import { ServerTerminalPage } from "@/pages/server-terminal"
 import { ServersPage } from "@/pages/servers"
 import { UserPage } from "@/pages/user"
@@ -178,6 +180,28 @@ const serverTerminalRoute = createRoute({
   },
 })
 
+const serverMetricsRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/servers/$serverId/metrics",
+  validateSearch: (
+    search: Record<string, unknown>
+  ): { range?: MetricsRange } => ({
+    range: METRICS_RANGES.find((range) => range === search.range),
+  }),
+  component: function ServerMetricsRoute() {
+    const { serverId } = serverMetricsRoute.useParams()
+    const { range } = serverMetricsRoute.useSearch()
+
+    return (
+      <ServerMetricsPage
+        key={serverId}
+        serverId={serverId}
+        range={range ?? "live"}
+      />
+    )
+  },
+})
+
 const containerRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/servers/$serverId/containers/$containerId",
@@ -312,6 +336,7 @@ const routeTree = rootRoute.addChildren([
     serversRoute,
     serverRoute,
     serverTerminalRoute,
+    serverMetricsRoute,
     containerRoute,
     previewsRoute,
     auditRoute,

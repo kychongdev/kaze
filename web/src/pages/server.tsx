@@ -1,7 +1,7 @@
 import { useState } from "react"
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
-import { RiTerminalBoxLine } from "@remixicon/react"
+import { RiLineChartLine, RiTerminalBoxLine } from "@remixicon/react"
 
 import { can, isStatus, type Container, type Server } from "@/api/client"
 import { containersQuery, meQuery, serverQuery } from "@/api/queries"
@@ -96,6 +96,17 @@ export function ServerPage({ serverId }: { serverId: string }) {
         actions={
           <>
             <ServerStatus status={server.data.status} />
+            {can(me, "metrics.view", server.data.group_id) ? (
+              <Link
+                to="/servers/$serverId/metrics"
+                params={{ serverId }}
+                search={{}}
+                className={buttonVariants({ variant: "outline" })}
+              >
+                <RiLineChartLine data-icon="inline-start" />
+                Metrics
+              </Link>
+            ) : null}
             {server.data.status === "online" &&
             can(me, "terminal.open", server.data.group_id) ? (
               // It goes to a page, so it is a link that looks like a button.

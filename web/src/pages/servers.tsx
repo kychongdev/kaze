@@ -2,7 +2,12 @@ import { useQuery, useSuspenseQuery } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
 
 import { can, type Server } from "@/api/client"
-import { groupsQuery, meQuery, serversQuery } from "@/api/queries"
+import {
+  groupsQuery,
+  meQuery,
+  metricsOverviewQuery,
+  serversQuery,
+} from "@/api/queries"
 import { NotAllowed } from "@/components/not-allowed"
 import { PageHeader } from "@/components/page-header"
 import { LoadError, LoadingRows } from "@/components/states"
@@ -24,9 +29,16 @@ import {
 } from "@/components/ui/table"
 import { AddServer } from "@/features/add-server"
 import { dateTime, timeAgo } from "@/lib/format"
+import {
+  formatBytes,
+  formatPercent,
+  share,
+  type MetricsSample,
+} from "@/lib/metrics"
 import { usePageTitle } from "@/lib/use-page-title"
 
 const COLUMNS = 6
+const METRICS_COLUMNS = 3
 
 /**
  * Every server the user may see. The question this page answers is "which
@@ -40,6 +52,12 @@ export function ServersPage() {
   const canView = can(me, "server.view")
   const servers = useQuery({ ...serversQuery, enabled: canView })
   const groups = useQuery({ ...groupsQuery, enabled: canView })
+  const canSeeMetrics = can(me, "metrics.view")
+  // The figures are extra: when they cannot be loaded the list still works.
+  const overview = useQuery({
+    ...metricsOverviewQuery,
+    enabled: canView && canSeeMetrics,
+  })
 
   if (!canView) {
     return (
@@ -53,6 +71,12 @@ export function ServersPage() {
     )
   }
 
+  const samples = new Map(
+    (overview.data?.servers ?? []).map((entry) => [
+      entry.server_id,
+      entry.sample,
+    ])
+  )
   const groupNames = new Map(
     (groups.data ?? []).map((group) => [group.id, group.name])
   )
@@ -98,6 +122,19 @@ export function ServersPage() {
             <TableRow>
               <TableHead>Name</TableHead>
               <TableHead>State</TableHead>
+              {canSeeMetrics ? (
+                <>
+                  <TableHead className="hidden text-right @3xl/page:table-cell">
+                    CPU
+                  </TableHead>
+                  <TableHead className="hidden text-right @3xl/page:table-cell">
+                    Memory
+                  </TableHead>
+                  <TableHead className="hidden text-right @3xl/page:table-cell">
+                    Fullest disk
+                  </TableHead>
+                </>
+              ) : null}
               <TableHead className="hidden @3xl/page:table-cell">
                 Group
               </TableHead>
@@ -114,13 +151,18 @@ export function ServersPage() {
           </TableHeader>
           <TableBody>
             {servers.isPending ? (
-              <LoadingRows columns={COLUMNS} label="Loading servers" />
+              <LoadingRows
+                columns={COLUMNS + (canSeeMetrics ? METRICS_COLUMNS : 0)}
+                label="Loading servers"
+              />
             ) : (
               list.map((server) => (
                 <ServerRow
                   key={server.id}
                   server={server}
                   groupName={groupNames.get(server.group_id) ?? ""}
+                  showsMetrics={canSeeMetrics}
+                  sample={samples.get(server.id)}
                 />
               ))
             )}
@@ -134,9 +176,13 @@ export function ServersPage() {
 function ServerRow({
   server,
   groupName,
+  showsMetrics,
+  sample,
 }: {
   server: Server
   groupName: string
+  showsMetrics: boolean
+  sample: MetricsSample | undefined
 }) {
   const machine = [server.hostname, server.os, server.arch]
     .filter(Boolean)
@@ -156,6 +202,7 @@ function ServerRow({
       <TableCell>
         <ServerStatus status={server.status} />
       </TableCell>
+      {showsMetrics ? <MetricsCells sample={sample} /> : null}
       <TableCell className="hidden text-muted-foreground @3xl/page:table-cell">
         {groupName}
       </TableCell>
@@ -180,5 +227,59 @@ function ServerRow({
         )}
       </TableCell>
     </TableRow>
+  )
+}
+
+/**
+ * The newest CPU, memory and disk figures of a server. Empty for a server
+ * that sends none: offline, or an agent too old to measure.
+ */
+function MetricsCells({ sample }: { sample: MetricsSample | undefined }) {
+  const cell =
+    "hidden text-right tabular-nums text-muted-foreground @3xl/page:table-cell"
+
+  if (sample === undefined) {
+    return (
+      <>
+        <TableCell className={cell} />
+        <TableCell className={cell} />
+        <TableCell className={cell} />
+      </>
+    )
+  }
+
+  const fullest = sample.disks.reduce<
+    MetricsSample["disks"][number] | undefined
+  >(
+    (most, disk) =>
+      most === undefined ||
+      share(disk.used, disk.total) > share(most.used, most.total)
+        ? disk
+        : most,
+    undefined
+  )
+
+  return (
+    <>
+      <TableCell className={cell}>
+        {formatPercent(sample.cpu_percent)}
+      </TableCell>
+      <TableCell
+        className={cell}
+        title={`${formatBytes(sample.mem_used)} of ${formatBytes(sample.mem_total)}`}
+      >
+        {formatPercent(share(sample.mem_used, sample.mem_total))}
+      </TableCell>
+      <TableCell
+        className={cell}
+        title={
+          fullest
+            ? `${fullest.mount}: ${formatBytes(fullest.used)} of ${formatBytes(fullest.total)}`
+            : undefined
+        }
+      >
+        {fullest ? formatPercent(share(fullest.used, fullest.total)) : ""}
+      </TableCell>
+    </>
   )
 }
