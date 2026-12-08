@@ -12,9 +12,11 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/google/uuid"
 
 	"github.com/kychongdev/kaze/internal/api/openapi"
 	"github.com/kychongdev/kaze/internal/docker"
+	"github.com/kychongdev/kaze/internal/terminal"
 )
 
 const (
@@ -43,7 +45,25 @@ const (
 const (
 	execMessageResize = "resize"
 	execMessageExit   = "exit"
+	// execMessageIdle is sent before the server closes a terminal that got
+	// no input for too long.
+	execMessageIdle = "idle"
 )
+
+// recordTimeout bounds writing down that a terminal session ended, which
+// happens after its request is over.
+const recordTimeout = 10 * time.Second
+
+// shell is a running shell with a terminal: one inside a container, or one
+// on a server itself. Read gives what it prints, Write sends what the user
+// types.
+type shell interface {
+	io.ReadWriteCloser
+	// Resize tells the shell its terminal has a new size.
+	Resize(ctx context.Context, cols, rows uint) error
+	// ExitCode returns the exit code once Read has returned io.EOF.
+	ExitCode(ctx context.Context) (int, error)
+}
 
 // execMessage is a JSON text message of the exec protocol. Terminal bytes
 // travel as binary messages; text messages are for everything else.
@@ -98,6 +118,12 @@ func (s *Server) ExecContainer(
 	}
 
 	finishAudit := s.deferAudit(ctx)
+	record := terminal.Record{
+		ServerID:    server.ID,
+		ServerName:  server.Name,
+		Kind:        terminal.KindExec,
+		ContainerID: request.Cid,
+	}
 
 	return execResponse{serve: func(w http.ResponseWriter) error {
 		session, err := s.docker.Exec(ctx, server.ID, request.Cid, params)
@@ -107,28 +133,72 @@ func (s *Server) ExecContainer(
 			return err
 		}
 
-		// The server's read and write timeouts are meant for short requests.
-		// They stay on the connection after it becomes a WebSocket and would
-		// cut the terminal off, so they are cleared first.
-		controller := http.NewResponseController(w)
-		_ = controller.SetReadDeadline(time.Time{})
-		_ = controller.SetWriteDeadline(time.Time{})
+		return s.serveShell(ctx, w, session, record, finishAudit)
+	}}, nil
+}
 
-		conn, err := websocket.Accept(w, httpRequest, nil)
-		if err != nil {
-			// Accept has already answered the client.
-			s.logger.DebugContext(ctx, "websocket upgrade failed", "error", err)
-			s.closeExec(ctx, session)
-			finishAudit(errUpgradeFailed)
+// serveShell turns the request into a WebSocket and runs the shell over it
+// until one of them ends. It owns session from here on.
+//
+// The audit entry is finished as soon as it is known whether the terminal
+// opened. That it was open, and until when, is in the terminal sessions.
+func (s *Server) serveShell(
+	ctx context.Context,
+	w http.ResponseWriter,
+	session shell,
+	record terminal.Record,
+	finishAudit func(error),
+) error {
+	httpRequest := stateFrom(ctx).request
 
-			return nil
-		}
+	user, _ := currentUser(ctx)
+	record.UserID = user.ID
+	record.UserEmail = user.Email
+	record.ClientIP = clientIP(ctx)
 
-		finishAudit(nil)
-		s.runTerminal(ctx, conn, session)
+	// security: a shell nobody can be shown to have had is not opened.
+	recordID, err := s.terminal.Begin(ctx, record)
+	if err != nil {
+		s.closeShell(ctx, session)
+		finishAudit(err)
+
+		return err
+	}
+
+	defer s.endRecord(ctx, recordID)
+
+	// The server's read and write timeouts are meant for short requests.
+	// They stay on the connection after it becomes a WebSocket and would
+	// cut the terminal off, so they are cleared first.
+	controller := http.NewResponseController(w)
+	_ = controller.SetReadDeadline(time.Time{})
+	_ = controller.SetWriteDeadline(time.Time{})
+
+	conn, err := websocket.Accept(w, httpRequest, nil)
+	if err != nil {
+		// Accept has already answered the client.
+		s.logger.DebugContext(ctx, "websocket upgrade failed", "error", err)
+		s.closeShell(ctx, session)
+		finishAudit(errUpgradeFailed)
 
 		return nil
-	}}, nil
+	}
+
+	finishAudit(nil)
+	s.runTerminal(ctx, conn, session)
+
+	return nil
+}
+
+// endRecord writes down that a terminal session is over. The request is
+// finished by then, so it does not use the request's cancellation.
+func (s *Server) endRecord(ctx context.Context, recordID uuid.UUID) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
+	defer cancel()
+
+	if err := s.terminal.End(ctx, recordID); err != nil {
+		s.logger.ErrorContext(ctx, "ending terminal session record", "error", err)
+	}
 }
 
 // errUpgradeFailed is what the audit log records when the terminal never
@@ -162,7 +232,7 @@ func checkUpgrade(r *http.Request) error {
 
 // runTerminal copies bytes between the WebSocket and the command until one
 // of them ends, then closes both.
-func (s *Server) runTerminal(ctx context.Context, conn *websocket.Conn, session *docker.ExecSession) {
+func (s *Server) runTerminal(ctx context.Context, conn *websocket.Conn, session shell) {
 	// The request context no longer ends when the client goes away once the
 	// connection is a WebSocket; reading from the connection notices instead.
 	ctx, cancel := context.WithCancel(ctx)
@@ -183,10 +253,24 @@ func (s *Server) runTerminal(ctx context.Context, conn *websocket.Conn, session 
 		keepAlive(ctx, conn)
 	})
 
-	pumpInput(ctx, conn, session)
+	// The timer runs out when the user has sent nothing for too long. What
+	// the shell prints does not count: a forgotten `tail -f` would keep a
+	// root shell open for ever.
+	idle := time.NewTimer(s.terminalIdle)
+	defer idle.Stop()
+
+	pumps.Go(func() {
+		select {
+		case <-ctx.Done():
+		case <-idle.C:
+			closeIdle(ctx, conn)
+		}
+	})
+
+	pumpInput(ctx, conn, session, func() { idle.Reset(s.terminalIdle) })
 	cancel()
 	// Closing the session is what makes the output pump's read return.
-	s.closeExec(ctx, session)
+	s.closeShell(ctx, session)
 	pumps.Wait()
 
 	// The connection is closed by now in every normal case; this frees it
@@ -196,7 +280,7 @@ func (s *Server) runTerminal(ctx context.Context, conn *websocket.Conn, session 
 
 // pumpOutput sends what the command prints to the client. When the command
 // ends it sends the exit code and closes the WebSocket.
-func (s *Server) pumpOutput(ctx context.Context, conn *websocket.Conn, session *docker.ExecSession) {
+func (s *Server) pumpOutput(ctx context.Context, conn *websocket.Conn, session shell) {
 	buffer := make([]byte, execOutputChunk)
 
 	for {
@@ -222,7 +306,7 @@ func (s *Server) pumpOutput(ctx context.Context, conn *websocket.Conn, session *
 }
 
 // sendExit tells the client how the command ended and closes the WebSocket.
-func (s *Server) sendExit(ctx context.Context, conn *websocket.Conn, session *docker.ExecSession) {
+func (s *Server) sendExit(ctx context.Context, conn *websocket.Conn, session shell) {
 	message := execMessage{Type: execMessageExit}
 
 	code, err := session.ExitCode(ctx)
@@ -248,14 +332,16 @@ func (s *Server) sendExit(ctx context.Context, conn *websocket.Conn, session *do
 }
 
 // pumpInput sends what the client types to the command, and applies its
-// resize messages. It returns when the client closes the connection, the
+// resize messages. onInput is called for every message. It returns when the client closes the connection, the
 // context ends, or the client sends something that is not in the protocol.
-func pumpInput(ctx context.Context, conn *websocket.Conn, session *docker.ExecSession) {
+func pumpInput(ctx context.Context, conn *websocket.Conn, session shell, onInput func()) {
 	for {
 		kind, data, err := conn.Read(ctx)
 		if err != nil {
 			return
 		}
+
+		onInput()
 
 		if kind == websocket.MessageBinary {
 			if _, err := session.Write(data); err != nil {
@@ -276,7 +362,7 @@ func pumpInput(ctx context.Context, conn *websocket.Conn, session *docker.ExecSe
 
 // applyControl handles a text message from the client. It reports false for
 // a message that is not a valid part of the protocol.
-func applyControl(ctx context.Context, session *docker.ExecSession, data []byte) bool {
+func applyControl(ctx context.Context, session shell, data []byte) bool {
 	var message execMessage
 	if err := json.Unmarshal(data, &message); err != nil {
 		return false
@@ -297,6 +383,22 @@ func applyControl(ctx context.Context, session *docker.ExecSession, data []byte)
 	_ = session.Resize(ctx, message.Cols, message.Rows)
 
 	return true
+}
+
+// closeIdle tells the client that the terminal is closed because nothing
+// was typed for too long, and closes the WebSocket.
+func closeIdle(ctx context.Context, conn *websocket.Conn) {
+	body, err := json.Marshal(execMessage{Type: execMessageIdle})
+	if err != nil {
+		return
+	}
+
+	if err := writeMessage(ctx, conn, websocket.MessageText, body); err != nil {
+		return
+	}
+
+	// A close error means the client was already gone.
+	_ = conn.Close(websocket.StatusNormalClosure, "idle")
 }
 
 // keepAlive pings the client until the context ends or a ping fails.
@@ -329,9 +431,9 @@ func writeMessage(ctx context.Context, conn *websocket.Conn, kind websocket.Mess
 	return conn.Write(ctx, kind, data)
 }
 
-func (s *Server) closeExec(ctx context.Context, session *docker.ExecSession) {
+func (s *Server) closeShell(ctx context.Context, session shell) {
 	if err := session.Close(); err != nil {
-		s.logger.DebugContext(ctx, "closing exec session", "error", err)
+		s.logger.DebugContext(ctx, "closing terminal session", "error", err)
 	}
 }
 

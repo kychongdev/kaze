@@ -218,6 +218,43 @@ func (h *Hub) Client(ctx context.Context, serverID uuid.UUID) (*client.Client, e
 	return nil, docker.ErrOffline
 }
 
+// ErrNoAgent is returned by OpenTerminal for the development server, which
+// Kaze reaches without an agent.
+var ErrNoAgent = errors.New("hub: this server has no agent")
+
+// OpenTerminal starts a shell on the server itself and returns the stream
+// that carries it, as terminal frames (see tunnel.ReadFrame). The caller
+// closes the stream, which ends the shell.
+//
+// It returns docker.ErrOffline when no agent of the server is connected,
+// ErrNoAgent for the development server, and a *tunnel.RefusedError when
+// the agent will not open a shell, with the agent's reason.
+func (h *Hub) OpenTerminal(ctx context.Context, serverID uuid.UUID, size tunnel.TerminalHeader) (net.Conn, error) {
+	h.mu.Lock()
+	current := h.sessions[serverID]
+	h.mu.Unlock()
+
+	if current == nil {
+		if h.local != nil && serverID == h.localID {
+			return nil, ErrNoAgent
+		}
+
+		return nil, docker.ErrOffline
+	}
+
+	stream, err := current.tunnel.Open(ctx, tunnel.StreamTerminal, size)
+	if err != nil {
+		if errors.Is(err, tunnel.ErrClosed) {
+			// The agent went away between the lookup and the open.
+			return nil, docker.ErrOffline
+		}
+
+		return nil, fmt.Errorf("opening terminal on server %s: %w", serverID, err)
+	}
+
+	return stream, nil
+}
+
 // Status reports whether a server can be reached right now.
 func (h *Hub) Status(serverID uuid.UUID) Status {
 	h.mu.Lock()

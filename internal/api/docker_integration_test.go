@@ -673,7 +673,7 @@ func TestDocker_Exec(t *testing.T) {
 	assert.Equal(t, "container:"+name, opened.Target)
 	assert.Equal(t, "/bin/sh", opened.Detail["command"])
 
-	term := &terminal{t: t, conn: conn}
+	term := &shellClient{t: t, conn: conn}
 
 	// The terminal echoes what is typed, so the marker is computed by the
 	// shell: "marker-42" can only come from the command having run.
@@ -699,7 +699,7 @@ func TestDocker_Exec(t *testing.T) {
 	conn, _, err = admin.dialExec(route+"?command=sh&user=root", nil)
 	require.NoError(t, err)
 
-	term = &terminal{t: t, conn: conn}
+	term = &shellClient{t: t, conn: conn}
 	term.control(`{"type":"resize","cols":0,"rows":43}`)
 	assert.Equal(t, websocket.StatusUnsupportedData, term.readClose())
 
@@ -762,7 +762,7 @@ func TestDocker_StreamsOutliveServerTimeouts(t *testing.T) {
 	conn, _, err := timed.dialExec(route+"/exec", nil)
 	require.NoError(t, err)
 
-	term := &terminal{t: t, conn: conn}
+	term := &shellClient{t: t, conn: conn}
 	stats := timed.stream(http.MethodGet, route+"/stats", nil)
 	started := time.Now()
 

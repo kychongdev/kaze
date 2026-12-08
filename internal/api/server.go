@@ -8,6 +8,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -33,6 +34,7 @@ import (
 	"github.com/kychongdev/kaze/internal/fleet"
 	"github.com/kychongdev/kaze/internal/hub"
 	"github.com/kychongdev/kaze/internal/identity"
+	"github.com/kychongdev/kaze/internal/terminal"
 )
 
 // BasePath is where the API in api/openapi.yaml is served.
@@ -51,6 +53,9 @@ const (
 
 	// readyTimeout bounds the database check behind /readyz.
 	readyTimeout = 2 * time.Second
+
+	// defaultTerminalIdle closes a terminal that got no input for this long.
+	defaultTerminalIdle = 30 * time.Minute
 )
 
 // Cookie names. The __Host- prefix makes browsers refuse the cookie unless
@@ -76,6 +81,9 @@ type Config struct {
 	// TrustedProxies lists the reverse proxies in front of Kaze. The
 	// X-Forwarded-For header is believed only on connections from them.
 	TrustedProxies []netip.Prefix
+	// TerminalIdle closes a terminal that got no input for this long. Zero
+	// means defaultTerminalIdle.
+	TerminalIdle time.Duration
 }
 
 // Deps are the services the HTTP layer calls.
@@ -92,6 +100,8 @@ type Deps struct {
 	// Hub holds the tunnels of the connected agents. Docker must reach
 	// servers through it for a connected agent to be of any use.
 	Hub *hub.Hub
+	// Terminal opens host terminals and records terminal sessions.
+	Terminal *terminal.Service
 	// UI holds the files of the built dashboard, with index.html at the
 	// root. It is nil in a binary built without the dashboard.
 	UI     fs.FS
@@ -122,9 +132,12 @@ type Server struct {
 	fleet    *fleet.Service
 	docker   *docker.Service
 	hub      *hub.Hub
-	ui       fs.FS
-	logger   *slog.Logger
-	sessions *scs.SessionManager
+	terminal *terminal.Service
+	// terminalIdle closes a terminal that got no input for this long.
+	terminalIdle time.Duration
+	ui           fs.FS
+	logger       *slog.Logger
+	sessions     *scs.SessionManager
 	// sessionStore is kept so Close can stop its cleanup goroutine.
 	sessionStore *pgxstore.PostgresStore
 	now          func() time.Time
@@ -169,6 +182,8 @@ func New(ctx context.Context, cfg Config, deps Deps, opts ...Option) (*Server, e
 		fleet:          deps.Fleet,
 		docker:         deps.Docker,
 		hub:            deps.Hub,
+		terminal:       deps.Terminal,
+		terminalIdle:   cmp.Or(cfg.TerminalIdle, defaultTerminalIdle),
 		ui:             deps.UI,
 		logger:         deps.Logger,
 		now:            time.Now,

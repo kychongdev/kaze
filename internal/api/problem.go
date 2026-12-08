@@ -9,7 +9,9 @@ import (
 	"github.com/kychongdev/kaze/internal/access"
 	"github.com/kychongdev/kaze/internal/docker"
 	"github.com/kychongdev/kaze/internal/fleet"
+	"github.com/kychongdev/kaze/internal/hub"
 	"github.com/kychongdev/kaze/internal/identity"
+	"github.com/kychongdev/kaze/internal/terminal"
 )
 
 // problemError is an error a handler returns to produce a specific RFC 9457
@@ -79,6 +81,8 @@ var knownProblems = []struct {
 	{err: fleet.ErrEnrollmentTokenInvalid, status: http.StatusUnauthorized, detail: "This enrollment token is not valid or has expired."},
 	{err: fleet.ErrAgentCredentialInvalid, status: http.StatusUnauthorized, detail: detailBadAgentCredential},
 	{err: docker.ErrOffline, status: http.StatusServiceUnavailable, detail: "The server is offline."},
+	{err: hub.ErrNoAgent, status: http.StatusConflict, detail: "This server is reached without an agent, so it has no host terminal."},
+	{err: terminal.ErrInvalidSize, status: http.StatusBadRequest, detail: "The terminal size is out of range."},
 }
 
 // dockerStatus maps the reason Docker refused something to an HTTP status.

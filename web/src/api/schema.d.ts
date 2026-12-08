@@ -821,8 +821,46 @@ export interface paths {
          *     Binary messages carry terminal bytes in both directions. The client may
          *     send the text message `{"type":"resize","cols":120,"rows":40}`. When the
          *     command ends the server sends `{"type":"exit","code":0}` and closes.
+         *     After 30 minutes without input from the client (`KAZE_TERMINAL_IDLE`)
+         *     the server sends `{"type":"idle"}` and closes.
          */
         get: operations["execContainer"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/servers/{id}/terminal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Open a shell on the server itself (WebSocket).
+         * @description The request must be a WebSocket upgrade from the dashboard's own origin.
+         *
+         *     The shell runs as the account named by `shell_user` in the agent's
+         *     config on that server, `root` unless changed. A server whose agent
+         *     config sets `no_terminal` refuses with 409, and so does a server
+         *     whose agent is too old to open a shell.
+         *
+         *     The messages are those of the container shell: binary messages carry
+         *     terminal bytes in both directions, the client may send
+         *     `{"type":"resize","cols":120,"rows":40}`, the server sends
+         *     `{"type":"exit","code":0}` when the shell ends and `{"type":"idle"}`
+         *     after 30 minutes without input (`KAZE_TERMINAL_IDLE`), and closes.
+         *
+         *     Who opened a shell, on which server and when is recorded. What is
+         *     typed and shown is not.
+         */
+        get: operations["openTerminal"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3039,6 +3077,30 @@ export interface operations {
                 id: components["parameters"]["Id"];
                 /** @description A container ID or name. */
                 cid: components["parameters"]["ContainerId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Switching to the WebSocket protocol. */
+            101: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    openTerminal: {
+        parameters: {
+            query?: {
+                cols?: number;
+                rows?: number;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
             };
             cookie?: never;
         };

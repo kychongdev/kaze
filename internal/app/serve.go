@@ -15,6 +15,7 @@ import (
 	"github.com/kychongdev/kaze/internal/docker"
 	"github.com/kychongdev/kaze/internal/hub"
 	"github.com/kychongdev/kaze/internal/store"
+	"github.com/kychongdev/kaze/internal/terminal"
 	"github.com/kychongdev/kaze/web"
 )
 
@@ -48,6 +49,19 @@ func (a *App) Serve(ctx context.Context) error {
 	}
 	defer closeLocal()
 
+	shells := terminal.New(a.pool, agents)
+
+	// Every terminal runs through this process. A session that still looks
+	// open was cut off when Kaze last stopped.
+	leftOpen, err := shells.EndOpen(ctx)
+	if err != nil {
+		return err
+	}
+
+	if leftOpen > 0 {
+		a.logger.InfoContext(ctx, "ended terminal sessions left open by the last run", slog.Int64("sessions", leftOpen))
+	}
+
 	handler, err := api.New(
 		ctx,
 		api.Config{
@@ -55,6 +69,7 @@ func (a *App) Serve(ctx context.Context) error {
 			SessionIdle:    a.cfg.SessionIdle,
 			SessionMax:     a.cfg.SessionMax,
 			TrustedProxies: a.cfg.TrustedProxies,
+			TerminalIdle:   a.cfg.TerminalIdle,
 		},
 		api.Deps{
 			Pool:     a.pool,
@@ -64,6 +79,7 @@ func (a *App) Serve(ctx context.Context) error {
 			Fleet:    a.fleet,
 			Docker:   docker.New(agents),
 			Hub:      agents,
+			Terminal: shells,
 			UI:       a.dashboard(ctx),
 			Logger:   a.logger,
 		},

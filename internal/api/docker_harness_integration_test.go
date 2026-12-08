@@ -387,8 +387,9 @@ func (c *client) dialExec(route string, header http.Header) (conn *websocket.Con
 	return conn, status, nil
 }
 
-// terminal is the client side of an exec session.
-type terminal struct {
+// shellClient is the client side of a terminal: a container shell or a
+// host terminal.
+type shellClient struct {
 	t    *testing.T
 	conn *websocket.Conn
 	// output is everything the command printed so far.
@@ -396,7 +397,7 @@ type terminal struct {
 }
 
 // readUntil reads terminal output until it contains text.
-func (term *terminal) readUntil(text string) {
+func (term *shellClient) readUntil(text string) {
 	term.t.Helper()
 
 	ctx, cancel := context.WithTimeout(term.t.Context(), waitFor)
@@ -412,7 +413,7 @@ func (term *terminal) readUntil(text string) {
 }
 
 // readExit reads until the server reports how the command ended.
-func (term *terminal) readExit() execMessage {
+func (term *shellClient) readExit() execMessage {
 	term.t.Helper()
 
 	ctx, cancel := context.WithTimeout(term.t.Context(), waitFor)
@@ -436,19 +437,19 @@ func (term *terminal) readExit() execMessage {
 	}
 }
 
-func (term *terminal) send(text string) {
+func (term *shellClient) send(text string) {
 	term.t.Helper()
 	require.NoError(term.t, term.conn.Write(term.t.Context(), websocket.MessageBinary, []byte(text)))
 }
 
-func (term *terminal) control(message string) {
+func (term *shellClient) control(message string) {
 	term.t.Helper()
 	require.NoError(term.t, term.conn.Write(term.t.Context(), websocket.MessageText, []byte(message)))
 }
 
 // readClose reads until the server closes the connection and returns the
 // status it closed with. Output the shell wrote before that is skipped.
-func (term *terminal) readClose() websocket.StatusCode {
+func (term *shellClient) readClose() websocket.StatusCode {
 	term.t.Helper()
 
 	ctx, cancel := context.WithTimeout(term.t.Context(), waitFor)

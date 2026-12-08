@@ -29,6 +29,7 @@ const (
 
 const (
 	minAuditRetention = 24 * time.Hour
+	minTerminalIdle   = time.Minute
 	maxDBConns        = 1000
 )
 
@@ -57,6 +58,8 @@ type Config struct {
 	SetupLinkTTL time.Duration
 	// AuditRetention is how long audit entries are kept.
 	AuditRetention time.Duration
+	// TerminalIdle closes a terminal that got no input for this long.
+	TerminalIdle time.Duration
 	// TrustedProxies lists the reverse proxies in front of Kaze. The
 	// X-Forwarded-For header is believed only on connections from them.
 	TrustedProxies []netip.Prefix
@@ -95,6 +98,7 @@ type settings struct {
 	SessionMax     time.Duration `env:"KAZE_SESSION_MAX"     envDefault:"168h"`
 	SetupLinkTTL   time.Duration `env:"KAZE_SETUP_LINK_TTL"  envDefault:"24h"`
 	AuditRetention time.Duration `env:"KAZE_AUDIT_RETENTION" envDefault:"8760h"`
+	TerminalIdle   time.Duration `env:"KAZE_TERMINAL_IDLE"   envDefault:"30m"`
 	TrustedProxies []string      `env:"KAZE_TRUSTED_PROXIES" envSeparator:","`
 	DevDockerHost  string        `env:"KAZE_DEV_DOCKER_HOST"`
 }
@@ -115,6 +119,7 @@ func Load() (Config, error) {
 		SessionMax:     raw.SessionMax,
 		SetupLinkTTL:   raw.SetupLinkTTL,
 		AuditRetention: raw.AuditRetention,
+		TerminalIdle:   raw.TerminalIdle,
 		DevDockerHost:  strings.TrimSpace(raw.DevDockerHost),
 	}
 
@@ -177,6 +182,10 @@ func (c Config) validate() error {
 
 	if c.AuditRetention < minAuditRetention {
 		return invalid("KAZE_AUDIT_RETENTION must be at least 24h")
+	}
+
+	if c.TerminalIdle < minTerminalIdle {
+		return invalid("KAZE_TERMINAL_IDLE must be at least 1m")
 	}
 
 	return c.validateDevDockerHost()

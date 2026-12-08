@@ -33,6 +33,7 @@ func setEnv(t *testing.T, overrides map[string]string) {
 		"KAZE_SESSION_MAX":     "168h",
 		"KAZE_SETUP_LINK_TTL":  "24h",
 		"KAZE_AUDIT_RETENTION": "8760h",
+		"KAZE_TERMINAL_IDLE":   "30m",
 		"KAZE_TRUSTED_PROXIES": "",
 		"KAZE_LOG_FORMAT":      "json",
 		"KAZE_LOG_LEVEL":       "info",
@@ -67,6 +68,7 @@ func TestLoad(t *testing.T) { //nolint:paralleltest // changes environment varia
 	assert.Equal(t, 7*24*time.Hour, cfg.SessionMax)
 	assert.Equal(t, 24*time.Hour, cfg.SetupLinkTTL)
 	assert.Equal(t, 365*24*time.Hour, cfg.AuditRetention)
+	assert.Equal(t, 30*time.Minute, cfg.TerminalIdle)
 	assert.Equal(t, LogFormatText, cfg.Log.Format)
 	assert.Equal(t, slog.LevelDebug, cfg.Log.Level)
 	assert.Equal(
@@ -131,6 +133,7 @@ func TestLoad_Invalid(t *testing.T) { //nolint:paralleltest // changes environme
 		{name: "zero session idle", overrides: map[string]string{"KAZE_SESSION_IDLE": "0s"}, mentions: "KAZE_SESSION_IDLE"},
 		{name: "zero setup link ttl", overrides: map[string]string{"KAZE_SETUP_LINK_TTL": "0s"}, mentions: "KAZE_SETUP_LINK_TTL"},
 		{name: "audit retention too short", overrides: map[string]string{"KAZE_AUDIT_RETENTION": "1h"}, mentions: "KAZE_AUDIT_RETENTION"},
+		{name: "terminal idle too short", overrides: map[string]string{"KAZE_TERMINAL_IDLE": "5s"}, mentions: "KAZE_TERMINAL_IDLE"},
 		{name: "unknown log format", overrides: map[string]string{"KAZE_LOG_FORMAT": "xml"}, mentions: "KAZE_LOG_FORMAT"},
 		{name: "bad duration", overrides: map[string]string{"KAZE_SESSION_IDLE": "soon"}, mentions: "SessionIdle"},
 		{name: "bad proxy", overrides: map[string]string{"KAZE_TRUSTED_PROXIES": "10.0.0.1,proxy"}, mentions: "KAZE_TRUSTED_PROXIES"},

@@ -400,6 +400,39 @@ func (c *localConnector) Client(context.Context, uuid.UUID) (*client.Client, err
 	return nil, c.err
 }
 
+func TestHub_OpenTerminal_NeedsAnAgent(t *testing.T) {
+	t.Parallel()
+
+	localID := uuid.New()
+	agents := newHub(t, WithLocal(localID, &localConnector{}))
+	size := tunnel.TerminalHeader{Cols: 80, Rows: 24}
+
+	_, err := agents.OpenTerminal(t.Context(), uuid.New(), size)
+	require.ErrorIs(t, err, docker.ErrOffline)
+
+	// The development server is reached without an agent, and only an
+	// agent can start a shell.
+	_, err = agents.OpenTerminal(t.Context(), localID, size)
+	require.ErrorIs(t, err, ErrNoAgent)
+}
+
+func TestHub_OpenTerminal_PassesTheAgentsRefusalOn(t *testing.T) {
+	t.Parallel()
+
+	agents := newHub(t)
+	serverID := uuid.New()
+
+	connect(t.Context(), t, agents, serverID, nil)
+	awaitStatus(t, agents, serverID, StatusOnline)
+
+	// The fake agent serves docker streams only, like an agent from before
+	// the host terminal existed.
+	_, err := agents.OpenTerminal(t.Context(), serverID, tunnel.TerminalHeader{Cols: 80, Rows: 24})
+
+	_, isRefused := errors.AsType[*tunnel.RefusedError](err)
+	require.True(t, isRefused, "got %v", err)
+}
+
 func TestHub_Local(t *testing.T) {
 	t.Parallel()
 

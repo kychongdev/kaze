@@ -16,12 +16,14 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/user"
 	"path"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 	dockerclient "github.com/moby/moby/client"
 	"github.com/pquerna/otp/totp"
 	"github.com/stretchr/testify/require"
@@ -35,6 +37,7 @@ import (
 	"github.com/kychongdev/kaze/internal/hub"
 	"github.com/kychongdev/kaze/internal/identity"
 	"github.com/kychongdev/kaze/internal/secret"
+	"github.com/kychongdev/kaze/internal/terminal"
 	"github.com/kychongdev/kaze/internal/testdb"
 	"github.com/kychongdev/kaze/internal/testdocker"
 )
@@ -142,7 +145,12 @@ func (c *fakeClock) Advance(d time.Duration) {
 // runs inside the test and connects to the API over a WebSocket, so every
 // Docker call of every test goes through the agent tunnel.
 type harness struct {
-	t         *testing.T
+	t *testing.T
+	// api is the server under test, for the few tests that change a
+	// setting of it before they start.
+	api  *Server
+	pool *pgxpool.Pool
+
 	clock     *fakeClock
 	identity  *identity.Service
 	fleet     *fleet.Service
@@ -235,6 +243,7 @@ func newHarness(t *testing.T, options ...harnessOption) *harness {
 			Fleet:    fleetService,
 			Docker:   dockerService,
 			Hub:      agents,
+			Terminal: terminal.New(pool, agents),
 			Logger:   logger,
 		},
 		WithClock(clock.Now),
@@ -267,6 +276,8 @@ func newHarness(t *testing.T, options ...harnessOption) *harness {
 
 	h := &harness{
 		t:         t,
+		api:       server,
+		pool:      pool,
 		clock:     clock,
 		identity:  identityService,
 		fleet:     fleetService,
@@ -312,11 +323,17 @@ func (h *harness) enrollServer(serverName string) agent.Config {
 	enrollment, err := h.fleet.Enroll(h.t.Context(), fleet.EnrollParams{Token: token.Token, AgentVersion: "test"})
 	require.NoError(h.t, err)
 
+	// The agent of a test runs as whoever runs the tests, and only root
+	// can start a shell as somebody else.
+	self, err := user.Current()
+	require.NoError(h.t, err)
+
 	return agent.Config{
 		ServerURL:  h.agentURL,
 		ServerID:   enrollment.Server.ID,
 		Credential: enrollment.Credential,
 		DockerHost: dockerDaemon.Host(),
+		ShellUser:  self.Username,
 	}
 }
 

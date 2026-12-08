@@ -1,0 +1,323 @@
+//go:build integration
+
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/kychongdev/kaze/internal/api/openapi"
+	"github.com/kychongdev/kaze/internal/hub"
+	"github.com/kychongdev/kaze/internal/store"
+	"github.com/kychongdev/kaze/internal/terminal"
+)
+
+// terminalRoute is the host terminal of a server.
+func terminalRoute(serverID uuid.UUID) string {
+	return "/servers/" + serverID.String() + "/terminal"
+}
+
+// sessionsOf returns the terminal session records of a server, newest
+// first.
+func (h *harness) sessionsOf(serverID uuid.UUID) []store.TerminalSession {
+	h.t.Helper()
+
+	// The test's own context may be over when this runs from a clean-up.
+	sessions, err := store.New(h.pool).ListTerminalSessionsOfServer(
+		context.WithoutCancel(h.t.Context()),
+		store.ListTerminalSessionsOfServerParams{ServerID: &serverID, MaxRows: 100},
+	)
+	require.NoError(h.t, err)
+
+	return sessions
+}
+
+// awaitEnded waits until every terminal session of the server is recorded
+// as over, and returns them.
+func (h *harness) awaitEnded(serverID uuid.UUID, count int) []store.TerminalSession {
+	h.t.Helper()
+
+	var sessions []store.TerminalSession
+
+	require.Eventually(h.t, func() bool {
+		sessions = h.sessionsOf(serverID)
+		if len(sessions) != count {
+			return false
+		}
+
+		for _, session := range sessions {
+			if session.EndedAt == nil {
+				return false
+			}
+		}
+
+		return true
+	}, waitFor, waitCheck, "terminal sessions: %+v", sessions)
+
+	return sessions
+}
+
+func TestTerminal_Host(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness(t)
+	who, admin := h.superadmin()
+	route := terminalRoute(h.server.ID)
+
+	conn, status, err := admin.dialExec(route+"?cols=100&rows=30", nil)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusSwitchingProtocols, status)
+
+	// The session is in the audit log and in the record of sessions as soon
+	// as it is open, not only when it ends.
+	opened := h.awaitAudit(admin, "terminal.open", openapi.Ok)
+	assert.Equal(t, "server:"+h.server.ID.String(), opened.Target)
+
+	sessions := h.sessionsOf(h.server.ID)
+	require.Len(t, sessions, 1)
+	assert.Equal(t, "host", sessions[0].Kind)
+	assert.Equal(t, who.email, sessions[0].UserEmail)
+	assert.Equal(t, "local", sessions[0].ServerName)
+	assert.Empty(t, sessions[0].ContainerID)
+	assert.NotNil(t, sessions[0].ClientIp)
+	assert.Nil(t, sessions[0].EndedAt, "the session is still open")
+
+	term := &shellClient{t: t, conn: conn}
+
+	// The terminal echoes what is typed, so the marker is computed by the
+	// shell: "marker-42" can only come from the command having run.
+	term.send("echo marker-$((40+2)); stty size\n")
+	term.readUntil("marker-42")
+	term.readUntil("30 100")
+
+	term.control(`{"type":"resize","cols":132,"rows":43}`)
+	term.send("stty size\n")
+	term.readUntil("43 132")
+
+	// The shell is a real login on the server, not one inside a container.
+	term.send("echo home-is-$HOME-term-is-$TERM\n")
+	term.readUntil("-term-is-xterm-256color")
+	assert.NotContains(t, term.output.String(), "home-is--term", "HOME is set")
+
+	term.send("exit 7\n")
+
+	exit := term.readExit()
+	assert.Equal(t, "exit", exit.Type)
+	require.NotNil(t, exit.Code)
+	assert.Equal(t, 7, *exit.Code)
+	assert.Equal(t, websocket.StatusNormalClosure, term.readClose())
+
+	ended := h.awaitEnded(h.server.ID, 1)
+	assert.False(t, ended[0].EndedAt.Before(ended[0].StartedAt))
+
+	// A message that is not part of the protocol ends the session.
+	conn, _, err = admin.dialExec(route, nil)
+	require.NoError(t, err)
+
+	term = &shellClient{t: t, conn: conn}
+	term.control(`{"type":"resize","cols":0,"rows":43}`)
+	assert.Equal(t, websocket.StatusUnsupportedData, term.readClose())
+
+	h.awaitEnded(h.server.ID, 2)
+}
+
+func TestTerminal_WhoMayOpenIt(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness(t)
+	_, admin := h.superadmin()
+	route := terminalRoute(h.server.ID)
+
+	// Only a WebSocket request from the dashboard itself gets a terminal.
+	assert.Equal(t, "This endpoint needs a WebSocket connection.", admin.get(route).problem(http.StatusUpgradeRequired))
+
+	_, status, err := admin.dialExec(route, http.Header{"Origin": []string{"https://evil.example"}})
+	require.Error(t, err)
+	require.Equal(t, http.StatusForbidden, status)
+
+	_, status, err = h.newClient().dialExec(route, nil)
+	require.Error(t, err)
+	require.Equal(t, http.StatusUnauthorized, status)
+
+	// A shell in a container is not a shell on the server: each has its own
+	// permission.
+	_, operator := h.member(admin, "operator@example.com", "server.view", "container.exec")
+
+	_, status, err = operator.dialExec(route, nil)
+	require.Error(t, err)
+	require.Equal(t, http.StatusForbidden, status)
+
+	_, trusted := h.member(admin, "trusted@example.com", "terminal.open")
+
+	conn, status, err := trusted.dialExec(route, nil)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusSwitchingProtocols, status)
+	require.NoError(t, conn.Close(websocket.StatusNormalClosure, ""))
+
+	// Nobody got a shell without it being written down, and nothing is
+	// written down for those who got none.
+	sessions := h.awaitEnded(h.server.ID, 1)
+	assert.Equal(t, "trusted@example.com", sessions[0].UserEmail)
+
+	assert.NotEmpty(t, h.auditEntries(admin, "terminal.open"))
+	h.awaitAudit(admin, "terminal.open", openapi.Denied)
+}
+
+func TestTerminal_ServerThatCannotOpenOne(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness(t)
+	_, admin := h.superadmin()
+
+	// The owner of a server can turn its terminal off in the agent's own
+	// config. Kaze cannot turn it back on.
+	closedConfig := h.enrollServer("closed")
+	closedConfig.NoTerminal = true
+
+	stop := h.startAgent(closedConfig)
+	defer stop()
+
+	h.awaitStatus(closedConfig.ServerID, hub.StatusOnline)
+
+	_, status, err := admin.dialExec(terminalRoute(closedConfig.ServerID), nil)
+	require.Error(t, err)
+	require.Equal(t, http.StatusConflict, status)
+
+	// A server whose agent is not connected.
+	offline := h.enrollServer("offline")
+
+	_, status, err = admin.dialExec(terminalRoute(offline.ServerID), nil)
+	require.Error(t, err)
+	require.Equal(t, http.StatusServiceUnavailable, status)
+
+	_, status, err = admin.dialExec("/servers/"+uuid.NewString()+"/terminal", nil)
+	require.Error(t, err)
+	require.Equal(t, http.StatusNotFound, status)
+
+	assert.Empty(t, h.sessionsOf(closedConfig.ServerID))
+	assert.Empty(t, h.sessionsOf(offline.ServerID))
+
+	failed := h.awaitAudit(admin, "terminal.open", openapi.Error)
+	assert.NotEmpty(t, failed.Target)
+}
+
+func TestTerminal_ClosesWhenIdle(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness(t)
+	// Set before any terminal is open, so nothing reads it meanwhile.
+	h.api.terminalIdle = 2 * time.Second
+
+	_, admin := h.superadmin()
+
+	conn, _, err := admin.dialExec(terminalRoute(h.server.ID), nil)
+	require.NoError(t, err)
+
+	term := &shellClient{t: t, conn: conn}
+
+	// What the shell prints does not keep the terminal open: only what the
+	// user sends does.
+	term.send("while :; do echo still-printing; sleep 0.2; done\n")
+	term.readUntil("still-printing")
+
+	started := time.Now()
+	message := term.readExit()
+
+	assert.Equal(t, execMessageIdle, message.Type)
+	assert.Nil(t, message.Code)
+	assert.Equal(t, websocket.StatusNormalClosure, term.readClose())
+	assert.Less(t, time.Since(started), waitFor)
+
+	h.awaitEnded(h.server.ID, 1)
+}
+
+func TestTerminal_InputKeepsItOpen(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness(t)
+	h.api.terminalIdle = 2 * time.Second
+
+	_, admin := h.superadmin()
+
+	conn, _, err := admin.dialExec(terminalRoute(h.server.ID), nil)
+	require.NoError(t, err)
+
+	term := &shellClient{t: t, conn: conn}
+
+	// Typing every second for longer than the limit.
+	for round := range 4 {
+		time.Sleep(time.Second)
+		term.send("echo round-" + string(rune('a'+round)) + "-done\n")
+	}
+
+	term.readUntil("round-d-done")
+	term.send("exit\n")
+
+	exit := term.readExit()
+	assert.Equal(t, execMessageExit, exit.Type)
+}
+
+func TestDocker_ExecIsRecordedAsASession(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness(t)
+	who, admin := h.superadmin()
+	name := h.runContainer(admin, nil)
+
+	conn, _, err := admin.dialExec(h.dockerRoute("/containers/"+name+"/exec"), nil)
+	require.NoError(t, err)
+
+	term := &shellClient{t: t, conn: conn}
+	term.send("exit\n")
+	term.readExit()
+
+	sessions := h.awaitEnded(h.server.ID, 1)
+	assert.Equal(t, "exec", sessions[0].Kind)
+	assert.Equal(t, name, sessions[0].ContainerID)
+	assert.Equal(t, who.email, sessions[0].UserEmail)
+
+	raw, err := json.Marshal(sessions[0])
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), "exit", "what was typed is not part of the record")
+}
+
+func TestTerminal_RecordOutlivesTheUserAndARestart(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness(t)
+	_, admin := h.superadmin()
+	who, trusted := h.member(admin, "leaver@example.com", "terminal.open")
+
+	conn, _, err := trusted.dialExec(terminalRoute(h.server.ID), nil)
+	require.NoError(t, err)
+
+	// Kaze stops while the shell is open: the connection is simply gone
+	// and nothing ends the record. The next start does.
+	require.Len(t, h.sessionsOf(h.server.ID), 1)
+
+	ended, err := terminal.New(h.pool, h.hub).EndOpen(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), ended)
+
+	require.NoError(t, conn.Close(websocket.StatusNormalClosure, ""))
+
+	sessions := h.awaitEnded(h.server.ID, 1)
+	firstEnd := *sessions[0].EndedAt
+
+	// The record still says who it was after the account is deleted.
+	admin.delete("/users/" + who.id.String()).expect(http.StatusNoContent)
+
+	sessions = h.sessionsOf(h.server.ID)
+	require.Len(t, sessions, 1)
+	assert.Nil(t, sessions[0].UserID)
+	assert.Equal(t, "leaver@example.com", sessions[0].UserEmail)
+	assert.Equal(t, firstEnd, *sessions[0].EndedAt, "an ended session is not ended again")
+}
