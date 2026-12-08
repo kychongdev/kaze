@@ -138,7 +138,12 @@ export function ServerMetricsPage({
               </p>
             }
           >
-            <MetricsCharts serverId={serverId} range={range} />
+            <MetricsCharts
+              serverId={serverId}
+              range={range}
+              isOnline={server.data.status === "online"}
+              clockAheadSeconds={server.data.clock_ahead_seconds}
+            />
           </Suspense>
         </>
       )}

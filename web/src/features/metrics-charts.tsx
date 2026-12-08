@@ -11,6 +11,7 @@ import {
 
 import { api, unwrap } from "@/api/client"
 import { LoadError } from "@/components/states"
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import {
   ChartContainer,
   ChartTooltip,
@@ -27,8 +28,12 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { readEventStream } from "@/lib/event-stream"
+import { dateTime } from "@/lib/format"
 import {
+  FRESH_MS,
   RANGE_SPAN,
+  liveAxis,
+  spanWords,
   formatBytes,
   formatPercent,
   formatRate,
@@ -42,6 +47,9 @@ import {
   type MetricsView,
 } from "@/lib/metrics"
 
+/** Samples that arrive this soon after the stream opened are its backlog. */
+const BACKLOG_MS = 1_500
+
 /** How often a history range is asked for again while it is shown. */
 const HISTORY_REFRESH_MS = 60_000
 
@@ -52,25 +60,62 @@ const HISTORY_REFRESH_MS = 60_000
 export function MetricsCharts({
   serverId,
   range,
+  isOnline,
+  clockAheadSeconds,
 }: {
   serverId: string
   range: MetricsRange
+  /** Whether the server's agent is connected right now. */
+  isOnline: boolean
+  /** Set when Kaze skips the server's samples because its clock is off. */
+  clockAheadSeconds?: number
 }) {
-  return range === "live" ? (
-    <LiveMetrics serverId={serverId} />
-  ) : (
-    <HistoryMetrics serverId={serverId} range={range} />
+  return (
+    <div className="grid gap-6">
+      {clockAheadSeconds !== undefined ? (
+        <Alert>
+          <AlertTitle>This server's clock is wrong</AlertTitle>
+          <AlertDescription>
+            It is {spanWords(clockAheadSeconds * 1000)}{" "}
+            {clockAheadSeconds > 0 ? "ahead of" : "behind"} Kaze's clock, so
+            Kaze does not use what it measures: the points would land in the
+            wrong place. Set the server's clock right, for example with NTP, and
+            the metrics come back by themselves.
+          </AlertDescription>
+        </Alert>
+      ) : null}
+      {range === "live" ? (
+        <LiveMetrics
+          serverId={serverId}
+          isOnline={isOnline}
+          hasWrongClock={clockAheadSeconds !== undefined}
+        />
+      ) : (
+        <HistoryMetrics serverId={serverId} range={range} />
+      )}
+    </div>
   )
 }
 
-function LiveMetrics({ serverId }: { serverId: string }) {
+function LiveMetrics({
+  serverId,
+  isOnline,
+  hasWrongClock,
+}: {
+  serverId: string
+  isOnline: boolean
+  hasWrongClock: boolean
+}) {
   const [samples, setSamples] = useState<MetricsSample[]>([])
+  // When the newest sample arrived, by this browser's clock.
+  const [receivedAt, setReceivedAt] = useState(0)
   const [failure, setFailure] = useState<unknown>(null)
   const [attempt, setAttempt] = useState(0)
   const [now, setNow] = useState(() => Date.now())
 
   useEffect(() => {
     const controller = new AbortController()
+    const openedAt = Date.now()
 
     readEventStream(
       `/servers/${serverId}/metrics/live`,
@@ -80,11 +125,44 @@ function LiveMetrics({ serverId }: { serverId: string }) {
           return
         }
 
-        const sample = JSON.parse(message.data) as MetricsSample
+        let sample: MetricsSample
+
+        try {
+          sample = JSON.parse(message.data) as MetricsSample
+        } catch {
+          // One message that is not a sample is skipped, not the stream.
+          return
+        }
+
+        // The stream starts with what Kaze still holds of the last
+        // minutes, all at once. Those samples did not arrive just now: a
+        // server that went quiet five minutes ago must not look as if it
+        // had just sent something. They count as arrived when they were
+        // taken.
+        const arrivedAt = Date.now()
+        const isBacklog = arrivedAt - openedAt < BACKLOG_MS
 
         setSamples((before) => addLive(before, sample))
+        setReceivedAt(
+          isBacklog ? Math.min(arrivedAt, Date.parse(sample.at)) : arrivedAt
+        )
+        setNow(arrivedAt)
       }
-    ).catch((error: unknown) => setFailure(error))
+    )
+      .then(() => {
+        // The stream ended without an error: Kaze closed it, most likely
+        // because it restarted. Without this the charts would just stop.
+        if (!controller.signal.aborted) {
+          setFailure(
+            new Error("Kaze closed the live view. It may have restarted.")
+          )
+        }
+      })
+      .catch((error: unknown) => {
+        if (!controller.signal.aborted) {
+          setFailure(error)
+        }
+      })
 
     return () => controller.abort()
   }, [serverId, attempt])
@@ -112,19 +190,53 @@ function LiveMetrics({ serverId }: { serverId: string }) {
   }
 
   if (samples.length === 0) {
+    // The alert above already says why nothing arrives.
+    if (hasWrongClock) {
+      return null
+    }
+
+    if (!isOnline) {
+      return (
+        <p className="text-sm text-muted-foreground">
+          The server is offline, so there is nothing live to show. Pick a range
+          above to see what it measured before.
+        </p>
+      )
+    }
+
     return (
       <p
         className="flex items-center gap-2 text-sm text-muted-foreground"
         role="status"
       >
         <Spinner /> Waiting for the server's agent. It sends what it measures
-        every 5 seconds.
+        every 5 seconds. An agent older than Kaze's metrics sends none until it
+        is upgraded.
       </p>
     )
   }
 
+  const newestAt = Date.parse(samples[samples.length - 1].at)
+  const axis = liveAxis(now, newestAt, receivedAt)
+  const quietFor = now - receivedAt
+
   return (
-    <MetricsBody view={view} from={now - RANGE_SPAN.live} to={now} isLive />
+    <MetricsBody
+      view={view}
+      from={axis.to - RANGE_SPAN.live}
+      to={axis.to}
+      isLive
+      asOf={
+        quietFor > FRESH_MS
+          ? `Nothing new for ${spanWords(quietFor)}. The figures are the last ones the server sent.`
+          : undefined
+      }
+      note={
+        axis.behindMs === null
+          ? undefined
+          : `The server's clock is about ${spanWords(axis.behindMs)} behind this browser's. The times on the charts are the server's.`
+      }
+    />
   )
 }
 
@@ -170,7 +282,12 @@ function HistoryMetrics({
     )
   }
 
-  if (view === null || history.data === undefined) {
+  // While a new range is on its way the old one is still in hand. Showing
+  // it under the new range's name, or calling the new range empty before
+  // its answer is there, would both be wrong.
+  const isWaiting = history.isPlaceholderData
+
+  if (view === null || history.data === undefined || isWaiting) {
     return (
       <div className="grid gap-6" role="status">
         <span className="sr-only">Loading the metrics</span>
@@ -196,6 +313,11 @@ function HistoryMetrics({
       view={view}
       from={Date.parse(history.data.from)}
       to={Date.parse(history.data.to)}
+      asOf={
+        view.latest
+          ? `The figures are the newest in this range, from ${dateTime(view.latest.at)}.`
+          : undefined
+      }
       note={
         history.data.resolution === "raw"
           ? undefined
@@ -220,12 +342,15 @@ function MetricsBody({
   from,
   to,
   isLive = false,
+  asOf,
   note,
 }: {
   view: MetricsView
   from: number
   to: number
   isLive?: boolean
+  /** Says how old the figures are, when they are not from right now. */
+  asOf?: string
   note?: string
 }) {
   const latest = view.latest
@@ -259,8 +384,11 @@ function MetricsBody({
         </dl>
       ) : null}
 
-      {note ? (
-        <p className="-mt-4 text-sm text-muted-foreground">{note}</p>
+      {asOf || note ? (
+        <div className="-mt-4 grid gap-1 text-sm text-muted-foreground">
+          {asOf ? <p role="status">{asOf}</p> : null}
+          {note ? <p>{note}</p> : null}
+        </div>
       ) : null}
 
       <ChartSection
@@ -268,6 +396,7 @@ function MetricsBody({
         description="The share of all cores that was busy."
       >
         <TimeChart
+          name="CPU use"
           view={view}
           from={from}
           to={to}
@@ -299,6 +428,7 @@ function MetricsBody({
         description="What programs hold. Caches the system can give back do not count."
       >
         <TimeChart
+          name="Memory use"
           view={view}
           from={from}
           to={to}
@@ -338,6 +468,7 @@ function MetricsBody({
       >
         {hasTraffic ? (
           <TimeChart
+            name="Network traffic"
             view={view}
             from={from}
             to={to}
@@ -351,7 +482,13 @@ function MetricsBody({
                 label: "Received",
                 color: "var(--series-1)",
               },
-              { key: "tx" as const, label: "Sent", color: "var(--series-2)" },
+              {
+                key: "tx" as const,
+                label: "Sent",
+                color: "var(--series-2)",
+                // Told apart from "Received" without colour.
+                dash: "7 3",
+              },
             ]}
           />
         ) : (
@@ -389,7 +526,7 @@ function Figure({
       <dt className="text-xs font-medium tracking-wider text-muted-foreground uppercase">
         {label}
       </dt>
-      <dd className="font-heading text-lg font-semibold whitespace-pre tabular-nums">
+      <dd className="font-heading text-base font-semibold whitespace-pre-wrap tabular-nums @xl/page:text-lg">
         {value}
       </dd>
       {hint ? <dd className="text-xs text-muted-foreground">{hint}</dd> : null}
@@ -423,7 +560,10 @@ type Series = {
   key: "cpu" | "cpuMax" | "memUsed" | "memUsedMax" | "memTotal" | "rx" | "tx"
   label: string
   color: string
+  /** A thin dashed line: a highest value or a limit, not the main line. */
   isDashed?: boolean
+  /** A dash pattern for a main line that must differ from another one. */
+  dash?: string
 }
 
 function TimeChart({
@@ -435,7 +575,10 @@ function TimeChart({
   domain,
   series,
   hasByteTicks = false,
+  name,
 }: {
+  /** What the chart shows, for those who cannot see it. */
+  name: string
   view: MetricsView
   from: number
   to: number
@@ -462,7 +605,9 @@ function TimeChart({
     : undefined
 
   return (
-    <figure>
+    <figure
+      aria-label={`${name} over time. The newest values are below the chart.`}
+    >
       <ChartContainer config={config} className="aspect-auto h-48 w-full">
         <LineChart
           data={view.points}
@@ -507,7 +652,7 @@ function TimeChart({
               type="linear"
               stroke={item.color}
               strokeWidth={item.isDashed ? 1 : 2}
-              strokeDasharray={item.isDashed ? "4 3" : undefined}
+              strokeDasharray={item.isDashed ? "4 3" : item.dash}
               dot={false}
               activeDot={item.isDashed ? false : { r: 4 }}
               connectNulls={false}
@@ -527,7 +672,7 @@ function TimeChart({
                 y2="2"
                 stroke={item.color}
                 strokeWidth={item.isDashed ? 1.5 : 2.5}
-                strokeDasharray={item.isDashed ? "4 3" : undefined}
+                strokeDasharray={item.isDashed ? "4 3" : item.dash}
               />
             </svg>
             {item.label}

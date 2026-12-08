@@ -6,7 +6,9 @@ import {
   formatBytes,
   formatRate,
   keepLive,
+  liveAxis,
   share,
+  spanWords,
   viewOfHistory,
   viewOfSamples,
   withGaps,
@@ -224,5 +226,52 @@ describe("share", () => {
   it("is a percentage, and 0 without a total", () => {
     expect(share(25, 100)).toBe(25)
     expect(share(5, 0)).toBe(0)
+  })
+})
+
+describe("liveAxis", () => {
+  const now = Date.parse("2026-12-08T10:00:00Z")
+
+  it("ends at the browser's clock for a server in step", () => {
+    expect(liveAxis(now, now - 3_000, now - 1_000)).toEqual({
+      to: now,
+      behindMs: null,
+    })
+  })
+
+  it("keeps a sample that is ahead of the browser's clock on the chart", () => {
+    expect(liveAxis(now, now + 4_000, now)).toEqual({
+      to: now + 4_000,
+      behindMs: null,
+    })
+  })
+
+  it("follows a server whose clock is minutes behind", () => {
+    const newest = now - 11 * 60_000
+
+    expect(liveAxis(now, newest, now - 2_000)).toEqual({
+      to: newest,
+      behindMs: 11 * 60_000,
+    })
+  })
+
+  it("shows the gap of a server that stopped sending", () => {
+    const newest = now - 5 * 60_000
+
+    // Its last sample arrived five minutes ago, in step with its time.
+    expect(liveAxis(now, newest, newest)).toEqual({ to: now, behindMs: null })
+  })
+})
+
+describe("spanWords", () => {
+  it.each([
+    [1_000, "1 second"],
+    [40_000, "40 seconds"],
+    [11 * 60_000, "11 minutes"],
+    [-11 * 60_000, "11 minutes"],
+    [60 * 60_000, "60 minutes"],
+    [3 * 3_600_000, "3 hours"],
+  ])("says %d ms as %s", (ms, words) => {
+    expect(spanWords(ms)).toBe(words)
   })
 })

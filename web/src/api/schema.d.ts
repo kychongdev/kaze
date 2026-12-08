@@ -1578,6 +1578,12 @@ export interface components {
             is_kaze_host: boolean;
             /** Format: date-time */
             last_seen_at?: string;
+            /**
+             * @description Set when the server's clock is so far from Kaze's that its
+             *     metrics are not used: how many seconds it is ahead, negative
+             *     when it is behind. Left out when the clock is fine.
+             */
+            clock_ahead_seconds?: number;
             /** Format: date-time */
             created_at: string;
         };

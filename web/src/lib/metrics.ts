@@ -264,6 +264,50 @@ export function keepLive(
   return samples.filter((sample) => Date.parse(sample.at) >= oldest)
 }
 
+/** A live sample counts as fresh for this long after it arrived. */
+export const FRESH_MS = 20_000
+/** A clock this far behind is said to be behind, not just late. */
+const CLOCK_BEHIND_MS = 60_000
+
+/**
+ * Where the live time axis ends. The points carry the server's clock and
+ * "now" is the browser's, and the two differ.
+ *
+ * - A sample newer than the browser's clock must not fall off the right.
+ * - A server whose clock is minutes behind still sends fresh samples; its
+ *   points would all lie left of the window and leave it empty. The axis
+ *   then follows the server's clock, and `behindMs` says by how much.
+ * - A server that stopped sending keeps the axis on the browser's clock, so
+ *   the gap since its last sample shows.
+ */
+export function liveAxis(
+  now: number,
+  newestAt: number,
+  receivedAt: number
+): { to: number; behindMs: number | null } {
+  const isFresh = now - receivedAt <= FRESH_MS
+  const behind = now - newestAt
+
+  if (isFresh && behind > CLOCK_BEHIND_MS) {
+    return { to: newestAt, behindMs: behind }
+  }
+
+  return { to: Math.max(now, newestAt), behindMs: null }
+}
+
+/** "3 minutes", "1 hour", "40 seconds": a length of time in plain words. */
+export function spanWords(ms: number): string {
+  const seconds = Math.round(Math.abs(ms) / 1000)
+  const [count, unit] =
+    seconds < 90
+      ? [seconds, "second"]
+      : seconds < 5400
+        ? [Math.round(seconds / 60), "minute"]
+        : [Math.round(seconds / 3600), "hour"]
+
+  return `${count} ${unit}${count === 1 ? "" : "s"}`
+}
+
 const UNITS = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"]
 
 /**

@@ -32,10 +32,11 @@
   --chart-5: oklch(0.453 0.124 130.933);
   /* The series of the metrics charts. Not the green chart tokens above:
        green means "online" and nothing else. Blue then orange, checked
-       for colour blindness and contrast on this theme's surface. Orange
-       is under 3:1 here, so every chart names its series in words. */
+       for colour blindness and contrast on this theme's surface: both
+       are above 3:1 on white. A chart with both also draws the second as
+       a dashed line, so the two differ without colour. */
   --series-1: #257de0;
-  --series-2: #f47230;
+  --series-2: #dc5c1a;
   --radius: 0.625rem;
   /* The green of the logo and of "online": dark enough to be seen on white. */
   --brand: oklch(0.56 0.17 131.6);
