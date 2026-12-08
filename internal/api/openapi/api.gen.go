@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"path"
@@ -43,6 +44,48 @@ func (e AuditEntryResult) Valid() bool {
 	}
 }
 
+// Defines values for DiskUsageKind.
+const (
+	BuildCache DiskUsageKind = "build_cache"
+	Containers DiskUsageKind = "containers"
+	Images     DiskUsageKind = "images"
+	Volumes    DiskUsageKind = "volumes"
+)
+
+// Valid indicates whether the value is a known member of the DiskUsageKind enum.
+func (e DiskUsageKind) Valid() bool {
+	switch e {
+	case BuildCache:
+		return true
+	case Containers:
+		return true
+	case Images:
+		return true
+	case Volumes:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for LogLineStream.
+const (
+	Stderr LogLineStream = "stderr"
+	Stdout LogLineStream = "stdout"
+)
+
+// Valid indicates whether the value is a known member of the LogLineStream enum.
+func (e LogLineStream) Valid() bool {
+	switch e {
+	case Stderr:
+		return true
+	case Stdout:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for LoginResultNext.
 const (
 	Totp LoginResultNext = "totp"
@@ -52,6 +95,69 @@ const (
 func (e LoginResultNext) Valid() bool {
 	switch e {
 	case Totp:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for MountType.
+const (
+	MountTypeBind   MountType = "bind"
+	MountTypeVolume MountType = "volume"
+)
+
+// Valid indicates whether the value is a known member of the MountType enum.
+func (e MountType) Valid() bool {
+	switch e {
+	case MountTypeBind:
+		return true
+	case MountTypeVolume:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PortProtocol.
+const (
+	Sctp PortProtocol = "sctp"
+	Tcp  PortProtocol = "tcp"
+	Udp  PortProtocol = "udp"
+)
+
+// Valid indicates whether the value is a known member of the PortProtocol enum.
+func (e PortProtocol) Valid() bool {
+	switch e {
+	case Sctp:
+		return true
+	case Tcp:
+		return true
+	case Udp:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RestartPolicyName.
+const (
+	Always        RestartPolicyName = "always"
+	No            RestartPolicyName = "no"
+	OnFailure     RestartPolicyName = "on-failure"
+	UnlessStopped RestartPolicyName = "unless-stopped"
+)
+
+// Valid indicates whether the value is a known member of the RestartPolicyName enum.
+func (e RestartPolicyName) Valid() bool {
+	switch e {
+	case Always:
+		return true
+	case No:
+		return true
+	case OnFailure:
+		return true
+	case UnlessStopped:
 		return true
 	default:
 		return false
@@ -94,10 +200,108 @@ type CompleteSetupRequest struct {
 	TotpCode string `json:"totp_code"`
 }
 
+// Container defines model for Container.
+type Container struct {
+	Command   string            `json:"command"`
+	CreatedAt time.Time         `json:"created_at"`
+	Id        string            `json:"id"`
+	Image     string            `json:"image"`
+	ImageId   string            `json:"image_id"`
+	Labels    map[string]string `json:"labels"`
+	Name      string            `json:"name"`
+	Ports     []Port            `json:"ports"`
+
+	// Project The Compose project the container belongs to; empty if none.
+	Project string `json:"project"`
+
+	// State Docker's state word, such as running or exited.
+	State string `json:"state"`
+
+	// Status Docker's sentence, such as "Up 2 hours".
+	Status string `json:"status"`
+}
+
+// ContainerCreated defines model for ContainerCreated.
+type ContainerCreated struct {
+	Id string `json:"id"`
+
+	// Warnings Things worth a second look, such as a port open to the internet.
+	Warnings []string `json:"warnings"`
+}
+
+// ContainerEdit defines model for ContainerEdit.
+type ContainerEdit struct {
+	// Env The complete new list, entries of the form KEY=VALUE.
+	Env   *[]string `json:"env,omitempty"`
+	Image *string   `json:"image,omitempty"`
+
+	// Mounts The complete new list of mounts.
+	Mounts *[]Mount `json:"mounts,omitempty"`
+
+	// Ports The complete new list of published ports.
+	Ports         *[]Port        `json:"ports,omitempty"`
+	RestartPolicy *RestartPolicy `json:"restart_policy,omitempty"`
+}
+
+// ContainerSpec defines model for ContainerSpec.
+type ContainerSpec struct {
+	Command    *[]string `json:"command,omitempty"`
+	Entrypoint *[]string `json:"entrypoint,omitempty"`
+
+	// Env Entries of the form KEY=VALUE.
+	Env    *[]string          `json:"env,omitempty"`
+	Image  string             `json:"image"`
+	Labels *map[string]string `json:"labels,omitempty"`
+	Mounts *[]Mount           `json:"mounts,omitempty"`
+	Name   *string            `json:"name,omitempty"`
+
+	// Network The network to join. Leave out for Docker's default bridge.
+	Network *string `json:"network,omitempty"`
+
+	// Ports Ports to publish on the server.
+	Ports         *[]Port        `json:"ports,omitempty"`
+	RestartPolicy *RestartPolicy `json:"restart_policy,omitempty"`
+	Start         *bool          `json:"start,omitempty"`
+}
+
+// ContainerStats defines model for ContainerStats.
+type ContainerStats struct {
+	At         time.Time `json:"at"`
+	BlockRead  int64     `json:"block_read"`
+	BlockWrite int64     `json:"block_write"`
+
+	// CpuPercent 100 means one fully used CPU core.
+	CpuPercent  float32 `json:"cpu_percent"`
+	MemoryLimit int64   `json:"memory_limit"`
+	MemoryUsed  int64   `json:"memory_used"`
+	NetworkRx   int64   `json:"network_rx"`
+	NetworkTx   int64   `json:"network_tx"`
+	Processes   int64   `json:"processes"`
+}
+
 // CreateGroupRequest defines model for CreateGroupRequest.
 type CreateGroupRequest struct {
 	Description *string `json:"description,omitempty"`
 	Name        string  `json:"name"`
+}
+
+// CreateNetworkRequest defines model for CreateNetworkRequest.
+type CreateNetworkRequest struct {
+	Driver   *string            `json:"driver,omitempty"`
+	Internal *bool              `json:"internal,omitempty"`
+	Labels   *map[string]string `json:"labels,omitempty"`
+	Name     string             `json:"name"`
+
+	// Subnet An address range in CIDR form, such as 172.30.0.0/24.
+	Subnet *string `json:"subnet,omitempty"`
+}
+
+// CreateRegistryRequest defines model for CreateRegistryRequest.
+type CreateRegistryRequest struct {
+	Host     string `json:"host"`
+	Name     string `json:"name"`
+	Password string `json:"password"`
+	Username string `json:"username"`
 }
 
 // CreateRoleRequest defines model for CreateRoleRequest.
@@ -114,10 +318,42 @@ type CreateUserRequest struct {
 	Name         string              `json:"name"`
 }
 
+// CreateVolumeRequest defines model for CreateVolumeRequest.
+type CreateVolumeRequest struct {
+	Driver *string            `json:"driver,omitempty"`
+	Labels *map[string]string `json:"labels,omitempty"`
+	Name   string             `json:"name"`
+}
+
 // CreatedUser defines model for CreatedUser.
 type CreatedUser struct {
 	SetupLink SetupLink `json:"setup_link"`
 	User      User      `json:"user"`
+}
+
+// DiskUsage defines model for DiskUsage.
+type DiskUsage struct {
+	Active int64         `json:"active"`
+	Kind   DiskUsageKind `json:"kind"`
+
+	// Reclaimable Bytes a prune would free.
+	Reclaimable int64 `json:"reclaimable"`
+
+	// Size Bytes.
+	Size  int64 `json:"size"`
+	Total int64 `json:"total"`
+}
+
+// DiskUsageKind defines model for DiskUsage.Kind.
+type DiskUsageKind string
+
+// DockerEvent defines model for DockerEvent.
+type DockerEvent struct {
+	Action     string            `json:"action"`
+	At         time.Time         `json:"at"`
+	Attributes map[string]string `json:"attributes"`
+	Id         string            `json:"id"`
+	Type       string            `json:"type"`
 }
 
 // EffectiveAccess defines model for EffectiveAccess.
@@ -145,6 +381,27 @@ type GroupPermissions struct {
 	Permissions []string           `json:"permissions"`
 }
 
+// Image defines model for Image.
+type Image struct {
+	// Containers How many containers use the image; -1 when Docker did not count.
+	Containers int64             `json:"containers"`
+	CreatedAt  time.Time         `json:"created_at"`
+	Digests    []string          `json:"digests"`
+	Id         string            `json:"id"`
+	Labels     map[string]string `json:"labels"`
+	Size       int64             `json:"size"`
+	Tags       []string          `json:"tags"`
+}
+
+// LogLine defines model for LogLine.
+type LogLine struct {
+	Stream LogLineStream `json:"stream"`
+	Text   string        `json:"text"`
+}
+
+// LogLineStream defines model for LogLine.Stream.
+type LogLineStream string
+
 // LoginRequest defines model for LoginRequest.
 type LoginRequest struct {
 	Email    openapi_types.Email `json:"email"`
@@ -165,6 +422,49 @@ type Me struct {
 	User   User            `json:"user"`
 }
 
+// Mount defines model for Mount.
+type Mount struct {
+	ReadOnly *bool `json:"read_only,omitempty"`
+
+	// Source The volume name, or the path on the server for a bind mount.
+	Source string `json:"source"`
+
+	// Target The path inside the container.
+	Target string    `json:"target"`
+	Type   MountType `json:"type"`
+}
+
+// MountType defines model for Mount.Type.
+type MountType string
+
+// Network defines model for Network.
+type Network struct {
+	CreatedAt time.Time         `json:"created_at"`
+	Driver    string            `json:"driver"`
+	Id        string            `json:"id"`
+	Internal  bool              `json:"internal"`
+	Labels    map[string]string `json:"labels"`
+	Name      string            `json:"name"`
+	Scope     string            `json:"scope"`
+	Subnets   []string          `json:"subnets"`
+}
+
+// NetworkConnectRequest defines model for NetworkConnectRequest.
+type NetworkConnectRequest struct {
+	Container string `json:"container"`
+}
+
+// NetworkCreated defines model for NetworkCreated.
+type NetworkCreated struct {
+	Id string `json:"id"`
+}
+
+// NetworkDisconnectRequest defines model for NetworkDisconnectRequest.
+type NetworkDisconnectRequest struct {
+	Container string `json:"container"`
+	Force     *bool  `json:"force,omitempty"`
+}
+
 // Permission defines model for Permission.
 type Permission struct {
 	Area        string `json:"area"`
@@ -179,6 +479,21 @@ type PermissionGrant struct {
 	Permission string              `json:"permission"`
 }
 
+// Port defines model for Port.
+type Port struct {
+	ContainerPort int `json:"container_port"`
+
+	// HostIp The server address the port is bound to. Empty or left out means every address.
+	HostIp *string `json:"host_ip,omitempty"`
+
+	// HostPort 0 or left out means not published (in a list), or "pick a free port" (when creating).
+	HostPort *int         `json:"host_port,omitempty"`
+	Protocol PortProtocol `json:"protocol"`
+}
+
+// PortProtocol defines model for Port.Protocol.
+type PortProtocol string
+
 // Problem defines model for Problem.
 type Problem struct {
 	Detail *string `json:"detail,omitempty"`
@@ -186,6 +501,116 @@ type Problem struct {
 	Title  string  `json:"title"`
 	Type   *string `json:"type,omitempty"`
 }
+
+// Processes defines model for Processes.
+type Processes struct {
+	Rows   [][]string `json:"rows"`
+	Titles []string   `json:"titles"`
+}
+
+// PruneImagesRequest defines model for PruneImagesRequest.
+type PruneImagesRequest struct {
+	// All Also remove unused images that have a name. By default only nameless images go.
+	All *bool `json:"all,omitempty"`
+}
+
+// PruneReport defines model for PruneReport.
+type PruneReport struct {
+	Containers int `json:"containers"`
+	Images     int `json:"images"`
+	Networks   int `json:"networks"`
+
+	// SpaceReclaimed Bytes.
+	SpaceReclaimed int64 `json:"space_reclaimed"`
+	Volumes        int   `json:"volumes"`
+}
+
+// PruneRequest defines model for PruneRequest.
+type PruneRequest struct {
+	// AllImages With `images`, also remove unused images that have a name.
+	AllImages  *bool `json:"all_images,omitempty"`
+	BuildCache *bool `json:"build_cache,omitempty"`
+
+	// Containers Remove stopped containers.
+	Containers *bool `json:"containers,omitempty"`
+
+	// Images Remove images no container uses.
+	Images   *bool `json:"images,omitempty"`
+	Networks *bool `json:"networks,omitempty"`
+
+	// Volumes Remove volumes no container uses, and the data in them.
+	Volumes *bool `json:"volumes,omitempty"`
+}
+
+// PublishedPort defines model for PublishedPort.
+type PublishedPort struct {
+	ContainerId   string `json:"container_id"`
+	ContainerName string `json:"container_name"`
+	ContainerPort int    `json:"container_port"`
+	HostIp        string `json:"host_ip"`
+	HostPort      int    `json:"host_port"`
+	Protocol      string `json:"protocol"`
+
+	// Public True when other machines can reach the port, not only the server itself.
+	Public     bool               `json:"public"`
+	ServerId   openapi_types.UUID `json:"server_id"`
+	ServerName string             `json:"server_name"`
+}
+
+// PublishedPorts defines model for PublishedPorts.
+type PublishedPorts struct {
+	Ports []PublishedPort `json:"ports"`
+
+	// Unreachable Servers that did not answer; their ports are not in the list.
+	Unreachable []openapi_types.UUID `json:"unreachable"`
+}
+
+// PullImageRequest defines model for PullImageRequest.
+type PullImageRequest struct {
+	// Image The image name, such as nginx:1.27 or ghcr.io/org/app:v2.
+	Image string `json:"image"`
+}
+
+// PullProgress defines model for PullProgress.
+type PullProgress struct {
+	Current int64  `json:"current"`
+	Layer   string `json:"layer"`
+	Status  string `json:"status"`
+	Total   int64  `json:"total"`
+}
+
+// Registry defines model for Registry.
+type Registry struct {
+	GroupId openapi_types.UUID `json:"group_id"`
+
+	// Host The registry's host as it appears in image names, such as ghcr.io.
+	Host      string             `json:"host"`
+	Id        openapi_types.UUID `json:"id"`
+	Name      string             `json:"name"`
+	UpdatedAt time.Time          `json:"updated_at"`
+	Username  string             `json:"username"`
+}
+
+// RemovedImage defines model for RemovedImage.
+type RemovedImage struct {
+	Deleted  *string `json:"deleted,omitempty"`
+	Untagged *string `json:"untagged,omitempty"`
+}
+
+// RenameContainerRequest defines model for RenameContainerRequest.
+type RenameContainerRequest struct {
+	Name string `json:"name"`
+}
+
+// RestartPolicy defines model for RestartPolicy.
+type RestartPolicy struct {
+	// MaxRetries Used with on-failure only.
+	MaxRetries *int              `json:"max_retries,omitempty"`
+	Name       RestartPolicyName `json:"name"`
+}
+
+// RestartPolicyName defines model for RestartPolicy.Name.
+type RestartPolicyName string
 
 // Role defines model for Role.
 type Role struct {
@@ -201,6 +626,24 @@ type RoleAssignment struct {
 	// GroupId Leave out to apply the role to all groups.
 	GroupId *openapi_types.UUID `json:"group_id,omitempty"`
 	RoleId  openapi_types.UUID  `json:"role_id"`
+}
+
+// Server defines model for Server.
+type Server struct {
+	AgentVersion  string             `json:"agent_version"`
+	Arch          string             `json:"arch"`
+	CreatedAt     time.Time          `json:"created_at"`
+	DockerVersion string             `json:"docker_version"`
+	GroupId       openapi_types.UUID `json:"group_id"`
+	Hostname      string             `json:"hostname"`
+	Id            openapi_types.UUID `json:"id"`
+
+	// IsKazeHost True for the server Kaze itself runs on.
+	IsKazeHost bool       `json:"is_kaze_host"`
+	Kernel     string     `json:"kernel"`
+	LastSeenAt *time.Time `json:"last_seen_at,omitempty"`
+	Name       string     `json:"name"`
+	Os         string     `json:"os"`
 }
 
 // SetupInfo defines model for SetupInfo.
@@ -224,6 +667,12 @@ type SetupLink struct {
 	Url string `json:"url"`
 }
 
+// TagImageRequest defines model for TagImageRequest.
+type TagImageRequest struct {
+	// Name The new name, such as registry.example.com/app:v2.
+	Name string `json:"name"`
+}
+
 // TotpRequest defines model for TotpRequest.
 type TotpRequest struct {
 	Code string `json:"code"`
@@ -235,11 +684,23 @@ type UpdateGroupRequest struct {
 	Name        *string `json:"name,omitempty"`
 }
 
+// UpdateRegistryRequest defines model for UpdateRegistryRequest.
+type UpdateRegistryRequest struct {
+	Name     *string `json:"name,omitempty"`
+	Password *string `json:"password,omitempty"`
+	Username *string `json:"username,omitempty"`
+}
+
 // UpdateRoleRequest defines model for UpdateRoleRequest.
 type UpdateRoleRequest struct {
 	Description *string   `json:"description,omitempty"`
 	Name        *string   `json:"name,omitempty"`
 	Permissions *[]string `json:"permissions,omitempty"`
+}
+
+// UpdateServerRequest defines model for UpdateServerRequest.
+type UpdateServerRequest struct {
+	Name string `json:"name"`
 }
 
 // UpdateUserRequest defines model for UpdateUserRequest.
@@ -262,11 +723,43 @@ type User struct {
 	Ready bool `json:"ready"`
 }
 
+// Volume defines model for Volume.
+type Volume struct {
+	// CreatedAt Docker's own text; some drivers leave it empty.
+	CreatedAt  string            `json:"created_at"`
+	Driver     string            `json:"driver"`
+	Labels     map[string]string `json:"labels"`
+	Mountpoint string            `json:"mountpoint"`
+	Name       string            `json:"name"`
+	Scope      string            `json:"scope"`
+}
+
+// ContainerId defines model for ContainerId.
+type ContainerId = string
+
 // Id defines model for Id.
 type Id = openapi_types.UUID
 
+// ImageId defines model for ImageId.
+type ImageId = string
+
+// NetworkId defines model for NetworkId.
+type NetworkId = string
+
+// RegistryId defines model for RegistryId.
+type RegistryId = openapi_types.UUID
+
 // SetupToken defines model for SetupToken.
 type SetupToken = string
+
+// StopTimeout defines model for StopTimeout.
+type StopTimeout = int
+
+// VolumeName defines model for VolumeName.
+type VolumeName = string
+
+// DockerObject defines model for DockerObject.
+type DockerObject map[string]any
 
 // ListAuditParams defines parameters for ListAudit.
 type ListAuditParams struct {
@@ -278,6 +771,78 @@ type ListAuditParams struct {
 	// BeforeId Return entries older than this entry ID (for paging).
 	BeforeId *int64 `form:"before_id,omitempty" json:"before_id,omitempty"`
 	Limit    *int   `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// ListContainersParams defines parameters for ListContainers.
+type ListContainersParams struct {
+	// All Include stopped containers.
+	All *bool `form:"all,omitempty" json:"all,omitempty"`
+}
+
+// RemoveContainerParams defines parameters for RemoveContainer.
+type RemoveContainerParams struct {
+	// Force Remove the container even when it is running.
+	Force *bool `form:"force,omitempty" json:"force,omitempty"`
+
+	// Volumes Also remove the container's anonymous volumes.
+	Volumes *bool `form:"volumes,omitempty" json:"volumes,omitempty"`
+}
+
+// ExecContainerParams defines parameters for ExecContainer.
+type ExecContainerParams struct {
+	// Command The program to run. The default is `/bin/sh`.
+	Command *string `form:"command,omitempty" json:"command,omitempty"`
+
+	// User Run as this user instead of the container's own.
+	User *string `form:"user,omitempty" json:"user,omitempty"`
+	Cols *int    `form:"cols,omitempty" json:"cols,omitempty"`
+	Rows *int    `form:"rows,omitempty" json:"rows,omitempty"`
+}
+
+// KillContainerParams defines parameters for KillContainer.
+type KillContainerParams struct {
+	// Signal The signal to send. The default is SIGKILL.
+	Signal *string `form:"signal,omitempty" json:"signal,omitempty"`
+}
+
+// StreamContainerLogsParams defines parameters for StreamContainerLogs.
+type StreamContainerLogsParams struct {
+	// Tail How many lines from the end to start with. Leave out for the whole log.
+	Tail *int `form:"tail,omitempty" json:"tail,omitempty"`
+
+	// Since Leave out lines older than this.
+	Since *time.Time `form:"since,omitempty" json:"since,omitempty"`
+
+	// Follow Keep the stream open and send new lines as they are written.
+	Follow     *bool `form:"follow,omitempty" json:"follow,omitempty"`
+	Timestamps *bool `form:"timestamps,omitempty" json:"timestamps,omitempty"`
+}
+
+// RestartContainerParams defines parameters for RestartContainer.
+type RestartContainerParams struct {
+	// Timeout Seconds to wait before the container is killed. Leave out for the container's own setting.
+	Timeout *StopTimeout `form:"timeout,omitempty" json:"timeout,omitempty"`
+}
+
+// StopContainerParams defines parameters for StopContainer.
+type StopContainerParams struct {
+	// Timeout Seconds to wait before the container is killed. Leave out for the container's own setting.
+	Timeout *StopTimeout `form:"timeout,omitempty" json:"timeout,omitempty"`
+}
+
+// RemoveImageParams defines parameters for RemoveImage.
+type RemoveImageParams struct {
+	// Force Remove the image even when containers or several names use it. Not used together with `tag`.
+	Force *bool `form:"force,omitempty" json:"force,omitempty"`
+
+	// Tag Take only this name off the image, such as `nginx:1.27`. It must be
+	// one of the image's names. The image is deleted when it was the last.
+	Tag *string `form:"tag,omitempty" json:"tag,omitempty"`
+}
+
+// RemoveVolumeParams defines parameters for RemoveVolume.
+type RemoveVolumeParams struct {
+	Force *bool `form:"force,omitempty" json:"force,omitempty"`
 }
 
 // LoginJSONRequestBody defines body for Login for application/json ContentType.
@@ -298,11 +863,53 @@ type CreateGroupJSONRequestBody = CreateGroupRequest
 // UpdateGroupJSONRequestBody defines body for UpdateGroup for application/json ContentType.
 type UpdateGroupJSONRequestBody = UpdateGroupRequest
 
+// CreateRegistryJSONRequestBody defines body for CreateRegistry for application/json ContentType.
+type CreateRegistryJSONRequestBody = CreateRegistryRequest
+
+// UpdateRegistryJSONRequestBody defines body for UpdateRegistry for application/json ContentType.
+type UpdateRegistryJSONRequestBody = UpdateRegistryRequest
+
 // CreateRoleJSONRequestBody defines body for CreateRole for application/json ContentType.
 type CreateRoleJSONRequestBody = CreateRoleRequest
 
 // UpdateRoleJSONRequestBody defines body for UpdateRole for application/json ContentType.
 type UpdateRoleJSONRequestBody = UpdateRoleRequest
+
+// UpdateServerJSONRequestBody defines body for UpdateServer for application/json ContentType.
+type UpdateServerJSONRequestBody = UpdateServerRequest
+
+// CreateContainerJSONRequestBody defines body for CreateContainer for application/json ContentType.
+type CreateContainerJSONRequestBody = ContainerSpec
+
+// RecreateContainerJSONRequestBody defines body for RecreateContainer for application/json ContentType.
+type RecreateContainerJSONRequestBody = ContainerEdit
+
+// RenameContainerJSONRequestBody defines body for RenameContainer for application/json ContentType.
+type RenameContainerJSONRequestBody = RenameContainerRequest
+
+// PruneImagesJSONRequestBody defines body for PruneImages for application/json ContentType.
+type PruneImagesJSONRequestBody = PruneImagesRequest
+
+// PullImageJSONRequestBody defines body for PullImage for application/json ContentType.
+type PullImageJSONRequestBody = PullImageRequest
+
+// TagImageJSONRequestBody defines body for TagImage for application/json ContentType.
+type TagImageJSONRequestBody = TagImageRequest
+
+// CreateNetworkJSONRequestBody defines body for CreateNetwork for application/json ContentType.
+type CreateNetworkJSONRequestBody = CreateNetworkRequest
+
+// ConnectNetworkJSONRequestBody defines body for ConnectNetwork for application/json ContentType.
+type ConnectNetworkJSONRequestBody = NetworkConnectRequest
+
+// DisconnectNetworkJSONRequestBody defines body for DisconnectNetwork for application/json ContentType.
+type DisconnectNetworkJSONRequestBody = NetworkDisconnectRequest
+
+// PruneDockerJSONRequestBody defines body for PruneDocker for application/json ContentType.
+type PruneDockerJSONRequestBody = PruneRequest
+
+// CreateVolumeJSONRequestBody defines body for CreateVolume for application/json ContentType.
+type CreateVolumeJSONRequestBody = CreateVolumeRequest
 
 // CreateUserJSONRequestBody defines body for CreateUser for application/json ContentType.
 type CreateUserJSONRequestBody = CreateUserRequest
@@ -354,9 +961,24 @@ type ServerInterface interface {
 
 	// (PATCH /groups/{id})
 	UpdateGroup(w http.ResponseWriter, r *http.Request, id Id)
+	// ListRegistries The group's logins for private image registries. Passwords are never returned.
+	// (GET /groups/{id}/registries)
+	ListRegistries(w http.ResponseWriter, r *http.Request, id Id)
+
+	// (POST /groups/{id}/registries)
+	CreateRegistry(w http.ResponseWriter, r *http.Request, id Id)
 	// ListPermissions The fixed catalog of permissions.
 	// (GET /permissions)
 	ListPermissions(w http.ResponseWriter, r *http.Request)
+	// ListPublishedPorts Every published port on every server where the user holds `container.view`.
+	// (GET /ports)
+	ListPublishedPorts(w http.ResponseWriter, r *http.Request)
+
+	// (DELETE /registries/{rid})
+	DeleteRegistry(w http.ResponseWriter, r *http.Request, rid RegistryId)
+
+	// (PATCH /registries/{rid})
+	UpdateRegistry(w http.ResponseWriter, r *http.Request, rid RegistryId)
 
 	// (GET /roles)
 	ListRoles(w http.ResponseWriter, r *http.Request)
@@ -372,6 +994,135 @@ type ServerInterface interface {
 
 	// (PATCH /roles/{id})
 	UpdateRole(w http.ResponseWriter, r *http.Request, id Id)
+	// ListServers Servers in the groups where the current user holds `server.view`.
+	// (GET /servers)
+	ListServers(w http.ResponseWriter, r *http.Request)
+	// DeleteServer Remove the server from Kaze. Nothing on the server itself is touched.
+	// (DELETE /servers/{id})
+	DeleteServer(w http.ResponseWriter, r *http.Request, id Id)
+
+	// (GET /servers/{id})
+	GetServer(w http.ResponseWriter, r *http.Request, id Id)
+
+	// (PATCH /servers/{id})
+	UpdateServer(w http.ResponseWriter, r *http.Request, id Id)
+
+	// (GET /servers/{id}/docker/containers)
+	ListContainers(w http.ResponseWriter, r *http.Request, id Id, params ListContainersParams)
+	// CreateContainer Create a container, pulling its image first if the server does not have it.
+	// (POST /servers/{id}/docker/containers)
+	CreateContainer(w http.ResponseWriter, r *http.Request, id Id)
+
+	// (DELETE /servers/{id}/docker/containers/{cid})
+	RemoveContainer(w http.ResponseWriter, r *http.Request, id Id, cid ContainerId, params RemoveContainerParams)
+	// InspectContainer Docker's full description of the container.
+	// (GET /servers/{id}/docker/containers/{cid})
+	InspectContainer(w http.ResponseWriter, r *http.Request, id Id, cid ContainerId)
+	// ExecContainer Open a shell inside the container (WebSocket).
+	// (GET /servers/{id}/docker/containers/{cid}/exec)
+	ExecContainer(w http.ResponseWriter, r *http.Request, id Id, cid ContainerId, params ExecContainerParams)
+
+	// (POST /servers/{id}/docker/containers/{cid}/kill)
+	KillContainer(w http.ResponseWriter, r *http.Request, id Id, cid ContainerId, params KillContainerParams)
+	// StreamContainerLogs The container's log (server-sent events).
+	// (GET /servers/{id}/docker/containers/{cid}/logs)
+	StreamContainerLogs(w http.ResponseWriter, r *http.Request, id Id, cid ContainerId, params StreamContainerLogsParams)
+
+	// (POST /servers/{id}/docker/containers/{cid}/pause)
+	PauseContainer(w http.ResponseWriter, r *http.Request, id Id, cid ContainerId)
+	// RecreateContainer Edit a container by replacing it with a changed copy.
+	// (POST /servers/{id}/docker/containers/{cid}/recreate)
+	RecreateContainer(w http.ResponseWriter, r *http.Request, id Id, cid ContainerId)
+
+	// (POST /servers/{id}/docker/containers/{cid}/rename)
+	RenameContainer(w http.ResponseWriter, r *http.Request, id Id, cid ContainerId)
+
+	// (POST /servers/{id}/docker/containers/{cid}/restart)
+	RestartContainer(w http.ResponseWriter, r *http.Request, id Id, cid ContainerId, params RestartContainerParams)
+
+	// (POST /servers/{id}/docker/containers/{cid}/start)
+	StartContainer(w http.ResponseWriter, r *http.Request, id Id, cid ContainerId)
+	// StreamContainerStats Live CPU, memory, network and disk use, about once a second (server-sent events).
+	// (GET /servers/{id}/docker/containers/{cid}/stats)
+	StreamContainerStats(w http.ResponseWriter, r *http.Request, id Id, cid ContainerId)
+
+	// (POST /servers/{id}/docker/containers/{cid}/stop)
+	StopContainer(w http.ResponseWriter, r *http.Request, id Id, cid ContainerId, params StopContainerParams)
+	// TopContainer The processes running inside the container.
+	// (GET /servers/{id}/docker/containers/{cid}/top)
+	TopContainer(w http.ResponseWriter, r *http.Request, id Id, cid ContainerId)
+
+	// (POST /servers/{id}/docker/containers/{cid}/unpause)
+	UnpauseContainer(w http.ResponseWriter, r *http.Request, id Id, cid ContainerId)
+	// GetDockerDiskUsage Disk space used by images, containers, volumes and the build cache.
+	// (GET /servers/{id}/docker/df)
+	GetDockerDiskUsage(w http.ResponseWriter, r *http.Request, id Id)
+	// StreamDockerEvents Docker events as they happen (server-sent events).
+	// (GET /servers/{id}/docker/events)
+	StreamDockerEvents(w http.ResponseWriter, r *http.Request, id Id)
+
+	// (GET /servers/{id}/docker/images)
+	ListImages(w http.ResponseWriter, r *http.Request, id Id)
+	// PruneImages Remove images no container uses.
+	// (POST /servers/{id}/docker/images/prune)
+	PruneImages(w http.ResponseWriter, r *http.Request, id Id)
+	// PullImage Pull an image and report progress (server-sent events).
+	// (POST /servers/{id}/docker/images/pull)
+	PullImage(w http.ResponseWriter, r *http.Request, id Id)
+	// RemoveImage Delete the image, or take one of its names off.
+	// (DELETE /servers/{id}/docker/images/{iid})
+	RemoveImage(w http.ResponseWriter, r *http.Request, id Id, iid ImageId, params RemoveImageParams)
+	// InspectImage Docker's full description of the image.
+	// (GET /servers/{id}/docker/images/{iid})
+	InspectImage(w http.ResponseWriter, r *http.Request, id Id, iid ImageId)
+	// TagImage Give the image another name.
+	// (POST /servers/{id}/docker/images/{iid}/tag)
+	TagImage(w http.ResponseWriter, r *http.Request, id Id, iid ImageId)
+	// GetDockerInfo What `docker info` shows, in Docker's own JSON.
+	// (GET /servers/{id}/docker/info)
+	GetDockerInfo(w http.ResponseWriter, r *http.Request, id Id)
+
+	// (GET /servers/{id}/docker/networks)
+	ListNetworks(w http.ResponseWriter, r *http.Request, id Id)
+
+	// (POST /servers/{id}/docker/networks)
+	CreateNetwork(w http.ResponseWriter, r *http.Request, id Id)
+	// PruneNetworks Remove networks no container uses.
+	// (POST /servers/{id}/docker/networks/prune)
+	PruneNetworks(w http.ResponseWriter, r *http.Request, id Id)
+
+	// (DELETE /servers/{id}/docker/networks/{nid})
+	RemoveNetwork(w http.ResponseWriter, r *http.Request, id Id, nid NetworkId)
+	// InspectNetwork Docker's full description of the network, with the containers on it.
+	// (GET /servers/{id}/docker/networks/{nid})
+	InspectNetwork(w http.ResponseWriter, r *http.Request, id Id, nid NetworkId)
+	// ConnectNetwork Attach a container to the network.
+	// (POST /servers/{id}/docker/networks/{nid}/connect)
+	ConnectNetwork(w http.ResponseWriter, r *http.Request, id Id, nid NetworkId)
+	// DisconnectNetwork Detach a container from the network.
+	// (POST /servers/{id}/docker/networks/{nid}/disconnect)
+	DisconnectNetwork(w http.ResponseWriter, r *http.Request, id Id, nid NetworkId)
+	// PruneDocker Remove unused containers, images, volumes, networks and build cache.
+	// (POST /servers/{id}/docker/prune)
+	PruneDocker(w http.ResponseWriter, r *http.Request, id Id)
+	// GetDockerVersion What `docker version` shows about the daemon, in Docker's own JSON.
+	// (GET /servers/{id}/docker/version)
+	GetDockerVersion(w http.ResponseWriter, r *http.Request, id Id)
+
+	// (GET /servers/{id}/docker/volumes)
+	ListVolumes(w http.ResponseWriter, r *http.Request, id Id)
+
+	// (POST /servers/{id}/docker/volumes)
+	CreateVolume(w http.ResponseWriter, r *http.Request, id Id)
+	// PruneVolumes Remove volumes no container uses, and the data in them.
+	// (POST /servers/{id}/docker/volumes/prune)
+	PruneVolumes(w http.ResponseWriter, r *http.Request, id Id)
+	// RemoveVolume Remove the volume and the data in it.
+	// (DELETE /servers/{id}/docker/volumes/{name})
+	RemoveVolume(w http.ResponseWriter, r *http.Request, id Id, name VolumeName, params RemoveVolumeParams)
+
+	// (GET /servers/{id}/docker/volumes/{name})
+	GetVolume(w http.ResponseWriter, r *http.Request, id Id, name VolumeName)
 
 	// (GET /users)
 	ListUsers(w http.ResponseWriter, r *http.Request)
@@ -475,9 +1226,36 @@ func (_ Unimplemented) UpdateGroup(w http.ResponseWriter, r *http.Request, id Id
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// ListRegistries The group's logins for private image registries. Passwords are never returned.
+// (GET /groups/{id}/registries)
+func (_ Unimplemented) ListRegistries(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (POST /groups/{id}/registries)
+func (_ Unimplemented) CreateRegistry(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // ListPermissions The fixed catalog of permissions.
 // (GET /permissions)
 func (_ Unimplemented) ListPermissions(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListPublishedPorts Every published port on every server where the user holds `container.view`.
+// (GET /ports)
+func (_ Unimplemented) ListPublishedPorts(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (DELETE /registries/{rid})
+func (_ Unimplemented) DeleteRegistry(w http.ResponseWriter, r *http.Request, rid RegistryId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (PATCH /registries/{rid})
+func (_ Unimplemented) UpdateRegistry(w http.ResponseWriter, r *http.Request, rid RegistryId) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -503,6 +1281,246 @@ func (_ Unimplemented) GetRole(w http.ResponseWriter, r *http.Request, id Id) {
 
 // (PATCH /roles/{id})
 func (_ Unimplemented) UpdateRole(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListServers Servers in the groups where the current user holds `server.view`.
+// (GET /servers)
+func (_ Unimplemented) ListServers(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// DeleteServer Remove the server from Kaze. Nothing on the server itself is touched.
+// (DELETE /servers/{id})
+func (_ Unimplemented) DeleteServer(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (GET /servers/{id})
+func (_ Unimplemented) GetServer(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (PATCH /servers/{id})
+func (_ Unimplemented) UpdateServer(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (GET /servers/{id}/docker/containers)
+func (_ Unimplemented) ListContainers(w http.ResponseWriter, r *http.Request, id Id, params ListContainersParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// CreateContainer Create a container, pulling its image first if the server does not have it.
+// (POST /servers/{id}/docker/containers)
+func (_ Unimplemented) CreateContainer(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (DELETE /servers/{id}/docker/containers/{cid})
+func (_ Unimplemented) RemoveContainer(w http.ResponseWriter, r *http.Request, id Id, cid ContainerId, params RemoveContainerParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// InspectContainer Docker's full description of the container.
+// (GET /servers/{id}/docker/containers/{cid})
+func (_ Unimplemented) InspectContainer(w http.ResponseWriter, r *http.Request, id Id, cid ContainerId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ExecContainer Open a shell inside the container (WebSocket).
+// (GET /servers/{id}/docker/containers/{cid}/exec)
+func (_ Unimplemented) ExecContainer(w http.ResponseWriter, r *http.Request, id Id, cid ContainerId, params ExecContainerParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (POST /servers/{id}/docker/containers/{cid}/kill)
+func (_ Unimplemented) KillContainer(w http.ResponseWriter, r *http.Request, id Id, cid ContainerId, params KillContainerParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// StreamContainerLogs The container's log (server-sent events).
+// (GET /servers/{id}/docker/containers/{cid}/logs)
+func (_ Unimplemented) StreamContainerLogs(w http.ResponseWriter, r *http.Request, id Id, cid ContainerId, params StreamContainerLogsParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (POST /servers/{id}/docker/containers/{cid}/pause)
+func (_ Unimplemented) PauseContainer(w http.ResponseWriter, r *http.Request, id Id, cid ContainerId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// RecreateContainer Edit a container by replacing it with a changed copy.
+// (POST /servers/{id}/docker/containers/{cid}/recreate)
+func (_ Unimplemented) RecreateContainer(w http.ResponseWriter, r *http.Request, id Id, cid ContainerId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (POST /servers/{id}/docker/containers/{cid}/rename)
+func (_ Unimplemented) RenameContainer(w http.ResponseWriter, r *http.Request, id Id, cid ContainerId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (POST /servers/{id}/docker/containers/{cid}/restart)
+func (_ Unimplemented) RestartContainer(w http.ResponseWriter, r *http.Request, id Id, cid ContainerId, params RestartContainerParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (POST /servers/{id}/docker/containers/{cid}/start)
+func (_ Unimplemented) StartContainer(w http.ResponseWriter, r *http.Request, id Id, cid ContainerId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// StreamContainerStats Live CPU, memory, network and disk use, about once a second (server-sent events).
+// (GET /servers/{id}/docker/containers/{cid}/stats)
+func (_ Unimplemented) StreamContainerStats(w http.ResponseWriter, r *http.Request, id Id, cid ContainerId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (POST /servers/{id}/docker/containers/{cid}/stop)
+func (_ Unimplemented) StopContainer(w http.ResponseWriter, r *http.Request, id Id, cid ContainerId, params StopContainerParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// TopContainer The processes running inside the container.
+// (GET /servers/{id}/docker/containers/{cid}/top)
+func (_ Unimplemented) TopContainer(w http.ResponseWriter, r *http.Request, id Id, cid ContainerId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (POST /servers/{id}/docker/containers/{cid}/unpause)
+func (_ Unimplemented) UnpauseContainer(w http.ResponseWriter, r *http.Request, id Id, cid ContainerId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetDockerDiskUsage Disk space used by images, containers, volumes and the build cache.
+// (GET /servers/{id}/docker/df)
+func (_ Unimplemented) GetDockerDiskUsage(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// StreamDockerEvents Docker events as they happen (server-sent events).
+// (GET /servers/{id}/docker/events)
+func (_ Unimplemented) StreamDockerEvents(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (GET /servers/{id}/docker/images)
+func (_ Unimplemented) ListImages(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PruneImages Remove images no container uses.
+// (POST /servers/{id}/docker/images/prune)
+func (_ Unimplemented) PruneImages(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PullImage Pull an image and report progress (server-sent events).
+// (POST /servers/{id}/docker/images/pull)
+func (_ Unimplemented) PullImage(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// RemoveImage Delete the image, or take one of its names off.
+// (DELETE /servers/{id}/docker/images/{iid})
+func (_ Unimplemented) RemoveImage(w http.ResponseWriter, r *http.Request, id Id, iid ImageId, params RemoveImageParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// InspectImage Docker's full description of the image.
+// (GET /servers/{id}/docker/images/{iid})
+func (_ Unimplemented) InspectImage(w http.ResponseWriter, r *http.Request, id Id, iid ImageId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// TagImage Give the image another name.
+// (POST /servers/{id}/docker/images/{iid}/tag)
+func (_ Unimplemented) TagImage(w http.ResponseWriter, r *http.Request, id Id, iid ImageId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetDockerInfo What `docker info` shows, in Docker's own JSON.
+// (GET /servers/{id}/docker/info)
+func (_ Unimplemented) GetDockerInfo(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (GET /servers/{id}/docker/networks)
+func (_ Unimplemented) ListNetworks(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (POST /servers/{id}/docker/networks)
+func (_ Unimplemented) CreateNetwork(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PruneNetworks Remove networks no container uses.
+// (POST /servers/{id}/docker/networks/prune)
+func (_ Unimplemented) PruneNetworks(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (DELETE /servers/{id}/docker/networks/{nid})
+func (_ Unimplemented) RemoveNetwork(w http.ResponseWriter, r *http.Request, id Id, nid NetworkId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// InspectNetwork Docker's full description of the network, with the containers on it.
+// (GET /servers/{id}/docker/networks/{nid})
+func (_ Unimplemented) InspectNetwork(w http.ResponseWriter, r *http.Request, id Id, nid NetworkId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ConnectNetwork Attach a container to the network.
+// (POST /servers/{id}/docker/networks/{nid}/connect)
+func (_ Unimplemented) ConnectNetwork(w http.ResponseWriter, r *http.Request, id Id, nid NetworkId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// DisconnectNetwork Detach a container from the network.
+// (POST /servers/{id}/docker/networks/{nid}/disconnect)
+func (_ Unimplemented) DisconnectNetwork(w http.ResponseWriter, r *http.Request, id Id, nid NetworkId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PruneDocker Remove unused containers, images, volumes, networks and build cache.
+// (POST /servers/{id}/docker/prune)
+func (_ Unimplemented) PruneDocker(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetDockerVersion What `docker version` shows about the daemon, in Docker's own JSON.
+// (GET /servers/{id}/docker/version)
+func (_ Unimplemented) GetDockerVersion(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (GET /servers/{id}/docker/volumes)
+func (_ Unimplemented) ListVolumes(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (POST /servers/{id}/docker/volumes)
+func (_ Unimplemented) CreateVolume(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PruneVolumes Remove volumes no container uses, and the data in them.
+// (POST /servers/{id}/docker/volumes/prune)
+func (_ Unimplemented) PruneVolumes(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// RemoveVolume Remove the volume and the data in it.
+// (DELETE /servers/{id}/docker/volumes/{name})
+func (_ Unimplemented) RemoveVolume(w http.ResponseWriter, r *http.Request, id Id, name VolumeName, params RemoveVolumeParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (GET /servers/{id}/docker/volumes/{name})
+func (_ Unimplemented) GetVolume(w http.ResponseWriter, r *http.Request, id Id, name VolumeName) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -884,11 +1902,129 @@ func (siw *ServerInterfaceWrapper) UpdateGroup(w http.ResponseWriter, r *http.Re
 	handler.ServeHTTP(w, r)
 }
 
+// ListRegistries operation middleware
+func (siw *ServerInterfaceWrapper) ListRegistries(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListRegistries(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateRegistry operation middleware
+func (siw *ServerInterfaceWrapper) CreateRegistry(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateRegistry(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListPermissions operation middleware
 func (siw *ServerInterfaceWrapper) ListPermissions(w http.ResponseWriter, r *http.Request) {
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListPermissions(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListPublishedPorts operation middleware
+func (siw *ServerInterfaceWrapper) ListPublishedPorts(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListPublishedPorts(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteRegistry operation middleware
+func (siw *ServerInterfaceWrapper) DeleteRegistry(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "rid" -------------
+	var rid RegistryId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "rid", chi.URLParam(r, "rid"), &rid, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "rid", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteRegistry(w, r, rid)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateRegistry operation middleware
+func (siw *ServerInterfaceWrapper) UpdateRegistry(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "rid" -------------
+	var rid RegistryId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "rid", chi.URLParam(r, "rid"), &rid, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "rid", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateRegistry(w, r, rid)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -995,6 +2131,1567 @@ func (siw *ServerInterfaceWrapper) UpdateRole(w http.ResponseWriter, r *http.Req
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.UpdateRole(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListServers operation middleware
+func (siw *ServerInterfaceWrapper) ListServers(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListServers(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteServer operation middleware
+func (siw *ServerInterfaceWrapper) DeleteServer(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteServer(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetServer operation middleware
+func (siw *ServerInterfaceWrapper) GetServer(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetServer(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateServer operation middleware
+func (siw *ServerInterfaceWrapper) UpdateServer(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateServer(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListContainers operation middleware
+func (siw *ServerInterfaceWrapper) ListContainers(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListContainersParams
+
+	// ------------- Optional query parameter "all" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "all", r.URL.Query(), &params.All, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "all"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "all", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListContainers(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateContainer operation middleware
+func (siw *ServerInterfaceWrapper) CreateContainer(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateContainer(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RemoveContainer operation middleware
+func (siw *ServerInterfaceWrapper) RemoveContainer(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "cid" -------------
+	var cid ContainerId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "cid", chi.URLParam(r, "cid"), &cid, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cid", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RemoveContainerParams
+
+	// ------------- Optional query parameter "force" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "force", r.URL.Query(), &params.Force, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "force"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "force", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "volumes" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "volumes", r.URL.Query(), &params.Volumes, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "volumes"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "volumes", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RemoveContainer(w, r, id, cid, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// InspectContainer operation middleware
+func (siw *ServerInterfaceWrapper) InspectContainer(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "cid" -------------
+	var cid ContainerId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "cid", chi.URLParam(r, "cid"), &cid, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cid", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.InspectContainer(w, r, id, cid)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ExecContainer operation middleware
+func (siw *ServerInterfaceWrapper) ExecContainer(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "cid" -------------
+	var cid ContainerId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "cid", chi.URLParam(r, "cid"), &cid, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cid", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ExecContainerParams
+
+	// ------------- Optional query parameter "command" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "command", r.URL.Query(), &params.Command, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "command"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "command", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "user" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "user", r.URL.Query(), &params.User, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "user"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "user", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "cols" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cols", r.URL.Query(), &params.Cols, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cols"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cols", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "rows" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "rows", r.URL.Query(), &params.Rows, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "rows"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "rows", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ExecContainer(w, r, id, cid, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// KillContainer operation middleware
+func (siw *ServerInterfaceWrapper) KillContainer(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "cid" -------------
+	var cid ContainerId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "cid", chi.URLParam(r, "cid"), &cid, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cid", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params KillContainerParams
+
+	// ------------- Optional query parameter "signal" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "signal", r.URL.Query(), &params.Signal, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "signal"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "signal", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.KillContainer(w, r, id, cid, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// StreamContainerLogs operation middleware
+func (siw *ServerInterfaceWrapper) StreamContainerLogs(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "cid" -------------
+	var cid ContainerId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "cid", chi.URLParam(r, "cid"), &cid, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cid", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params StreamContainerLogsParams
+
+	// ------------- Optional query parameter "tail" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "tail", r.URL.Query(), &params.Tail, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "tail"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tail", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "since" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "since", r.URL.Query(), &params.Since, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "since"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "since", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "follow" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "follow", r.URL.Query(), &params.Follow, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "follow"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "follow", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "timestamps" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "timestamps", r.URL.Query(), &params.Timestamps, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "timestamps"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "timestamps", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.StreamContainerLogs(w, r, id, cid, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PauseContainer operation middleware
+func (siw *ServerInterfaceWrapper) PauseContainer(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "cid" -------------
+	var cid ContainerId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "cid", chi.URLParam(r, "cid"), &cid, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cid", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PauseContainer(w, r, id, cid)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RecreateContainer operation middleware
+func (siw *ServerInterfaceWrapper) RecreateContainer(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "cid" -------------
+	var cid ContainerId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "cid", chi.URLParam(r, "cid"), &cid, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cid", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RecreateContainer(w, r, id, cid)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RenameContainer operation middleware
+func (siw *ServerInterfaceWrapper) RenameContainer(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "cid" -------------
+	var cid ContainerId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "cid", chi.URLParam(r, "cid"), &cid, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cid", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RenameContainer(w, r, id, cid)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RestartContainer operation middleware
+func (siw *ServerInterfaceWrapper) RestartContainer(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "cid" -------------
+	var cid ContainerId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "cid", chi.URLParam(r, "cid"), &cid, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cid", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RestartContainerParams
+
+	// ------------- Optional query parameter "timeout" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "timeout", r.URL.Query(), &params.Timeout, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "timeout"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "timeout", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RestartContainer(w, r, id, cid, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// StartContainer operation middleware
+func (siw *ServerInterfaceWrapper) StartContainer(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "cid" -------------
+	var cid ContainerId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "cid", chi.URLParam(r, "cid"), &cid, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cid", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.StartContainer(w, r, id, cid)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// StreamContainerStats operation middleware
+func (siw *ServerInterfaceWrapper) StreamContainerStats(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "cid" -------------
+	var cid ContainerId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "cid", chi.URLParam(r, "cid"), &cid, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cid", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.StreamContainerStats(w, r, id, cid)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// StopContainer operation middleware
+func (siw *ServerInterfaceWrapper) StopContainer(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "cid" -------------
+	var cid ContainerId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "cid", chi.URLParam(r, "cid"), &cid, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cid", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params StopContainerParams
+
+	// ------------- Optional query parameter "timeout" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "timeout", r.URL.Query(), &params.Timeout, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "timeout"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "timeout", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.StopContainer(w, r, id, cid, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// TopContainer operation middleware
+func (siw *ServerInterfaceWrapper) TopContainer(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "cid" -------------
+	var cid ContainerId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "cid", chi.URLParam(r, "cid"), &cid, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cid", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.TopContainer(w, r, id, cid)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UnpauseContainer operation middleware
+func (siw *ServerInterfaceWrapper) UnpauseContainer(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "cid" -------------
+	var cid ContainerId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "cid", chi.URLParam(r, "cid"), &cid, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cid", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UnpauseContainer(w, r, id, cid)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetDockerDiskUsage operation middleware
+func (siw *ServerInterfaceWrapper) GetDockerDiskUsage(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetDockerDiskUsage(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// StreamDockerEvents operation middleware
+func (siw *ServerInterfaceWrapper) StreamDockerEvents(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.StreamDockerEvents(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListImages operation middleware
+func (siw *ServerInterfaceWrapper) ListImages(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListImages(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PruneImages operation middleware
+func (siw *ServerInterfaceWrapper) PruneImages(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PruneImages(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PullImage operation middleware
+func (siw *ServerInterfaceWrapper) PullImage(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PullImage(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RemoveImage operation middleware
+func (siw *ServerInterfaceWrapper) RemoveImage(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "iid" -------------
+	var iid ImageId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "iid", chi.URLParam(r, "iid"), &iid, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "iid", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RemoveImageParams
+
+	// ------------- Optional query parameter "force" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "force", r.URL.Query(), &params.Force, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "force"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "force", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "tag" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "tag", r.URL.Query(), &params.Tag, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "tag"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tag", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RemoveImage(w, r, id, iid, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// InspectImage operation middleware
+func (siw *ServerInterfaceWrapper) InspectImage(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "iid" -------------
+	var iid ImageId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "iid", chi.URLParam(r, "iid"), &iid, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "iid", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.InspectImage(w, r, id, iid)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// TagImage operation middleware
+func (siw *ServerInterfaceWrapper) TagImage(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "iid" -------------
+	var iid ImageId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "iid", chi.URLParam(r, "iid"), &iid, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "iid", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.TagImage(w, r, id, iid)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetDockerInfo operation middleware
+func (siw *ServerInterfaceWrapper) GetDockerInfo(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetDockerInfo(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListNetworks operation middleware
+func (siw *ServerInterfaceWrapper) ListNetworks(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListNetworks(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateNetwork operation middleware
+func (siw *ServerInterfaceWrapper) CreateNetwork(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateNetwork(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PruneNetworks operation middleware
+func (siw *ServerInterfaceWrapper) PruneNetworks(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PruneNetworks(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RemoveNetwork operation middleware
+func (siw *ServerInterfaceWrapper) RemoveNetwork(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "nid" -------------
+	var nid NetworkId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "nid", chi.URLParam(r, "nid"), &nid, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "nid", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RemoveNetwork(w, r, id, nid)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// InspectNetwork operation middleware
+func (siw *ServerInterfaceWrapper) InspectNetwork(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "nid" -------------
+	var nid NetworkId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "nid", chi.URLParam(r, "nid"), &nid, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "nid", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.InspectNetwork(w, r, id, nid)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ConnectNetwork operation middleware
+func (siw *ServerInterfaceWrapper) ConnectNetwork(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "nid" -------------
+	var nid NetworkId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "nid", chi.URLParam(r, "nid"), &nid, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "nid", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ConnectNetwork(w, r, id, nid)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DisconnectNetwork operation middleware
+func (siw *ServerInterfaceWrapper) DisconnectNetwork(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "nid" -------------
+	var nid NetworkId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "nid", chi.URLParam(r, "nid"), &nid, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "nid", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DisconnectNetwork(w, r, id, nid)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PruneDocker operation middleware
+func (siw *ServerInterfaceWrapper) PruneDocker(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PruneDocker(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetDockerVersion operation middleware
+func (siw *ServerInterfaceWrapper) GetDockerVersion(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetDockerVersion(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListVolumes operation middleware
+func (siw *ServerInterfaceWrapper) ListVolumes(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListVolumes(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateVolume operation middleware
+func (siw *ServerInterfaceWrapper) CreateVolume(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateVolume(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PruneVolumes operation middleware
+func (siw *ServerInterfaceWrapper) PruneVolumes(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PruneVolumes(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RemoveVolume operation middleware
+func (siw *ServerInterfaceWrapper) RemoveVolume(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "name" -------------
+	var name VolumeName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", chi.URLParam(r, "name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RemoveVolumeParams
+
+	// ------------- Optional query parameter "force" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "force", r.URL.Query(), &params.Force, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "force"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "force", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RemoveVolume(w, r, id, name, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetVolume operation middleware
+func (siw *ServerInterfaceWrapper) GetVolume(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "name" -------------
+	var name VolumeName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", chi.URLParam(r, "name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetVolume(w, r, id, name)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -1383,8 +4080,160 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/audit", wrapper.ListAudit)
 	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/servers", wrapper.ListServers)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/servers/{id}", wrapper.DeleteServer)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/servers/{id}", wrapper.GetServer)
+	})
+	r.Group(func(r chi.Router) {
+		r.Patch(options.BaseURL+"/servers/{id}", wrapper.UpdateServer)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/servers/{id}/docker/info", wrapper.GetDockerInfo)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/servers/{id}/docker/version", wrapper.GetDockerVersion)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/servers/{id}/docker/df", wrapper.GetDockerDiskUsage)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/servers/{id}/docker/events", wrapper.StreamDockerEvents)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/servers/{id}/docker/prune", wrapper.PruneDocker)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/servers/{id}/docker/containers", wrapper.ListContainers)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/servers/{id}/docker/containers", wrapper.CreateContainer)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/servers/{id}/docker/containers/{cid}", wrapper.RemoveContainer)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/servers/{id}/docker/containers/{cid}", wrapper.InspectContainer)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/servers/{id}/docker/containers/{cid}/start", wrapper.StartContainer)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/servers/{id}/docker/containers/{cid}/stop", wrapper.StopContainer)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/servers/{id}/docker/containers/{cid}/restart", wrapper.RestartContainer)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/servers/{id}/docker/containers/{cid}/kill", wrapper.KillContainer)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/servers/{id}/docker/containers/{cid}/pause", wrapper.PauseContainer)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/servers/{id}/docker/containers/{cid}/unpause", wrapper.UnpauseContainer)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/servers/{id}/docker/containers/{cid}/rename", wrapper.RenameContainer)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/servers/{id}/docker/containers/{cid}/recreate", wrapper.RecreateContainer)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/servers/{id}/docker/containers/{cid}/logs", wrapper.StreamContainerLogs)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/servers/{id}/docker/containers/{cid}/stats", wrapper.StreamContainerStats)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/servers/{id}/docker/containers/{cid}/top", wrapper.TopContainer)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/servers/{id}/docker/containers/{cid}/exec", wrapper.ExecContainer)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/servers/{id}/docker/images", wrapper.ListImages)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/servers/{id}/docker/images/pull", wrapper.PullImage)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/servers/{id}/docker/images/prune", wrapper.PruneImages)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/servers/{id}/docker/images/{iid}", wrapper.RemoveImage)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/servers/{id}/docker/images/{iid}", wrapper.InspectImage)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/servers/{id}/docker/images/{iid}/tag", wrapper.TagImage)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/servers/{id}/docker/volumes", wrapper.ListVolumes)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/servers/{id}/docker/volumes", wrapper.CreateVolume)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/servers/{id}/docker/volumes/prune", wrapper.PruneVolumes)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/servers/{id}/docker/volumes/{name}", wrapper.RemoveVolume)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/servers/{id}/docker/volumes/{name}", wrapper.GetVolume)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/servers/{id}/docker/networks", wrapper.ListNetworks)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/servers/{id}/docker/networks", wrapper.CreateNetwork)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/servers/{id}/docker/networks/prune", wrapper.PruneNetworks)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/servers/{id}/docker/networks/{nid}", wrapper.RemoveNetwork)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/servers/{id}/docker/networks/{nid}", wrapper.InspectNetwork)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/servers/{id}/docker/networks/{nid}/connect", wrapper.ConnectNetwork)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/servers/{id}/docker/networks/{nid}/disconnect", wrapper.DisconnectNetwork)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/ports", wrapper.ListPublishedPorts)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/groups/{id}/registries", wrapper.ListRegistries)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/groups/{id}/registries", wrapper.CreateRegistry)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/registries/{rid}", wrapper.DeleteRegistry)
+	})
+	r.Group(func(r chi.Router) {
+		r.Patch(options.BaseURL+"/registries/{rid}", wrapper.UpdateRegistry)
+	})
 
 	return r
+}
+
+type DockerObjectJSONResponse map[string]any
+
+type EventStreamTexteventStreamResponse struct {
+	Body io.Reader
+
+	ContentLength int64
 }
 
 type ProblemApplicationProblemPlusJSONResponse Problem
@@ -1871,6 +4720,85 @@ func (response UpdateGroupdefaultApplicationProblemPlusJSONResponse) VisitUpdate
 	return err
 }
 
+type ListRegistriesRequestObject struct {
+	Id Id `json:"id"`
+}
+
+type ListRegistriesResponseObject interface {
+	VisitListRegistriesResponse(w http.ResponseWriter) error
+}
+
+type ListRegistries200JSONResponse []Registry
+
+func (response ListRegistries200JSONResponse) VisitListRegistriesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListRegistriesdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ListRegistriesdefaultApplicationProblemPlusJSONResponse) VisitListRegistriesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateRegistryRequestObject struct {
+	Id   Id `json:"id"`
+	Body *CreateRegistryJSONRequestBody
+}
+
+type CreateRegistryResponseObject interface {
+	VisitCreateRegistryResponse(w http.ResponseWriter) error
+}
+
+type CreateRegistry201JSONResponse Registry
+
+func (response CreateRegistry201JSONResponse) VisitCreateRegistryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateRegistrydefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response CreateRegistrydefaultApplicationProblemPlusJSONResponse) VisitCreateRegistryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListPermissionsRequestObject struct {
 }
 
@@ -1898,6 +4826,117 @@ type ListPermissionsdefaultApplicationProblemPlusJSONResponse struct {
 }
 
 func (response ListPermissionsdefaultApplicationProblemPlusJSONResponse) VisitListPermissionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListPublishedPortsRequestObject struct {
+}
+
+type ListPublishedPortsResponseObject interface {
+	VisitListPublishedPortsResponse(w http.ResponseWriter) error
+}
+
+type ListPublishedPorts200JSONResponse PublishedPorts
+
+func (response ListPublishedPorts200JSONResponse) VisitListPublishedPortsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListPublishedPortsdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ListPublishedPortsdefaultApplicationProblemPlusJSONResponse) VisitListPublishedPortsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteRegistryRequestObject struct {
+	Rid RegistryId `json:"rid"`
+}
+
+type DeleteRegistryResponseObject interface {
+	VisitDeleteRegistryResponse(w http.ResponseWriter) error
+}
+
+type DeleteRegistry204Response struct {
+}
+
+func (response DeleteRegistry204Response) VisitDeleteRegistryResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type DeleteRegistrydefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response DeleteRegistrydefaultApplicationProblemPlusJSONResponse) VisitDeleteRegistryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateRegistryRequestObject struct {
+	Rid  RegistryId `json:"rid"`
+	Body *UpdateRegistryJSONRequestBody
+}
+
+type UpdateRegistryResponseObject interface {
+	VisitUpdateRegistryResponse(w http.ResponseWriter) error
+}
+
+type UpdateRegistry200JSONResponse Registry
+
+func (response UpdateRegistry200JSONResponse) VisitUpdateRegistryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateRegistrydefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response UpdateRegistrydefaultApplicationProblemPlusJSONResponse) VisitUpdateRegistryResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -2087,6 +5126,1748 @@ type UpdateRoledefaultApplicationProblemPlusJSONResponse struct {
 }
 
 func (response UpdateRoledefaultApplicationProblemPlusJSONResponse) VisitUpdateRoleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListServersRequestObject struct {
+}
+
+type ListServersResponseObject interface {
+	VisitListServersResponse(w http.ResponseWriter) error
+}
+
+type ListServers200JSONResponse []Server
+
+func (response ListServers200JSONResponse) VisitListServersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListServersdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ListServersdefaultApplicationProblemPlusJSONResponse) VisitListServersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteServerRequestObject struct {
+	Id Id `json:"id"`
+}
+
+type DeleteServerResponseObject interface {
+	VisitDeleteServerResponse(w http.ResponseWriter) error
+}
+
+type DeleteServer204Response struct {
+}
+
+func (response DeleteServer204Response) VisitDeleteServerResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type DeleteServerdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response DeleteServerdefaultApplicationProblemPlusJSONResponse) VisitDeleteServerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetServerRequestObject struct {
+	Id Id `json:"id"`
+}
+
+type GetServerResponseObject interface {
+	VisitGetServerResponse(w http.ResponseWriter) error
+}
+
+type GetServer200JSONResponse Server
+
+func (response GetServer200JSONResponse) VisitGetServerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetServerdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response GetServerdefaultApplicationProblemPlusJSONResponse) VisitGetServerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateServerRequestObject struct {
+	Id   Id `json:"id"`
+	Body *UpdateServerJSONRequestBody
+}
+
+type UpdateServerResponseObject interface {
+	VisitUpdateServerResponse(w http.ResponseWriter) error
+}
+
+type UpdateServer200JSONResponse Server
+
+func (response UpdateServer200JSONResponse) VisitUpdateServerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateServerdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response UpdateServerdefaultApplicationProblemPlusJSONResponse) VisitUpdateServerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListContainersRequestObject struct {
+	Id     Id `json:"id"`
+	Params ListContainersParams
+}
+
+type ListContainersResponseObject interface {
+	VisitListContainersResponse(w http.ResponseWriter) error
+}
+
+type ListContainers200JSONResponse []Container
+
+func (response ListContainers200JSONResponse) VisitListContainersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListContainersdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ListContainersdefaultApplicationProblemPlusJSONResponse) VisitListContainersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateContainerRequestObject struct {
+	Id   Id `json:"id"`
+	Body *CreateContainerJSONRequestBody
+}
+
+type CreateContainerResponseObject interface {
+	VisitCreateContainerResponse(w http.ResponseWriter) error
+}
+
+type CreateContainer201JSONResponse ContainerCreated
+
+func (response CreateContainer201JSONResponse) VisitCreateContainerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateContainerdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response CreateContainerdefaultApplicationProblemPlusJSONResponse) VisitCreateContainerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveContainerRequestObject struct {
+	Id     Id          `json:"id"`
+	Cid    ContainerId `json:"cid"`
+	Params RemoveContainerParams
+}
+
+type RemoveContainerResponseObject interface {
+	VisitRemoveContainerResponse(w http.ResponseWriter) error
+}
+
+type RemoveContainer204Response struct {
+}
+
+func (response RemoveContainer204Response) VisitRemoveContainerResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type RemoveContainerdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response RemoveContainerdefaultApplicationProblemPlusJSONResponse) VisitRemoveContainerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InspectContainerRequestObject struct {
+	Id  Id          `json:"id"`
+	Cid ContainerId `json:"cid"`
+}
+
+type InspectContainerResponseObject interface {
+	VisitInspectContainerResponse(w http.ResponseWriter) error
+}
+
+type InspectContainer200JSONResponse struct{ DockerObjectJSONResponse }
+
+func (response InspectContainer200JSONResponse) VisitInspectContainerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.DockerObjectJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InspectContainerdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response InspectContainerdefaultApplicationProblemPlusJSONResponse) VisitInspectContainerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ExecContainerRequestObject struct {
+	Id     Id          `json:"id"`
+	Cid    ContainerId `json:"cid"`
+	Params ExecContainerParams
+}
+
+type ExecContainerResponseObject interface {
+	VisitExecContainerResponse(w http.ResponseWriter) error
+}
+
+type ExecContainer101Response struct {
+}
+
+func (response ExecContainer101Response) VisitExecContainerResponse(w http.ResponseWriter) error {
+	w.WriteHeader(101)
+	return nil
+}
+
+type ExecContainerdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ExecContainerdefaultApplicationProblemPlusJSONResponse) VisitExecContainerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type KillContainerRequestObject struct {
+	Id     Id          `json:"id"`
+	Cid    ContainerId `json:"cid"`
+	Params KillContainerParams
+}
+
+type KillContainerResponseObject interface {
+	VisitKillContainerResponse(w http.ResponseWriter) error
+}
+
+type KillContainer204Response struct {
+}
+
+func (response KillContainer204Response) VisitKillContainerResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type KillContainerdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response KillContainerdefaultApplicationProblemPlusJSONResponse) VisitKillContainerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StreamContainerLogsRequestObject struct {
+	Id     Id          `json:"id"`
+	Cid    ContainerId `json:"cid"`
+	Params StreamContainerLogsParams
+}
+
+type StreamContainerLogsResponseObject interface {
+	VisitStreamContainerLogsResponse(w http.ResponseWriter) error
+}
+
+type StreamContainerLogs200TexteventStreamResponse struct {
+	EventStreamTexteventStreamResponse
+}
+
+func (response StreamContainerLogs200TexteventStreamResponse) VisitStreamContainerLogsResponse(w http.ResponseWriter) error {
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	if response.ContentLength != 0 {
+		w.Header().Set("Content-Length", fmt.Sprint(response.ContentLength))
+	}
+	w.WriteHeader(200)
+
+	if closer, ok := response.Body.(io.ReadCloser); ok {
+		defer closer.Close()
+	}
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		// If w doesn't support flushing, fall back to io.Copy.
+		_, err := io.Copy(w, response.Body)
+		return err
+	}
+	// text/event-stream messages are typically small; use a
+	// modest buffer and flush after each chunk so clients see
+	// events immediately instead of waiting on OS buffering.
+	buf := make([]byte, 4096)
+	for {
+		n, err := response.Body.Read(buf)
+		if n > 0 {
+			if _, writeErr := w.Write(buf[:n]); writeErr != nil {
+				return writeErr
+			}
+			flusher.Flush()
+		}
+		if err != nil {
+			if err == io.EOF {
+				return nil
+			}
+			return err
+		}
+	}
+}
+
+type StreamContainerLogsdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response StreamContainerLogsdefaultApplicationProblemPlusJSONResponse) VisitStreamContainerLogsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PauseContainerRequestObject struct {
+	Id  Id          `json:"id"`
+	Cid ContainerId `json:"cid"`
+}
+
+type PauseContainerResponseObject interface {
+	VisitPauseContainerResponse(w http.ResponseWriter) error
+}
+
+type PauseContainer204Response struct {
+}
+
+func (response PauseContainer204Response) VisitPauseContainerResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type PauseContainerdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response PauseContainerdefaultApplicationProblemPlusJSONResponse) VisitPauseContainerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RecreateContainerRequestObject struct {
+	Id   Id          `json:"id"`
+	Cid  ContainerId `json:"cid"`
+	Body *RecreateContainerJSONRequestBody
+}
+
+type RecreateContainerResponseObject interface {
+	VisitRecreateContainerResponse(w http.ResponseWriter) error
+}
+
+type RecreateContainer200JSONResponse ContainerCreated
+
+func (response RecreateContainer200JSONResponse) VisitRecreateContainerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RecreateContainerdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response RecreateContainerdefaultApplicationProblemPlusJSONResponse) VisitRecreateContainerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RenameContainerRequestObject struct {
+	Id   Id          `json:"id"`
+	Cid  ContainerId `json:"cid"`
+	Body *RenameContainerJSONRequestBody
+}
+
+type RenameContainerResponseObject interface {
+	VisitRenameContainerResponse(w http.ResponseWriter) error
+}
+
+type RenameContainer204Response struct {
+}
+
+func (response RenameContainer204Response) VisitRenameContainerResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type RenameContainerdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response RenameContainerdefaultApplicationProblemPlusJSONResponse) VisitRenameContainerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RestartContainerRequestObject struct {
+	Id     Id          `json:"id"`
+	Cid    ContainerId `json:"cid"`
+	Params RestartContainerParams
+}
+
+type RestartContainerResponseObject interface {
+	VisitRestartContainerResponse(w http.ResponseWriter) error
+}
+
+type RestartContainer204Response struct {
+}
+
+func (response RestartContainer204Response) VisitRestartContainerResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type RestartContainerdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response RestartContainerdefaultApplicationProblemPlusJSONResponse) VisitRestartContainerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartContainerRequestObject struct {
+	Id  Id          `json:"id"`
+	Cid ContainerId `json:"cid"`
+}
+
+type StartContainerResponseObject interface {
+	VisitStartContainerResponse(w http.ResponseWriter) error
+}
+
+type StartContainer204Response struct {
+}
+
+func (response StartContainer204Response) VisitStartContainerResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type StartContainerdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response StartContainerdefaultApplicationProblemPlusJSONResponse) VisitStartContainerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StreamContainerStatsRequestObject struct {
+	Id  Id          `json:"id"`
+	Cid ContainerId `json:"cid"`
+}
+
+type StreamContainerStatsResponseObject interface {
+	VisitStreamContainerStatsResponse(w http.ResponseWriter) error
+}
+
+type StreamContainerStats200TexteventStreamResponse struct {
+	EventStreamTexteventStreamResponse
+}
+
+func (response StreamContainerStats200TexteventStreamResponse) VisitStreamContainerStatsResponse(w http.ResponseWriter) error {
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	if response.ContentLength != 0 {
+		w.Header().Set("Content-Length", fmt.Sprint(response.ContentLength))
+	}
+	w.WriteHeader(200)
+
+	if closer, ok := response.Body.(io.ReadCloser); ok {
+		defer closer.Close()
+	}
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		// If w doesn't support flushing, fall back to io.Copy.
+		_, err := io.Copy(w, response.Body)
+		return err
+	}
+	// text/event-stream messages are typically small; use a
+	// modest buffer and flush after each chunk so clients see
+	// events immediately instead of waiting on OS buffering.
+	buf := make([]byte, 4096)
+	for {
+		n, err := response.Body.Read(buf)
+		if n > 0 {
+			if _, writeErr := w.Write(buf[:n]); writeErr != nil {
+				return writeErr
+			}
+			flusher.Flush()
+		}
+		if err != nil {
+			if err == io.EOF {
+				return nil
+			}
+			return err
+		}
+	}
+}
+
+type StreamContainerStatsdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response StreamContainerStatsdefaultApplicationProblemPlusJSONResponse) VisitStreamContainerStatsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StopContainerRequestObject struct {
+	Id     Id          `json:"id"`
+	Cid    ContainerId `json:"cid"`
+	Params StopContainerParams
+}
+
+type StopContainerResponseObject interface {
+	VisitStopContainerResponse(w http.ResponseWriter) error
+}
+
+type StopContainer204Response struct {
+}
+
+func (response StopContainer204Response) VisitStopContainerResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type StopContainerdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response StopContainerdefaultApplicationProblemPlusJSONResponse) VisitStopContainerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TopContainerRequestObject struct {
+	Id  Id          `json:"id"`
+	Cid ContainerId `json:"cid"`
+}
+
+type TopContainerResponseObject interface {
+	VisitTopContainerResponse(w http.ResponseWriter) error
+}
+
+type TopContainer200JSONResponse Processes
+
+func (response TopContainer200JSONResponse) VisitTopContainerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TopContainerdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response TopContainerdefaultApplicationProblemPlusJSONResponse) VisitTopContainerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UnpauseContainerRequestObject struct {
+	Id  Id          `json:"id"`
+	Cid ContainerId `json:"cid"`
+}
+
+type UnpauseContainerResponseObject interface {
+	VisitUnpauseContainerResponse(w http.ResponseWriter) error
+}
+
+type UnpauseContainer204Response struct {
+}
+
+func (response UnpauseContainer204Response) VisitUnpauseContainerResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type UnpauseContainerdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response UnpauseContainerdefaultApplicationProblemPlusJSONResponse) VisitUnpauseContainerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetDockerDiskUsageRequestObject struct {
+	Id Id `json:"id"`
+}
+
+type GetDockerDiskUsageResponseObject interface {
+	VisitGetDockerDiskUsageResponse(w http.ResponseWriter) error
+}
+
+type GetDockerDiskUsage200JSONResponse []DiskUsage
+
+func (response GetDockerDiskUsage200JSONResponse) VisitGetDockerDiskUsageResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetDockerDiskUsagedefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response GetDockerDiskUsagedefaultApplicationProblemPlusJSONResponse) VisitGetDockerDiskUsageResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StreamDockerEventsRequestObject struct {
+	Id Id `json:"id"`
+}
+
+type StreamDockerEventsResponseObject interface {
+	VisitStreamDockerEventsResponse(w http.ResponseWriter) error
+}
+
+type StreamDockerEvents200TexteventStreamResponse struct {
+	EventStreamTexteventStreamResponse
+}
+
+func (response StreamDockerEvents200TexteventStreamResponse) VisitStreamDockerEventsResponse(w http.ResponseWriter) error {
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	if response.ContentLength != 0 {
+		w.Header().Set("Content-Length", fmt.Sprint(response.ContentLength))
+	}
+	w.WriteHeader(200)
+
+	if closer, ok := response.Body.(io.ReadCloser); ok {
+		defer closer.Close()
+	}
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		// If w doesn't support flushing, fall back to io.Copy.
+		_, err := io.Copy(w, response.Body)
+		return err
+	}
+	// text/event-stream messages are typically small; use a
+	// modest buffer and flush after each chunk so clients see
+	// events immediately instead of waiting on OS buffering.
+	buf := make([]byte, 4096)
+	for {
+		n, err := response.Body.Read(buf)
+		if n > 0 {
+			if _, writeErr := w.Write(buf[:n]); writeErr != nil {
+				return writeErr
+			}
+			flusher.Flush()
+		}
+		if err != nil {
+			if err == io.EOF {
+				return nil
+			}
+			return err
+		}
+	}
+}
+
+type StreamDockerEventsdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response StreamDockerEventsdefaultApplicationProblemPlusJSONResponse) VisitStreamDockerEventsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListImagesRequestObject struct {
+	Id Id `json:"id"`
+}
+
+type ListImagesResponseObject interface {
+	VisitListImagesResponse(w http.ResponseWriter) error
+}
+
+type ListImages200JSONResponse []Image
+
+func (response ListImages200JSONResponse) VisitListImagesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListImagesdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ListImagesdefaultApplicationProblemPlusJSONResponse) VisitListImagesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PruneImagesRequestObject struct {
+	Id   Id `json:"id"`
+	Body *PruneImagesJSONRequestBody
+}
+
+type PruneImagesResponseObject interface {
+	VisitPruneImagesResponse(w http.ResponseWriter) error
+}
+
+type PruneImages200JSONResponse PruneReport
+
+func (response PruneImages200JSONResponse) VisitPruneImagesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PruneImagesdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response PruneImagesdefaultApplicationProblemPlusJSONResponse) VisitPruneImagesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PullImageRequestObject struct {
+	Id   Id `json:"id"`
+	Body *PullImageJSONRequestBody
+}
+
+type PullImageResponseObject interface {
+	VisitPullImageResponse(w http.ResponseWriter) error
+}
+
+type PullImage200TexteventStreamResponse struct {
+	EventStreamTexteventStreamResponse
+}
+
+func (response PullImage200TexteventStreamResponse) VisitPullImageResponse(w http.ResponseWriter) error {
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	if response.ContentLength != 0 {
+		w.Header().Set("Content-Length", fmt.Sprint(response.ContentLength))
+	}
+	w.WriteHeader(200)
+
+	if closer, ok := response.Body.(io.ReadCloser); ok {
+		defer closer.Close()
+	}
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		// If w doesn't support flushing, fall back to io.Copy.
+		_, err := io.Copy(w, response.Body)
+		return err
+	}
+	// text/event-stream messages are typically small; use a
+	// modest buffer and flush after each chunk so clients see
+	// events immediately instead of waiting on OS buffering.
+	buf := make([]byte, 4096)
+	for {
+		n, err := response.Body.Read(buf)
+		if n > 0 {
+			if _, writeErr := w.Write(buf[:n]); writeErr != nil {
+				return writeErr
+			}
+			flusher.Flush()
+		}
+		if err != nil {
+			if err == io.EOF {
+				return nil
+			}
+			return err
+		}
+	}
+}
+
+type PullImagedefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response PullImagedefaultApplicationProblemPlusJSONResponse) VisitPullImageResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveImageRequestObject struct {
+	Id     Id      `json:"id"`
+	Iid    ImageId `json:"iid"`
+	Params RemoveImageParams
+}
+
+type RemoveImageResponseObject interface {
+	VisitRemoveImageResponse(w http.ResponseWriter) error
+}
+
+type RemoveImage200JSONResponse []RemovedImage
+
+func (response RemoveImage200JSONResponse) VisitRemoveImageResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveImagedefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response RemoveImagedefaultApplicationProblemPlusJSONResponse) VisitRemoveImageResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InspectImageRequestObject struct {
+	Id  Id      `json:"id"`
+	Iid ImageId `json:"iid"`
+}
+
+type InspectImageResponseObject interface {
+	VisitInspectImageResponse(w http.ResponseWriter) error
+}
+
+type InspectImage200JSONResponse struct{ DockerObjectJSONResponse }
+
+func (response InspectImage200JSONResponse) VisitInspectImageResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.DockerObjectJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InspectImagedefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response InspectImagedefaultApplicationProblemPlusJSONResponse) VisitInspectImageResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TagImageRequestObject struct {
+	Id   Id      `json:"id"`
+	Iid  ImageId `json:"iid"`
+	Body *TagImageJSONRequestBody
+}
+
+type TagImageResponseObject interface {
+	VisitTagImageResponse(w http.ResponseWriter) error
+}
+
+type TagImage204Response struct {
+}
+
+func (response TagImage204Response) VisitTagImageResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type TagImagedefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response TagImagedefaultApplicationProblemPlusJSONResponse) VisitTagImageResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetDockerInfoRequestObject struct {
+	Id Id `json:"id"`
+}
+
+type GetDockerInfoResponseObject interface {
+	VisitGetDockerInfoResponse(w http.ResponseWriter) error
+}
+
+type GetDockerInfo200JSONResponse struct{ DockerObjectJSONResponse }
+
+func (response GetDockerInfo200JSONResponse) VisitGetDockerInfoResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.DockerObjectJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetDockerInfodefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response GetDockerInfodefaultApplicationProblemPlusJSONResponse) VisitGetDockerInfoResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListNetworksRequestObject struct {
+	Id Id `json:"id"`
+}
+
+type ListNetworksResponseObject interface {
+	VisitListNetworksResponse(w http.ResponseWriter) error
+}
+
+type ListNetworks200JSONResponse []Network
+
+func (response ListNetworks200JSONResponse) VisitListNetworksResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListNetworksdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ListNetworksdefaultApplicationProblemPlusJSONResponse) VisitListNetworksResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateNetworkRequestObject struct {
+	Id   Id `json:"id"`
+	Body *CreateNetworkJSONRequestBody
+}
+
+type CreateNetworkResponseObject interface {
+	VisitCreateNetworkResponse(w http.ResponseWriter) error
+}
+
+type CreateNetwork201JSONResponse NetworkCreated
+
+func (response CreateNetwork201JSONResponse) VisitCreateNetworkResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateNetworkdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response CreateNetworkdefaultApplicationProblemPlusJSONResponse) VisitCreateNetworkResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PruneNetworksRequestObject struct {
+	Id Id `json:"id"`
+}
+
+type PruneNetworksResponseObject interface {
+	VisitPruneNetworksResponse(w http.ResponseWriter) error
+}
+
+type PruneNetworks200JSONResponse PruneReport
+
+func (response PruneNetworks200JSONResponse) VisitPruneNetworksResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PruneNetworksdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response PruneNetworksdefaultApplicationProblemPlusJSONResponse) VisitPruneNetworksResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveNetworkRequestObject struct {
+	Id  Id        `json:"id"`
+	Nid NetworkId `json:"nid"`
+}
+
+type RemoveNetworkResponseObject interface {
+	VisitRemoveNetworkResponse(w http.ResponseWriter) error
+}
+
+type RemoveNetwork204Response struct {
+}
+
+func (response RemoveNetwork204Response) VisitRemoveNetworkResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type RemoveNetworkdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response RemoveNetworkdefaultApplicationProblemPlusJSONResponse) VisitRemoveNetworkResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InspectNetworkRequestObject struct {
+	Id  Id        `json:"id"`
+	Nid NetworkId `json:"nid"`
+}
+
+type InspectNetworkResponseObject interface {
+	VisitInspectNetworkResponse(w http.ResponseWriter) error
+}
+
+type InspectNetwork200JSONResponse struct{ DockerObjectJSONResponse }
+
+func (response InspectNetwork200JSONResponse) VisitInspectNetworkResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.DockerObjectJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InspectNetworkdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response InspectNetworkdefaultApplicationProblemPlusJSONResponse) VisitInspectNetworkResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ConnectNetworkRequestObject struct {
+	Id   Id        `json:"id"`
+	Nid  NetworkId `json:"nid"`
+	Body *ConnectNetworkJSONRequestBody
+}
+
+type ConnectNetworkResponseObject interface {
+	VisitConnectNetworkResponse(w http.ResponseWriter) error
+}
+
+type ConnectNetwork204Response struct {
+}
+
+func (response ConnectNetwork204Response) VisitConnectNetworkResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type ConnectNetworkdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ConnectNetworkdefaultApplicationProblemPlusJSONResponse) VisitConnectNetworkResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DisconnectNetworkRequestObject struct {
+	Id   Id        `json:"id"`
+	Nid  NetworkId `json:"nid"`
+	Body *DisconnectNetworkJSONRequestBody
+}
+
+type DisconnectNetworkResponseObject interface {
+	VisitDisconnectNetworkResponse(w http.ResponseWriter) error
+}
+
+type DisconnectNetwork204Response struct {
+}
+
+func (response DisconnectNetwork204Response) VisitDisconnectNetworkResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type DisconnectNetworkdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response DisconnectNetworkdefaultApplicationProblemPlusJSONResponse) VisitDisconnectNetworkResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PruneDockerRequestObject struct {
+	Id   Id `json:"id"`
+	Body *PruneDockerJSONRequestBody
+}
+
+type PruneDockerResponseObject interface {
+	VisitPruneDockerResponse(w http.ResponseWriter) error
+}
+
+type PruneDocker200JSONResponse PruneReport
+
+func (response PruneDocker200JSONResponse) VisitPruneDockerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PruneDockerdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response PruneDockerdefaultApplicationProblemPlusJSONResponse) VisitPruneDockerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetDockerVersionRequestObject struct {
+	Id Id `json:"id"`
+}
+
+type GetDockerVersionResponseObject interface {
+	VisitGetDockerVersionResponse(w http.ResponseWriter) error
+}
+
+type GetDockerVersion200JSONResponse struct{ DockerObjectJSONResponse }
+
+func (response GetDockerVersion200JSONResponse) VisitGetDockerVersionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.DockerObjectJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetDockerVersiondefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response GetDockerVersiondefaultApplicationProblemPlusJSONResponse) VisitGetDockerVersionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListVolumesRequestObject struct {
+	Id Id `json:"id"`
+}
+
+type ListVolumesResponseObject interface {
+	VisitListVolumesResponse(w http.ResponseWriter) error
+}
+
+type ListVolumes200JSONResponse []Volume
+
+func (response ListVolumes200JSONResponse) VisitListVolumesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListVolumesdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ListVolumesdefaultApplicationProblemPlusJSONResponse) VisitListVolumesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateVolumeRequestObject struct {
+	Id   Id `json:"id"`
+	Body *CreateVolumeJSONRequestBody
+}
+
+type CreateVolumeResponseObject interface {
+	VisitCreateVolumeResponse(w http.ResponseWriter) error
+}
+
+type CreateVolume201JSONResponse Volume
+
+func (response CreateVolume201JSONResponse) VisitCreateVolumeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateVolumedefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response CreateVolumedefaultApplicationProblemPlusJSONResponse) VisitCreateVolumeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PruneVolumesRequestObject struct {
+	Id Id `json:"id"`
+}
+
+type PruneVolumesResponseObject interface {
+	VisitPruneVolumesResponse(w http.ResponseWriter) error
+}
+
+type PruneVolumes200JSONResponse PruneReport
+
+func (response PruneVolumes200JSONResponse) VisitPruneVolumesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PruneVolumesdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response PruneVolumesdefaultApplicationProblemPlusJSONResponse) VisitPruneVolumesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveVolumeRequestObject struct {
+	Id     Id         `json:"id"`
+	Name   VolumeName `json:"name"`
+	Params RemoveVolumeParams
+}
+
+type RemoveVolumeResponseObject interface {
+	VisitRemoveVolumeResponse(w http.ResponseWriter) error
+}
+
+type RemoveVolume204Response struct {
+}
+
+func (response RemoveVolume204Response) VisitRemoveVolumeResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type RemoveVolumedefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response RemoveVolumedefaultApplicationProblemPlusJSONResponse) VisitRemoveVolumeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetVolumeRequestObject struct {
+	Id   Id         `json:"id"`
+	Name VolumeName `json:"name"`
+}
+
+type GetVolumeResponseObject interface {
+	VisitGetVolumeResponse(w http.ResponseWriter) error
+}
+
+type GetVolume200JSONResponse Volume
+
+func (response GetVolume200JSONResponse) VisitGetVolumeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetVolumedefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response GetVolumedefaultApplicationProblemPlusJSONResponse) VisitGetVolumeResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -2446,9 +7227,24 @@ type StrictServerInterface interface {
 
 	// (PATCH /groups/{id})
 	UpdateGroup(ctx context.Context, request UpdateGroupRequestObject) (UpdateGroupResponseObject, error)
+	// ListRegistries The group's logins for private image registries. Passwords are never returned.
+	// (GET /groups/{id}/registries)
+	ListRegistries(ctx context.Context, request ListRegistriesRequestObject) (ListRegistriesResponseObject, error)
+
+	// (POST /groups/{id}/registries)
+	CreateRegistry(ctx context.Context, request CreateRegistryRequestObject) (CreateRegistryResponseObject, error)
 	// ListPermissions The fixed catalog of permissions.
 	// (GET /permissions)
 	ListPermissions(ctx context.Context, request ListPermissionsRequestObject) (ListPermissionsResponseObject, error)
+	// ListPublishedPorts Every published port on every server where the user holds `container.view`.
+	// (GET /ports)
+	ListPublishedPorts(ctx context.Context, request ListPublishedPortsRequestObject) (ListPublishedPortsResponseObject, error)
+
+	// (DELETE /registries/{rid})
+	DeleteRegistry(ctx context.Context, request DeleteRegistryRequestObject) (DeleteRegistryResponseObject, error)
+
+	// (PATCH /registries/{rid})
+	UpdateRegistry(ctx context.Context, request UpdateRegistryRequestObject) (UpdateRegistryResponseObject, error)
 
 	// (GET /roles)
 	ListRoles(ctx context.Context, request ListRolesRequestObject) (ListRolesResponseObject, error)
@@ -2464,6 +7260,135 @@ type StrictServerInterface interface {
 
 	// (PATCH /roles/{id})
 	UpdateRole(ctx context.Context, request UpdateRoleRequestObject) (UpdateRoleResponseObject, error)
+	// ListServers Servers in the groups where the current user holds `server.view`.
+	// (GET /servers)
+	ListServers(ctx context.Context, request ListServersRequestObject) (ListServersResponseObject, error)
+	// DeleteServer Remove the server from Kaze. Nothing on the server itself is touched.
+	// (DELETE /servers/{id})
+	DeleteServer(ctx context.Context, request DeleteServerRequestObject) (DeleteServerResponseObject, error)
+
+	// (GET /servers/{id})
+	GetServer(ctx context.Context, request GetServerRequestObject) (GetServerResponseObject, error)
+
+	// (PATCH /servers/{id})
+	UpdateServer(ctx context.Context, request UpdateServerRequestObject) (UpdateServerResponseObject, error)
+
+	// (GET /servers/{id}/docker/containers)
+	ListContainers(ctx context.Context, request ListContainersRequestObject) (ListContainersResponseObject, error)
+	// CreateContainer Create a container, pulling its image first if the server does not have it.
+	// (POST /servers/{id}/docker/containers)
+	CreateContainer(ctx context.Context, request CreateContainerRequestObject) (CreateContainerResponseObject, error)
+
+	// (DELETE /servers/{id}/docker/containers/{cid})
+	RemoveContainer(ctx context.Context, request RemoveContainerRequestObject) (RemoveContainerResponseObject, error)
+	// InspectContainer Docker's full description of the container.
+	// (GET /servers/{id}/docker/containers/{cid})
+	InspectContainer(ctx context.Context, request InspectContainerRequestObject) (InspectContainerResponseObject, error)
+	// ExecContainer Open a shell inside the container (WebSocket).
+	// (GET /servers/{id}/docker/containers/{cid}/exec)
+	ExecContainer(ctx context.Context, request ExecContainerRequestObject) (ExecContainerResponseObject, error)
+
+	// (POST /servers/{id}/docker/containers/{cid}/kill)
+	KillContainer(ctx context.Context, request KillContainerRequestObject) (KillContainerResponseObject, error)
+	// StreamContainerLogs The container's log (server-sent events).
+	// (GET /servers/{id}/docker/containers/{cid}/logs)
+	StreamContainerLogs(ctx context.Context, request StreamContainerLogsRequestObject) (StreamContainerLogsResponseObject, error)
+
+	// (POST /servers/{id}/docker/containers/{cid}/pause)
+	PauseContainer(ctx context.Context, request PauseContainerRequestObject) (PauseContainerResponseObject, error)
+	// RecreateContainer Edit a container by replacing it with a changed copy.
+	// (POST /servers/{id}/docker/containers/{cid}/recreate)
+	RecreateContainer(ctx context.Context, request RecreateContainerRequestObject) (RecreateContainerResponseObject, error)
+
+	// (POST /servers/{id}/docker/containers/{cid}/rename)
+	RenameContainer(ctx context.Context, request RenameContainerRequestObject) (RenameContainerResponseObject, error)
+
+	// (POST /servers/{id}/docker/containers/{cid}/restart)
+	RestartContainer(ctx context.Context, request RestartContainerRequestObject) (RestartContainerResponseObject, error)
+
+	// (POST /servers/{id}/docker/containers/{cid}/start)
+	StartContainer(ctx context.Context, request StartContainerRequestObject) (StartContainerResponseObject, error)
+	// StreamContainerStats Live CPU, memory, network and disk use, about once a second (server-sent events).
+	// (GET /servers/{id}/docker/containers/{cid}/stats)
+	StreamContainerStats(ctx context.Context, request StreamContainerStatsRequestObject) (StreamContainerStatsResponseObject, error)
+
+	// (POST /servers/{id}/docker/containers/{cid}/stop)
+	StopContainer(ctx context.Context, request StopContainerRequestObject) (StopContainerResponseObject, error)
+	// TopContainer The processes running inside the container.
+	// (GET /servers/{id}/docker/containers/{cid}/top)
+	TopContainer(ctx context.Context, request TopContainerRequestObject) (TopContainerResponseObject, error)
+
+	// (POST /servers/{id}/docker/containers/{cid}/unpause)
+	UnpauseContainer(ctx context.Context, request UnpauseContainerRequestObject) (UnpauseContainerResponseObject, error)
+	// GetDockerDiskUsage Disk space used by images, containers, volumes and the build cache.
+	// (GET /servers/{id}/docker/df)
+	GetDockerDiskUsage(ctx context.Context, request GetDockerDiskUsageRequestObject) (GetDockerDiskUsageResponseObject, error)
+	// StreamDockerEvents Docker events as they happen (server-sent events).
+	// (GET /servers/{id}/docker/events)
+	StreamDockerEvents(ctx context.Context, request StreamDockerEventsRequestObject) (StreamDockerEventsResponseObject, error)
+
+	// (GET /servers/{id}/docker/images)
+	ListImages(ctx context.Context, request ListImagesRequestObject) (ListImagesResponseObject, error)
+	// PruneImages Remove images no container uses.
+	// (POST /servers/{id}/docker/images/prune)
+	PruneImages(ctx context.Context, request PruneImagesRequestObject) (PruneImagesResponseObject, error)
+	// PullImage Pull an image and report progress (server-sent events).
+	// (POST /servers/{id}/docker/images/pull)
+	PullImage(ctx context.Context, request PullImageRequestObject) (PullImageResponseObject, error)
+	// RemoveImage Delete the image, or take one of its names off.
+	// (DELETE /servers/{id}/docker/images/{iid})
+	RemoveImage(ctx context.Context, request RemoveImageRequestObject) (RemoveImageResponseObject, error)
+	// InspectImage Docker's full description of the image.
+	// (GET /servers/{id}/docker/images/{iid})
+	InspectImage(ctx context.Context, request InspectImageRequestObject) (InspectImageResponseObject, error)
+	// TagImage Give the image another name.
+	// (POST /servers/{id}/docker/images/{iid}/tag)
+	TagImage(ctx context.Context, request TagImageRequestObject) (TagImageResponseObject, error)
+	// GetDockerInfo What `docker info` shows, in Docker's own JSON.
+	// (GET /servers/{id}/docker/info)
+	GetDockerInfo(ctx context.Context, request GetDockerInfoRequestObject) (GetDockerInfoResponseObject, error)
+
+	// (GET /servers/{id}/docker/networks)
+	ListNetworks(ctx context.Context, request ListNetworksRequestObject) (ListNetworksResponseObject, error)
+
+	// (POST /servers/{id}/docker/networks)
+	CreateNetwork(ctx context.Context, request CreateNetworkRequestObject) (CreateNetworkResponseObject, error)
+	// PruneNetworks Remove networks no container uses.
+	// (POST /servers/{id}/docker/networks/prune)
+	PruneNetworks(ctx context.Context, request PruneNetworksRequestObject) (PruneNetworksResponseObject, error)
+
+	// (DELETE /servers/{id}/docker/networks/{nid})
+	RemoveNetwork(ctx context.Context, request RemoveNetworkRequestObject) (RemoveNetworkResponseObject, error)
+	// InspectNetwork Docker's full description of the network, with the containers on it.
+	// (GET /servers/{id}/docker/networks/{nid})
+	InspectNetwork(ctx context.Context, request InspectNetworkRequestObject) (InspectNetworkResponseObject, error)
+	// ConnectNetwork Attach a container to the network.
+	// (POST /servers/{id}/docker/networks/{nid}/connect)
+	ConnectNetwork(ctx context.Context, request ConnectNetworkRequestObject) (ConnectNetworkResponseObject, error)
+	// DisconnectNetwork Detach a container from the network.
+	// (POST /servers/{id}/docker/networks/{nid}/disconnect)
+	DisconnectNetwork(ctx context.Context, request DisconnectNetworkRequestObject) (DisconnectNetworkResponseObject, error)
+	// PruneDocker Remove unused containers, images, volumes, networks and build cache.
+	// (POST /servers/{id}/docker/prune)
+	PruneDocker(ctx context.Context, request PruneDockerRequestObject) (PruneDockerResponseObject, error)
+	// GetDockerVersion What `docker version` shows about the daemon, in Docker's own JSON.
+	// (GET /servers/{id}/docker/version)
+	GetDockerVersion(ctx context.Context, request GetDockerVersionRequestObject) (GetDockerVersionResponseObject, error)
+
+	// (GET /servers/{id}/docker/volumes)
+	ListVolumes(ctx context.Context, request ListVolumesRequestObject) (ListVolumesResponseObject, error)
+
+	// (POST /servers/{id}/docker/volumes)
+	CreateVolume(ctx context.Context, request CreateVolumeRequestObject) (CreateVolumeResponseObject, error)
+	// PruneVolumes Remove volumes no container uses, and the data in them.
+	// (POST /servers/{id}/docker/volumes/prune)
+	PruneVolumes(ctx context.Context, request PruneVolumesRequestObject) (PruneVolumesResponseObject, error)
+	// RemoveVolume Remove the volume and the data in it.
+	// (DELETE /servers/{id}/docker/volumes/{name})
+	RemoveVolume(ctx context.Context, request RemoveVolumeRequestObject) (RemoveVolumeResponseObject, error)
+
+	// (GET /servers/{id}/docker/volumes/{name})
+	GetVolume(ctx context.Context, request GetVolumeRequestObject) (GetVolumeResponseObject, error)
 
 	// (GET /users)
 	ListUsers(ctx context.Context, request ListUsersRequestObject) (ListUsersResponseObject, error)
@@ -2898,6 +7823,65 @@ func (sh *strictHandler) UpdateGroup(w http.ResponseWriter, r *http.Request, id 
 	}
 }
 
+// ListRegistries operation middleware
+func (sh *strictHandler) ListRegistries(w http.ResponseWriter, r *http.Request, id Id) {
+	var request ListRegistriesRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListRegistries(ctx, request.(ListRegistriesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListRegistries")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListRegistriesResponseObject); ok {
+		if err := validResponse.VisitListRegistriesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateRegistry operation middleware
+func (sh *strictHandler) CreateRegistry(w http.ResponseWriter, r *http.Request, id Id) {
+	var request CreateRegistryRequestObject
+
+	request.Id = id
+
+	var body CreateRegistryJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.CreateRegistry(ctx, request.(CreateRegistryRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateRegistry")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CreateRegistryResponseObject); ok {
+		if err := validResponse.VisitCreateRegistryResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // ListPermissions operation middleware
 func (sh *strictHandler) ListPermissions(w http.ResponseWriter, r *http.Request) {
 	var request ListPermissionsRequestObject
@@ -2915,6 +7899,89 @@ func (sh *strictHandler) ListPermissions(w http.ResponseWriter, r *http.Request)
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ListPermissionsResponseObject); ok {
 		if err := validResponse.VisitListPermissionsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListPublishedPorts operation middleware
+func (sh *strictHandler) ListPublishedPorts(w http.ResponseWriter, r *http.Request) {
+	var request ListPublishedPortsRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListPublishedPorts(ctx, request.(ListPublishedPortsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListPublishedPorts")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListPublishedPortsResponseObject); ok {
+		if err := validResponse.VisitListPublishedPortsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeleteRegistry operation middleware
+func (sh *strictHandler) DeleteRegistry(w http.ResponseWriter, r *http.Request, rid RegistryId) {
+	var request DeleteRegistryRequestObject
+
+	request.Rid = rid
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.DeleteRegistry(ctx, request.(DeleteRegistryRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeleteRegistry")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DeleteRegistryResponseObject); ok {
+		if err := validResponse.VisitDeleteRegistryResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateRegistry operation middleware
+func (sh *strictHandler) UpdateRegistry(w http.ResponseWriter, r *http.Request, rid RegistryId) {
+	var request UpdateRegistryRequestObject
+
+	request.Rid = rid
+
+	var body UpdateRegistryJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.UpdateRegistry(ctx, request.(UpdateRegistryRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateRegistry")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UpdateRegistryResponseObject); ok {
+		if err := validResponse.VisitUpdateRegistryResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -3055,6 +8122,1238 @@ func (sh *strictHandler) UpdateRole(w http.ResponseWriter, r *http.Request, id I
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(UpdateRoleResponseObject); ok {
 		if err := validResponse.VisitUpdateRoleResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListServers operation middleware
+func (sh *strictHandler) ListServers(w http.ResponseWriter, r *http.Request) {
+	var request ListServersRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListServers(ctx, request.(ListServersRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListServers")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListServersResponseObject); ok {
+		if err := validResponse.VisitListServersResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeleteServer operation middleware
+func (sh *strictHandler) DeleteServer(w http.ResponseWriter, r *http.Request, id Id) {
+	var request DeleteServerRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.DeleteServer(ctx, request.(DeleteServerRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeleteServer")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DeleteServerResponseObject); ok {
+		if err := validResponse.VisitDeleteServerResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetServer operation middleware
+func (sh *strictHandler) GetServer(w http.ResponseWriter, r *http.Request, id Id) {
+	var request GetServerRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetServer(ctx, request.(GetServerRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetServer")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetServerResponseObject); ok {
+		if err := validResponse.VisitGetServerResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateServer operation middleware
+func (sh *strictHandler) UpdateServer(w http.ResponseWriter, r *http.Request, id Id) {
+	var request UpdateServerRequestObject
+
+	request.Id = id
+
+	var body UpdateServerJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.UpdateServer(ctx, request.(UpdateServerRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateServer")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UpdateServerResponseObject); ok {
+		if err := validResponse.VisitUpdateServerResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListContainers operation middleware
+func (sh *strictHandler) ListContainers(w http.ResponseWriter, r *http.Request, id Id, params ListContainersParams) {
+	var request ListContainersRequestObject
+
+	request.Id = id
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListContainers(ctx, request.(ListContainersRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListContainers")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListContainersResponseObject); ok {
+		if err := validResponse.VisitListContainersResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateContainer operation middleware
+func (sh *strictHandler) CreateContainer(w http.ResponseWriter, r *http.Request, id Id) {
+	var request CreateContainerRequestObject
+
+	request.Id = id
+
+	var body CreateContainerJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.CreateContainer(ctx, request.(CreateContainerRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateContainer")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CreateContainerResponseObject); ok {
+		if err := validResponse.VisitCreateContainerResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RemoveContainer operation middleware
+func (sh *strictHandler) RemoveContainer(w http.ResponseWriter, r *http.Request, id Id, cid ContainerId, params RemoveContainerParams) {
+	var request RemoveContainerRequestObject
+
+	request.Id = id
+	request.Cid = cid
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.RemoveContainer(ctx, request.(RemoveContainerRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RemoveContainer")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RemoveContainerResponseObject); ok {
+		if err := validResponse.VisitRemoveContainerResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// InspectContainer operation middleware
+func (sh *strictHandler) InspectContainer(w http.ResponseWriter, r *http.Request, id Id, cid ContainerId) {
+	var request InspectContainerRequestObject
+
+	request.Id = id
+	request.Cid = cid
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.InspectContainer(ctx, request.(InspectContainerRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "InspectContainer")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(InspectContainerResponseObject); ok {
+		if err := validResponse.VisitInspectContainerResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ExecContainer operation middleware
+func (sh *strictHandler) ExecContainer(w http.ResponseWriter, r *http.Request, id Id, cid ContainerId, params ExecContainerParams) {
+	var request ExecContainerRequestObject
+
+	request.Id = id
+	request.Cid = cid
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ExecContainer(ctx, request.(ExecContainerRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ExecContainer")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ExecContainerResponseObject); ok {
+		if err := validResponse.VisitExecContainerResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// KillContainer operation middleware
+func (sh *strictHandler) KillContainer(w http.ResponseWriter, r *http.Request, id Id, cid ContainerId, params KillContainerParams) {
+	var request KillContainerRequestObject
+
+	request.Id = id
+	request.Cid = cid
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.KillContainer(ctx, request.(KillContainerRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "KillContainer")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(KillContainerResponseObject); ok {
+		if err := validResponse.VisitKillContainerResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// StreamContainerLogs operation middleware
+func (sh *strictHandler) StreamContainerLogs(w http.ResponseWriter, r *http.Request, id Id, cid ContainerId, params StreamContainerLogsParams) {
+	var request StreamContainerLogsRequestObject
+
+	request.Id = id
+	request.Cid = cid
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.StreamContainerLogs(ctx, request.(StreamContainerLogsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "StreamContainerLogs")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(StreamContainerLogsResponseObject); ok {
+		if err := validResponse.VisitStreamContainerLogsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PauseContainer operation middleware
+func (sh *strictHandler) PauseContainer(w http.ResponseWriter, r *http.Request, id Id, cid ContainerId) {
+	var request PauseContainerRequestObject
+
+	request.Id = id
+	request.Cid = cid
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PauseContainer(ctx, request.(PauseContainerRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PauseContainer")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PauseContainerResponseObject); ok {
+		if err := validResponse.VisitPauseContainerResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RecreateContainer operation middleware
+func (sh *strictHandler) RecreateContainer(w http.ResponseWriter, r *http.Request, id Id, cid ContainerId) {
+	var request RecreateContainerRequestObject
+
+	request.Id = id
+	request.Cid = cid
+
+	var body RecreateContainerJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.RecreateContainer(ctx, request.(RecreateContainerRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RecreateContainer")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RecreateContainerResponseObject); ok {
+		if err := validResponse.VisitRecreateContainerResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RenameContainer operation middleware
+func (sh *strictHandler) RenameContainer(w http.ResponseWriter, r *http.Request, id Id, cid ContainerId) {
+	var request RenameContainerRequestObject
+
+	request.Id = id
+	request.Cid = cid
+
+	var body RenameContainerJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.RenameContainer(ctx, request.(RenameContainerRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RenameContainer")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RenameContainerResponseObject); ok {
+		if err := validResponse.VisitRenameContainerResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RestartContainer operation middleware
+func (sh *strictHandler) RestartContainer(w http.ResponseWriter, r *http.Request, id Id, cid ContainerId, params RestartContainerParams) {
+	var request RestartContainerRequestObject
+
+	request.Id = id
+	request.Cid = cid
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.RestartContainer(ctx, request.(RestartContainerRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RestartContainer")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RestartContainerResponseObject); ok {
+		if err := validResponse.VisitRestartContainerResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// StartContainer operation middleware
+func (sh *strictHandler) StartContainer(w http.ResponseWriter, r *http.Request, id Id, cid ContainerId) {
+	var request StartContainerRequestObject
+
+	request.Id = id
+	request.Cid = cid
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.StartContainer(ctx, request.(StartContainerRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "StartContainer")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(StartContainerResponseObject); ok {
+		if err := validResponse.VisitStartContainerResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// StreamContainerStats operation middleware
+func (sh *strictHandler) StreamContainerStats(w http.ResponseWriter, r *http.Request, id Id, cid ContainerId) {
+	var request StreamContainerStatsRequestObject
+
+	request.Id = id
+	request.Cid = cid
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.StreamContainerStats(ctx, request.(StreamContainerStatsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "StreamContainerStats")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(StreamContainerStatsResponseObject); ok {
+		if err := validResponse.VisitStreamContainerStatsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// StopContainer operation middleware
+func (sh *strictHandler) StopContainer(w http.ResponseWriter, r *http.Request, id Id, cid ContainerId, params StopContainerParams) {
+	var request StopContainerRequestObject
+
+	request.Id = id
+	request.Cid = cid
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.StopContainer(ctx, request.(StopContainerRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "StopContainer")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(StopContainerResponseObject); ok {
+		if err := validResponse.VisitStopContainerResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// TopContainer operation middleware
+func (sh *strictHandler) TopContainer(w http.ResponseWriter, r *http.Request, id Id, cid ContainerId) {
+	var request TopContainerRequestObject
+
+	request.Id = id
+	request.Cid = cid
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.TopContainer(ctx, request.(TopContainerRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "TopContainer")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(TopContainerResponseObject); ok {
+		if err := validResponse.VisitTopContainerResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UnpauseContainer operation middleware
+func (sh *strictHandler) UnpauseContainer(w http.ResponseWriter, r *http.Request, id Id, cid ContainerId) {
+	var request UnpauseContainerRequestObject
+
+	request.Id = id
+	request.Cid = cid
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.UnpauseContainer(ctx, request.(UnpauseContainerRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UnpauseContainer")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UnpauseContainerResponseObject); ok {
+		if err := validResponse.VisitUnpauseContainerResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetDockerDiskUsage operation middleware
+func (sh *strictHandler) GetDockerDiskUsage(w http.ResponseWriter, r *http.Request, id Id) {
+	var request GetDockerDiskUsageRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetDockerDiskUsage(ctx, request.(GetDockerDiskUsageRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetDockerDiskUsage")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetDockerDiskUsageResponseObject); ok {
+		if err := validResponse.VisitGetDockerDiskUsageResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// StreamDockerEvents operation middleware
+func (sh *strictHandler) StreamDockerEvents(w http.ResponseWriter, r *http.Request, id Id) {
+	var request StreamDockerEventsRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.StreamDockerEvents(ctx, request.(StreamDockerEventsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "StreamDockerEvents")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(StreamDockerEventsResponseObject); ok {
+		if err := validResponse.VisitStreamDockerEventsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListImages operation middleware
+func (sh *strictHandler) ListImages(w http.ResponseWriter, r *http.Request, id Id) {
+	var request ListImagesRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListImages(ctx, request.(ListImagesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListImages")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListImagesResponseObject); ok {
+		if err := validResponse.VisitListImagesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PruneImages operation middleware
+func (sh *strictHandler) PruneImages(w http.ResponseWriter, r *http.Request, id Id) {
+	var request PruneImagesRequestObject
+
+	request.Id = id
+
+	var body PruneImagesJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PruneImages(ctx, request.(PruneImagesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PruneImages")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PruneImagesResponseObject); ok {
+		if err := validResponse.VisitPruneImagesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PullImage operation middleware
+func (sh *strictHandler) PullImage(w http.ResponseWriter, r *http.Request, id Id) {
+	var request PullImageRequestObject
+
+	request.Id = id
+
+	var body PullImageJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PullImage(ctx, request.(PullImageRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PullImage")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PullImageResponseObject); ok {
+		if err := validResponse.VisitPullImageResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RemoveImage operation middleware
+func (sh *strictHandler) RemoveImage(w http.ResponseWriter, r *http.Request, id Id, iid ImageId, params RemoveImageParams) {
+	var request RemoveImageRequestObject
+
+	request.Id = id
+	request.Iid = iid
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.RemoveImage(ctx, request.(RemoveImageRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RemoveImage")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RemoveImageResponseObject); ok {
+		if err := validResponse.VisitRemoveImageResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// InspectImage operation middleware
+func (sh *strictHandler) InspectImage(w http.ResponseWriter, r *http.Request, id Id, iid ImageId) {
+	var request InspectImageRequestObject
+
+	request.Id = id
+	request.Iid = iid
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.InspectImage(ctx, request.(InspectImageRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "InspectImage")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(InspectImageResponseObject); ok {
+		if err := validResponse.VisitInspectImageResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// TagImage operation middleware
+func (sh *strictHandler) TagImage(w http.ResponseWriter, r *http.Request, id Id, iid ImageId) {
+	var request TagImageRequestObject
+
+	request.Id = id
+	request.Iid = iid
+
+	var body TagImageJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.TagImage(ctx, request.(TagImageRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "TagImage")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(TagImageResponseObject); ok {
+		if err := validResponse.VisitTagImageResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetDockerInfo operation middleware
+func (sh *strictHandler) GetDockerInfo(w http.ResponseWriter, r *http.Request, id Id) {
+	var request GetDockerInfoRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetDockerInfo(ctx, request.(GetDockerInfoRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetDockerInfo")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetDockerInfoResponseObject); ok {
+		if err := validResponse.VisitGetDockerInfoResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListNetworks operation middleware
+func (sh *strictHandler) ListNetworks(w http.ResponseWriter, r *http.Request, id Id) {
+	var request ListNetworksRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListNetworks(ctx, request.(ListNetworksRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListNetworks")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListNetworksResponseObject); ok {
+		if err := validResponse.VisitListNetworksResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateNetwork operation middleware
+func (sh *strictHandler) CreateNetwork(w http.ResponseWriter, r *http.Request, id Id) {
+	var request CreateNetworkRequestObject
+
+	request.Id = id
+
+	var body CreateNetworkJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.CreateNetwork(ctx, request.(CreateNetworkRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateNetwork")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CreateNetworkResponseObject); ok {
+		if err := validResponse.VisitCreateNetworkResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PruneNetworks operation middleware
+func (sh *strictHandler) PruneNetworks(w http.ResponseWriter, r *http.Request, id Id) {
+	var request PruneNetworksRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PruneNetworks(ctx, request.(PruneNetworksRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PruneNetworks")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PruneNetworksResponseObject); ok {
+		if err := validResponse.VisitPruneNetworksResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RemoveNetwork operation middleware
+func (sh *strictHandler) RemoveNetwork(w http.ResponseWriter, r *http.Request, id Id, nid NetworkId) {
+	var request RemoveNetworkRequestObject
+
+	request.Id = id
+	request.Nid = nid
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.RemoveNetwork(ctx, request.(RemoveNetworkRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RemoveNetwork")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RemoveNetworkResponseObject); ok {
+		if err := validResponse.VisitRemoveNetworkResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// InspectNetwork operation middleware
+func (sh *strictHandler) InspectNetwork(w http.ResponseWriter, r *http.Request, id Id, nid NetworkId) {
+	var request InspectNetworkRequestObject
+
+	request.Id = id
+	request.Nid = nid
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.InspectNetwork(ctx, request.(InspectNetworkRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "InspectNetwork")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(InspectNetworkResponseObject); ok {
+		if err := validResponse.VisitInspectNetworkResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ConnectNetwork operation middleware
+func (sh *strictHandler) ConnectNetwork(w http.ResponseWriter, r *http.Request, id Id, nid NetworkId) {
+	var request ConnectNetworkRequestObject
+
+	request.Id = id
+	request.Nid = nid
+
+	var body ConnectNetworkJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ConnectNetwork(ctx, request.(ConnectNetworkRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ConnectNetwork")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ConnectNetworkResponseObject); ok {
+		if err := validResponse.VisitConnectNetworkResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DisconnectNetwork operation middleware
+func (sh *strictHandler) DisconnectNetwork(w http.ResponseWriter, r *http.Request, id Id, nid NetworkId) {
+	var request DisconnectNetworkRequestObject
+
+	request.Id = id
+	request.Nid = nid
+
+	var body DisconnectNetworkJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.DisconnectNetwork(ctx, request.(DisconnectNetworkRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DisconnectNetwork")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DisconnectNetworkResponseObject); ok {
+		if err := validResponse.VisitDisconnectNetworkResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PruneDocker operation middleware
+func (sh *strictHandler) PruneDocker(w http.ResponseWriter, r *http.Request, id Id) {
+	var request PruneDockerRequestObject
+
+	request.Id = id
+
+	var body PruneDockerJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PruneDocker(ctx, request.(PruneDockerRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PruneDocker")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PruneDockerResponseObject); ok {
+		if err := validResponse.VisitPruneDockerResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetDockerVersion operation middleware
+func (sh *strictHandler) GetDockerVersion(w http.ResponseWriter, r *http.Request, id Id) {
+	var request GetDockerVersionRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetDockerVersion(ctx, request.(GetDockerVersionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetDockerVersion")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetDockerVersionResponseObject); ok {
+		if err := validResponse.VisitGetDockerVersionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListVolumes operation middleware
+func (sh *strictHandler) ListVolumes(w http.ResponseWriter, r *http.Request, id Id) {
+	var request ListVolumesRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListVolumes(ctx, request.(ListVolumesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListVolumes")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListVolumesResponseObject); ok {
+		if err := validResponse.VisitListVolumesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateVolume operation middleware
+func (sh *strictHandler) CreateVolume(w http.ResponseWriter, r *http.Request, id Id) {
+	var request CreateVolumeRequestObject
+
+	request.Id = id
+
+	var body CreateVolumeJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.CreateVolume(ctx, request.(CreateVolumeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateVolume")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CreateVolumeResponseObject); ok {
+		if err := validResponse.VisitCreateVolumeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PruneVolumes operation middleware
+func (sh *strictHandler) PruneVolumes(w http.ResponseWriter, r *http.Request, id Id) {
+	var request PruneVolumesRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PruneVolumes(ctx, request.(PruneVolumesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PruneVolumes")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PruneVolumesResponseObject); ok {
+		if err := validResponse.VisitPruneVolumesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RemoveVolume operation middleware
+func (sh *strictHandler) RemoveVolume(w http.ResponseWriter, r *http.Request, id Id, name VolumeName, params RemoveVolumeParams) {
+	var request RemoveVolumeRequestObject
+
+	request.Id = id
+	request.Name = name
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.RemoveVolume(ctx, request.(RemoveVolumeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RemoveVolume")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RemoveVolumeResponseObject); ok {
+		if err := validResponse.VisitRemoveVolumeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetVolume operation middleware
+func (sh *strictHandler) GetVolume(w http.ResponseWriter, r *http.Request, id Id, name VolumeName) {
+	var request GetVolumeRequestObject
+
+	request.Id = id
+	request.Name = name
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetVolume(ctx, request.(GetVolumeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetVolume")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetVolumeResponseObject); ok {
+		if err := validResponse.VisitGetVolumeResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -3292,57 +9591,151 @@ func (sh *strictHandler) CreateSetupLink(w http.ResponseWriter, r *http.Request,
 // const string: with thousands of chunks the chained `+` fold is several
 // times slower for the Go compiler than parsing a slice literal.
 var swaggerSpec = []string{
-	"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",
-	"3rTDulXw5F8M1f6DtTpVT4rupr8G8Vl9Wf13AA==",
+	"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",
+	"+KXchDV+qpItjd8at4c9fH34fwMA",
 }
 
 // decodeSpec returns the embedded OpenAPI spec as raw JSON bytes,

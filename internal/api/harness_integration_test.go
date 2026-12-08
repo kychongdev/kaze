@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -21,20 +22,31 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	dockerclient "github.com/moby/moby/client"
 	"github.com/pquerna/otp/totp"
 	"github.com/stretchr/testify/require"
 
 	"github.com/kychongdev/kaze/internal/access"
 	"github.com/kychongdev/kaze/internal/api/openapi"
 	"github.com/kychongdev/kaze/internal/audit"
+	"github.com/kychongdev/kaze/internal/docker"
+	"github.com/kychongdev/kaze/internal/fleet"
 	"github.com/kychongdev/kaze/internal/identity"
 	"github.com/kychongdev/kaze/internal/secret"
 	"github.com/kychongdev/kaze/internal/testdb"
+	"github.com/kychongdev/kaze/internal/testdocker"
 )
 
 // database is the PostgreSQL container shared by the tests of this package.
 // Each test takes its own database from it.
 var database *testdb.Server
+
+// dockerDaemon is the Docker-in-Docker daemon shared by the tests of this
+// package. It is never the daemon of the machine the tests run on.
+var dockerDaemon *testdocker.Daemon
+
+// testImage is small and has a shell, which is all the Docker tests need.
+const testImage = "busybox:1.37"
 
 func TestMain(m *testing.M) {
 	os.Exit(runTests(m))
@@ -56,7 +68,45 @@ func runTests(m *testing.M) int {
 
 	database = server
 
+	daemon, err := testdocker.Start(context.Background())
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "starting test docker daemon:", err)
+
+		return 1
+	}
+
+	defer func() {
+		if err := daemon.Stop(); err != nil {
+			fmt.Fprintln(os.Stderr, "stopping test docker daemon:", err)
+		}
+	}()
+
+	dockerDaemon = daemon
+
+	if err := pullTestImage(context.Background()); err != nil {
+		fmt.Fprintln(os.Stderr, "pulling test image:", err)
+
+		return 1
+	}
+
 	return m.Run()
+}
+
+// pullTestImage downloads the image once, so tests that run side by side
+// do not all start their own pull.
+func pullTestImage(ctx context.Context) error {
+	serverID := uuid.New()
+
+	direct, err := docker.NewDirect(dockerDaemon.Host(), serverID)
+	if err != nil {
+		return fmt.Errorf("connecting to test docker daemon: %w", err)
+	}
+
+	pullErr := docker.New(direct).PullImage(ctx, serverID, testImage, nil, func(docker.PullProgress) error {
+		return nil
+	})
+
+	return errors.Join(pullErr, direct.Close())
 }
 
 // totpStep is how long one TOTP code lasts.
@@ -83,16 +133,39 @@ func (c *fakeClock) Advance(d time.Duration) {
 	c.now = c.now.Add(d)
 }
 
-// harness is a complete Kaze API on its own empty database.
+// harness is a complete Kaze API on its own empty database. It has one
+// server, "local" in the group "Local", which is the test Docker daemon.
 type harness struct {
 	t         *testing.T
 	clock     *fakeClock
 	identity  *identity.Service
+	fleet     *fleet.Service
+	docker    *docker.Service
 	publicURL *url.URL
 	baseURL   string
+	group     access.Group
+	server    fleet.Server
+	// rawDocker is Docker's own client for the test daemon, for setting up
+	// and looking at things the API has no endpoint for.
+	rawDocker *dockerclient.Client
 }
 
-func newHarness(t *testing.T) *harness {
+// harnessOption changes how the HTTP server of a harness is set up.
+type harnessOption func(*httptest.Server)
+
+// withTimeouts gives the HTTP server the read and write timeouts the real
+// server has, only shorter, for tests that must outlive them. Like the real
+// server it keeps idle connections for longer than that: otherwise the
+// server would close a connection just as the test client reuses it.
+func withTimeouts(read, write time.Duration) harnessOption {
+	return func(server *httptest.Server) {
+		server.Config.ReadTimeout = read
+		server.Config.WriteTimeout = write
+		server.Config.IdleTimeout = time.Minute
+	}
+}
+
+func newHarness(t *testing.T, options ...harnessOption) *harness {
 	t.Helper()
 
 	pool := database.NewPool(t)
@@ -115,24 +188,59 @@ func newHarness(t *testing.T) *harness {
 	publicURL, err := url.Parse("http://localhost:8080")
 	require.NoError(t, err)
 
+	fleetService := fleet.New(pool, sealer)
+
+	group, err := accessService.CreateGroup(t.Context(), "Local", "The test Docker daemon.")
+	require.NoError(t, err)
+
+	local, err := fleetService.RegisterServer(t.Context(), fleet.RegisterParams{GroupID: group.ID, Name: "local"})
+	require.NoError(t, err)
+
+	direct, err := docker.NewDirect(dockerDaemon.Host(), local.ID)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, direct.Close()) })
+
+	rawDocker, err := direct.Client(t.Context(), local.ID)
+	require.NoError(t, err)
+
+	dockerService := docker.New(direct)
+
 	server, err := New(
 		t.Context(),
 		Config{PublicURL: publicURL, SessionIdle: time.Hour, SessionMax: 2 * time.Hour},
-		Deps{Pool: pool, Identity: identityService, Access: accessService, Audit: auditLog, Logger: logger},
+		Deps{
+			Pool:     pool,
+			Identity: identityService,
+			Access:   accessService,
+			Audit:    auditLog,
+			Fleet:    fleetService,
+			Docker:   dockerService,
+			Logger:   logger,
+		},
 		WithClock(clock.Now),
 	)
 	require.NoError(t, err)
 	t.Cleanup(server.Close)
 
-	httpServer := httptest.NewServer(server)
+	httpServer := httptest.NewUnstartedServer(server)
+	for _, option := range options {
+		option(httpServer)
+	}
+
+	httpServer.Start()
 	t.Cleanup(httpServer.Close)
 
 	return &harness{
 		t:         t,
 		clock:     clock,
 		identity:  identityService,
+		fleet:     fleetService,
+		docker:    dockerService,
 		publicURL: publicURL,
 		baseURL:   httpServer.URL,
+		group:     group,
+		server:    local,
+		rawDocker: rawDocker,
 	}
 }
 

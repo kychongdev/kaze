@@ -22,6 +22,13 @@ tags:
   - name: access
   - name: groups
   - name: audit
+  - name: servers
+  - name: docker
+  - name: containers
+  - name: images
+  - name: volumes
+  - name: networks
+  - name: registries
 
 paths:
   /auth/login:
@@ -536,6 +543,980 @@ paths:
         default:
           $ref: "#/components/responses/Problem"
 
+  /servers:
+    get:
+      tags: [servers]
+      operationId: listServers
+      summary: Servers in the groups where the current user holds `server.view`.
+      x-kaze-access: permission:server.view
+      responses:
+        "200":
+          description: Visible servers.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Server"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /servers/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [servers]
+      operationId: getServer
+      x-kaze-access: permission:server.view
+      responses:
+        "200":
+          description: The server.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Server"
+        default:
+          $ref: "#/components/responses/Problem"
+    patch:
+      tags: [servers]
+      operationId: updateServer
+      x-kaze-access: permission:server.edit
+      x-kaze-audit: server.update
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateServerRequest"
+      responses:
+        "200":
+          description: Updated.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Server"
+        default:
+          $ref: "#/components/responses/Problem"
+    delete:
+      tags: [servers]
+      operationId: deleteServer
+      summary: Remove the server from Kaze. Nothing on the server itself is touched.
+      x-kaze-access: permission:server.remove
+      x-kaze-audit: server.remove
+      responses:
+        "204":
+          description: Removed.
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /servers/{id}/docker/info:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [docker]
+      operationId: getDockerInfo
+      summary: What `docker info` shows, in Docker's own JSON.
+      x-kaze-access: permission:server.view
+      responses:
+        "200":
+          $ref: "#/components/responses/DockerObject"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /servers/{id}/docker/version:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [docker]
+      operationId: getDockerVersion
+      summary: What `docker version` shows about the daemon, in Docker's own JSON.
+      x-kaze-access: permission:server.view
+      responses:
+        "200":
+          $ref: "#/components/responses/DockerObject"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /servers/{id}/docker/df:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [docker]
+      operationId: getDockerDiskUsage
+      summary: Disk space used by images, containers, volumes and the build cache.
+      x-kaze-access: permission:server.view
+      responses:
+        "200":
+          description: One entry per kind.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/DiskUsage"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /servers/{id}/docker/events:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [docker]
+      operationId: streamDockerEvents
+      summary: Docker events as they happen (server-sent events).
+      description: Each `event` message carries a `DockerEvent` as JSON.
+      x-kaze-access: permission:server.view
+      responses:
+        "200":
+          $ref: "#/components/responses/EventStream"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /servers/{id}/docker/prune:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [docker]
+      operationId: pruneDocker
+      summary: Remove unused containers, images, volumes, networks and build cache.
+      x-kaze-access: permission:system.prune
+      x-kaze-audit: docker.prune
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PruneRequest"
+      responses:
+        "200":
+          description: What was removed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PruneReport"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /servers/{id}/docker/containers:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [containers]
+      operationId: listContainers
+      x-kaze-access: permission:container.view
+      parameters:
+        - name: all
+          in: query
+          description: Include stopped containers.
+          schema:
+            type: boolean
+            default: false
+      responses:
+        "200":
+          description: The containers.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Container"
+        default:
+          $ref: "#/components/responses/Problem"
+    post:
+      tags: [containers]
+      operationId: createContainer
+      summary: Create a container, pulling its image first if the server does not have it.
+      description: Publishing a port also needs `container.publish_ports`.
+      x-kaze-access: permission:container.create
+      x-kaze-audit: container.create
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ContainerSpec"
+      responses:
+        "201":
+          description: Created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ContainerCreated"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /servers/{id}/docker/containers/{cid}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - $ref: "#/components/parameters/ContainerId"
+    get:
+      tags: [containers]
+      operationId: inspectContainer
+      summary: Docker's full description of the container.
+      description: Values of environment variables are hidden unless the user holds `container.view_env`.
+      x-kaze-access: permission:container.view
+      responses:
+        "200":
+          $ref: "#/components/responses/DockerObject"
+        default:
+          $ref: "#/components/responses/Problem"
+    delete:
+      tags: [containers]
+      operationId: removeContainer
+      x-kaze-access: permission:container.remove
+      x-kaze-audit: container.remove
+      parameters:
+        - name: force
+          in: query
+          description: Remove the container even when it is running.
+          schema:
+            type: boolean
+            default: false
+        - name: volumes
+          in: query
+          description: Also remove the container's anonymous volumes.
+          schema:
+            type: boolean
+            default: false
+      responses:
+        "204":
+          description: Removed.
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /servers/{id}/docker/containers/{cid}/start:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - $ref: "#/components/parameters/ContainerId"
+    post:
+      tags: [containers]
+      operationId: startContainer
+      x-kaze-access: permission:container.start_stop
+      x-kaze-audit: container.start
+      responses:
+        "204":
+          description: Started.
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /servers/{id}/docker/containers/{cid}/stop:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - $ref: "#/components/parameters/ContainerId"
+    post:
+      tags: [containers]
+      operationId: stopContainer
+      x-kaze-access: permission:container.start_stop
+      x-kaze-audit: container.stop
+      parameters:
+        - $ref: "#/components/parameters/StopTimeout"
+      responses:
+        "204":
+          description: Stopped.
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /servers/{id}/docker/containers/{cid}/restart:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - $ref: "#/components/parameters/ContainerId"
+    post:
+      tags: [containers]
+      operationId: restartContainer
+      x-kaze-access: permission:container.start_stop
+      x-kaze-audit: container.restart
+      parameters:
+        - $ref: "#/components/parameters/StopTimeout"
+      responses:
+        "204":
+          description: Restarted.
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /servers/{id}/docker/containers/{cid}/kill:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - $ref: "#/components/parameters/ContainerId"
+    post:
+      tags: [containers]
+      operationId: killContainer
+      x-kaze-access: permission:container.start_stop
+      x-kaze-audit: container.kill
+      parameters:
+        - name: signal
+          in: query
+          description: The signal to send. The default is SIGKILL.
+          schema:
+            type: string
+            pattern: "^(SIG)?[A-Z0-9+-]{1,16}$"
+      responses:
+        "204":
+          description: Signal sent.
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /servers/{id}/docker/containers/{cid}/pause:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - $ref: "#/components/parameters/ContainerId"
+    post:
+      tags: [containers]
+      operationId: pauseContainer
+      x-kaze-access: permission:container.start_stop
+      x-kaze-audit: container.pause
+      responses:
+        "204":
+          description: Paused.
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /servers/{id}/docker/containers/{cid}/unpause:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - $ref: "#/components/parameters/ContainerId"
+    post:
+      tags: [containers]
+      operationId: unpauseContainer
+      x-kaze-access: permission:container.start_stop
+      x-kaze-audit: container.unpause
+      responses:
+        "204":
+          description: Resumed.
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /servers/{id}/docker/containers/{cid}/rename:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - $ref: "#/components/parameters/ContainerId"
+    post:
+      tags: [containers]
+      operationId: renameContainer
+      x-kaze-access: permission:container.edit
+      x-kaze-audit: container.rename
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RenameContainerRequest"
+      responses:
+        "204":
+          description: Renamed.
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /servers/{id}/docker/containers/{cid}/recreate:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - $ref: "#/components/parameters/ContainerId"
+    post:
+      tags: [containers]
+      operationId: recreateContainer
+      summary: Edit a container by replacing it with a changed copy.
+      description: |
+        Docker cannot change ports, environment, mounts, the image or the restart
+        policy of a container that exists, so Kaze creates a new one with the same
+        name and removes the old one. If the new one cannot start, the old one is
+        put back. Data the old container kept outside a volume is not carried over.
+
+        Fields left out keep their current value. Publishing a port also needs
+        `container.publish_ports`.
+      x-kaze-access: permission:container.edit
+      x-kaze-audit: container.recreate
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ContainerEdit"
+      responses:
+        "200":
+          description: The new container.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ContainerCreated"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /servers/{id}/docker/containers/{cid}/logs:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - $ref: "#/components/parameters/ContainerId"
+    get:
+      tags: [containers]
+      operationId: streamContainerLogs
+      summary: The container's log (server-sent events).
+      description: Each `log` message carries a `LogLine` as JSON. When the log is complete, or the container stops while following, the stream ends with an `end` message.
+      x-kaze-access: permission:container.logs
+      parameters:
+        - name: tail
+          in: query
+          description: How many lines from the end to start with. Leave out for the whole log.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100000
+        - name: since
+          in: query
+          description: Leave out lines older than this.
+          schema:
+            type: string
+            format: date-time
+        - name: follow
+          in: query
+          description: Keep the stream open and send new lines as they are written.
+          schema:
+            type: boolean
+            default: false
+        - name: timestamps
+          in: query
+          schema:
+            type: boolean
+            default: false
+      responses:
+        "200":
+          $ref: "#/components/responses/EventStream"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /servers/{id}/docker/containers/{cid}/stats:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - $ref: "#/components/parameters/ContainerId"
+    get:
+      tags: [containers]
+      operationId: streamContainerStats
+      summary: Live CPU, memory, network and disk use, about once a second (server-sent events).
+      description: Each `stats` message carries a `ContainerStats` as JSON. The stream ends with an `end` message when the container is removed.
+      x-kaze-access: permission:container.view
+      responses:
+        "200":
+          $ref: "#/components/responses/EventStream"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /servers/{id}/docker/containers/{cid}/top:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - $ref: "#/components/parameters/ContainerId"
+    get:
+      tags: [containers]
+      operationId: topContainer
+      summary: The processes running inside the container.
+      x-kaze-access: permission:container.view
+      responses:
+        "200":
+          description: The process table.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Processes"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /servers/{id}/docker/containers/{cid}/exec:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - $ref: "#/components/parameters/ContainerId"
+    get:
+      tags: [containers]
+      operationId: execContainer
+      summary: Open a shell inside the container (WebSocket).
+      description: |
+        The request must be a WebSocket upgrade from the dashboard's own origin.
+
+        Binary messages carry terminal bytes in both directions. The client may
+        send the text message `{"type":"resize","cols":120,"rows":40}`. When the
+        command ends the server sends `{"type":"exit","code":0}` and closes.
+      x-kaze-access: permission:container.exec
+      x-kaze-audit: container.exec
+      parameters:
+        - name: command
+          in: query
+          description: The program to run. The default is `/bin/sh`.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 255
+        - name: user
+          in: query
+          description: Run as this user instead of the container's own.
+          schema:
+            type: string
+            pattern: "^[a-zA-Z0-9_.:-]{1,64}$"
+        - name: cols
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 1000
+            default: 80
+        - name: rows
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 1000
+            default: 24
+      responses:
+        "101":
+          description: Switching to the WebSocket protocol.
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /servers/{id}/docker/images:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [images]
+      operationId: listImages
+      x-kaze-access: permission:image.view
+      responses:
+        "200":
+          description: The images.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Image"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /servers/{id}/docker/images/pull:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [images]
+      operationId: pullImage
+      summary: Pull an image and report progress (server-sent events).
+      description: |
+        Each `progress` message carries a `PullProgress` as JSON. The stream ends
+        with a `done` message, or an `error` message carrying a `Problem`.
+
+        If the server's group has a login for the image's registry, it is used.
+      x-kaze-access: permission:image.pull
+      x-kaze-audit: image.pull
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PullImageRequest"
+      responses:
+        "200":
+          $ref: "#/components/responses/EventStream"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /servers/{id}/docker/images/prune:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [images]
+      operationId: pruneImages
+      summary: Remove images no container uses.
+      x-kaze-access: permission:system.prune
+      x-kaze-audit: image.prune
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PruneImagesRequest"
+      responses:
+        "200":
+          description: What was removed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PruneReport"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /servers/{id}/docker/images/{iid}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - $ref: "#/components/parameters/ImageId"
+    get:
+      tags: [images]
+      operationId: inspectImage
+      summary: Docker's full description of the image.
+      x-kaze-access: permission:image.view
+      responses:
+        "200":
+          $ref: "#/components/responses/DockerObject"
+        default:
+          $ref: "#/components/responses/Problem"
+    delete:
+      tags: [images]
+      operationId: removeImage
+      summary: Delete the image, or take one of its names off.
+      x-kaze-access: permission:image.remove
+      x-kaze-audit: image.remove
+      parameters:
+        - name: force
+          in: query
+          description: Remove the image even when containers or several names use it. Not used together with `tag`.
+          schema:
+            type: boolean
+            default: false
+        - name: tag
+          in: query
+          description: |
+            Take only this name off the image, such as `nginx:1.27`. It must be
+            one of the image's names. The image is deleted when it was the last.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 512
+      responses:
+        "200":
+          description: The names taken off and the layers deleted.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/RemovedImage"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /servers/{id}/docker/images/{iid}/tag:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - $ref: "#/components/parameters/ImageId"
+    post:
+      tags: [images]
+      operationId: tagImage
+      summary: Give the image another name.
+      x-kaze-access: permission:image.pull
+      x-kaze-audit: image.tag
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TagImageRequest"
+      responses:
+        "204":
+          description: Tagged.
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /servers/{id}/docker/volumes:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [volumes]
+      operationId: listVolumes
+      x-kaze-access: permission:volume.view
+      responses:
+        "200":
+          description: The volumes.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Volume"
+        default:
+          $ref: "#/components/responses/Problem"
+    post:
+      tags: [volumes]
+      operationId: createVolume
+      x-kaze-access: permission:volume.create
+      x-kaze-audit: volume.create
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateVolumeRequest"
+      responses:
+        "201":
+          description: Created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Volume"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /servers/{id}/docker/volumes/prune:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [volumes]
+      operationId: pruneVolumes
+      summary: Remove volumes no container uses, and the data in them.
+      x-kaze-access: permission:system.prune
+      x-kaze-audit: volume.prune
+      responses:
+        "200":
+          description: What was removed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PruneReport"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /servers/{id}/docker/volumes/{name}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - $ref: "#/components/parameters/VolumeName"
+    get:
+      tags: [volumes]
+      operationId: getVolume
+      x-kaze-access: permission:volume.view
+      responses:
+        "200":
+          description: The volume.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Volume"
+        default:
+          $ref: "#/components/responses/Problem"
+    delete:
+      tags: [volumes]
+      operationId: removeVolume
+      summary: Remove the volume and the data in it.
+      x-kaze-access: permission:volume.remove
+      x-kaze-audit: volume.remove
+      parameters:
+        - name: force
+          in: query
+          schema:
+            type: boolean
+            default: false
+      responses:
+        "204":
+          description: Removed.
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /servers/{id}/docker/networks:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [networks]
+      operationId: listNetworks
+      x-kaze-access: permission:network.view
+      responses:
+        "200":
+          description: The networks.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Network"
+        default:
+          $ref: "#/components/responses/Problem"
+    post:
+      tags: [networks]
+      operationId: createNetwork
+      x-kaze-access: permission:network.create
+      x-kaze-audit: network.create
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateNetworkRequest"
+      responses:
+        "201":
+          description: Created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NetworkCreated"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /servers/{id}/docker/networks/prune:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [networks]
+      operationId: pruneNetworks
+      summary: Remove networks no container uses.
+      x-kaze-access: permission:system.prune
+      x-kaze-audit: network.prune
+      responses:
+        "200":
+          description: What was removed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PruneReport"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /servers/{id}/docker/networks/{nid}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - $ref: "#/components/parameters/NetworkId"
+    get:
+      tags: [networks]
+      operationId: inspectNetwork
+      summary: Docker's full description of the network, with the containers on it.
+      x-kaze-access: permission:network.view
+      responses:
+        "200":
+          $ref: "#/components/responses/DockerObject"
+        default:
+          $ref: "#/components/responses/Problem"
+    delete:
+      tags: [networks]
+      operationId: removeNetwork
+      x-kaze-access: permission:network.remove
+      x-kaze-audit: network.remove
+      responses:
+        "204":
+          description: Removed.
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /servers/{id}/docker/networks/{nid}/connect:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - $ref: "#/components/parameters/NetworkId"
+    post:
+      tags: [networks]
+      operationId: connectNetwork
+      summary: Attach a container to the network.
+      x-kaze-access: permission:network.create
+      x-kaze-audit: network.connect
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NetworkConnectRequest"
+      responses:
+        "204":
+          description: Connected.
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /servers/{id}/docker/networks/{nid}/disconnect:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - $ref: "#/components/parameters/NetworkId"
+    post:
+      tags: [networks]
+      operationId: disconnectNetwork
+      summary: Detach a container from the network.
+      x-kaze-access: permission:network.create
+      x-kaze-audit: network.disconnect
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NetworkDisconnectRequest"
+      responses:
+        "204":
+          description: Disconnected.
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /ports:
+    get:
+      tags: [docker]
+      operationId: listPublishedPorts
+      summary: Every published port on every server where the user holds `container.view`.
+      description: Servers that did not answer are listed in `unreachable`, so a missing port is never mistaken for a closed one.
+      x-kaze-access: permission:container.view
+      responses:
+        "200":
+          description: The published ports.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublishedPorts"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /groups/{id}/registries:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [registries]
+      operationId: listRegistries
+      summary: The group's logins for private image registries. Passwords are never returned.
+      x-kaze-access: permission:registry.view
+      responses:
+        "200":
+          description: The registry logins.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Registry"
+        default:
+          $ref: "#/components/responses/Problem"
+    post:
+      tags: [registries]
+      operationId: createRegistry
+      x-kaze-access: permission:registry.manage
+      x-kaze-audit: registry.create
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateRegistryRequest"
+      responses:
+        "201":
+          description: Stored.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Registry"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /registries/{rid}:
+    parameters:
+      - $ref: "#/components/parameters/RegistryId"
+    patch:
+      tags: [registries]
+      operationId: updateRegistry
+      x-kaze-access: permission:registry.manage
+      x-kaze-audit: registry.update
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateRegistryRequest"
+      responses:
+        "200":
+          description: Updated.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Registry"
+        default:
+          $ref: "#/components/responses/Problem"
+    delete:
+      tags: [registries]
+      operationId: deleteRegistry
+      x-kaze-access: permission:registry.manage
+      x-kaze-audit: registry.delete
+      responses:
+        "204":
+          description: Deleted.
+        default:
+          $ref: "#/components/responses/Problem"
+
 components:
   parameters:
     Id:
@@ -553,6 +1534,52 @@ components:
         type: string
         minLength: 20
         maxLength: 100
+    RegistryId:
+      name: rid
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    ContainerId:
+      name: cid
+      in: path
+      required: true
+      description: A container ID or name.
+      schema:
+        type: string
+        pattern: "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$"
+    ImageId:
+      name: iid
+      in: path
+      required: true
+      description: An image ID, with or without the `sha256:` prefix.
+      schema:
+        type: string
+        pattern: "^(sha256:)?[a-f0-9]{12,64}$"
+    VolumeName:
+      name: name
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,254}$"
+    NetworkId:
+      name: nid
+      in: path
+      required: true
+      description: A network ID or name.
+      schema:
+        type: string
+        pattern: "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$"
+    StopTimeout:
+      name: timeout
+      in: query
+      description: Seconds to wait before the container is killed. Leave out for the container's own setting.
+      schema:
+        type: integer
+        minimum: 0
+        maximum: 3600
 
   responses:
     Problem:
@@ -561,6 +1588,22 @@ components:
         application/problem+json:
           schema:
             $ref: "#/components/schemas/Problem"
+    DockerObject:
+      description: A JSON object exactly as Docker returns it.
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: true
+    EventStream:
+      description: |
+        A server-sent event stream. Every message has an `event` name and a JSON
+        `data` line. A stream that fails after it started ends with an `error`
+        message carrying a `Problem`.
+      content:
+        text/event-stream:
+          schema:
+            type: string
 
   schemas:
     Problem:
@@ -921,3 +1964,663 @@ components:
         result:
           type: string
           enum: [ok, denied, error]
+
+    Server:
+      type: object
+      required: [id, group_id, name, hostname, os, arch, kernel, agent_version, docker_version, is_kaze_host, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        group_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        hostname:
+          type: string
+        os:
+          type: string
+        arch:
+          type: string
+        kernel:
+          type: string
+        agent_version:
+          type: string
+        docker_version:
+          type: string
+        is_kaze_host:
+          type: boolean
+          description: True for the server Kaze itself runs on.
+        last_seen_at:
+          type: string
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+
+    UpdateServerRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 64
+
+    DiskUsage:
+      type: object
+      required: [kind, total, active, size, reclaimable]
+      properties:
+        kind:
+          type: string
+          enum: [images, containers, volumes, build_cache]
+        total:
+          type: integer
+          format: int64
+        active:
+          type: integer
+          format: int64
+        size:
+          type: integer
+          format: int64
+          description: Bytes.
+        reclaimable:
+          type: integer
+          format: int64
+          description: Bytes a prune would free.
+
+    PruneRequest:
+      type: object
+      properties:
+        containers:
+          type: boolean
+          description: Remove stopped containers.
+        images:
+          type: boolean
+          description: Remove images no container uses.
+        all_images:
+          type: boolean
+          description: With `images`, also remove unused images that have a name.
+        volumes:
+          type: boolean
+          description: Remove volumes no container uses, and the data in them.
+        networks:
+          type: boolean
+        build_cache:
+          type: boolean
+
+    PruneImagesRequest:
+      type: object
+      properties:
+        all:
+          type: boolean
+          description: Also remove unused images that have a name. By default only nameless images go.
+
+    PruneReport:
+      type: object
+      required: [containers, images, volumes, networks, space_reclaimed]
+      properties:
+        containers:
+          type: integer
+        images:
+          type: integer
+        volumes:
+          type: integer
+        networks:
+          type: integer
+        space_reclaimed:
+          type: integer
+          format: int64
+          description: Bytes.
+
+    Port:
+      type: object
+      required: [container_port, protocol]
+      properties:
+        container_port:
+          type: integer
+          minimum: 1
+          maximum: 65535
+        protocol:
+          type: string
+          enum: [tcp, udp, sctp]
+        host_ip:
+          type: string
+          description: The server address the port is bound to. Empty or left out means every address.
+          maxLength: 45
+        host_port:
+          type: integer
+          minimum: 0
+          maximum: 65535
+          description: 0 or left out means not published (in a list), or "pick a free port" (when creating).
+
+    Mount:
+      type: object
+      required: [type, source, target]
+      properties:
+        type:
+          type: string
+          enum: [volume, bind]
+        source:
+          type: string
+          description: The volume name, or the path on the server for a bind mount.
+          minLength: 1
+          maxLength: 4096
+        target:
+          type: string
+          description: The path inside the container.
+          minLength: 1
+          maxLength: 4096
+        read_only:
+          type: boolean
+
+    RestartPolicy:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          enum: ["no", always, unless-stopped, on-failure]
+        max_retries:
+          type: integer
+          minimum: 0
+          maximum: 1000
+          description: Used with on-failure only.
+
+    Container:
+      type: object
+      required: [id, name, image, image_id, command, state, status, created_at, ports, labels, project]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        image:
+          type: string
+        image_id:
+          type: string
+        command:
+          type: string
+        state:
+          type: string
+          description: Docker's state word, such as running or exited.
+        status:
+          type: string
+          description: Docker's sentence, such as "Up 2 hours".
+        created_at:
+          type: string
+          format: date-time
+        ports:
+          type: array
+          items:
+            $ref: "#/components/schemas/Port"
+        labels:
+          type: object
+          additionalProperties:
+            type: string
+        project:
+          type: string
+          description: The Compose project the container belongs to; empty if none.
+
+    ContainerSpec:
+      type: object
+      required: [image]
+      properties:
+        name:
+          type: string
+          pattern: "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$"
+        image:
+          type: string
+          minLength: 1
+          maxLength: 512
+        command:
+          type: array
+          maxItems: 256
+          items:
+            type: string
+            maxLength: 4096
+        entrypoint:
+          type: array
+          maxItems: 256
+          items:
+            type: string
+            maxLength: 4096
+        env:
+          type: array
+          description: Entries of the form KEY=VALUE.
+          maxItems: 512
+          items:
+            type: string
+            maxLength: 32768
+        ports:
+          type: array
+          description: Ports to publish on the server.
+          maxItems: 256
+          items:
+            $ref: "#/components/schemas/Port"
+        mounts:
+          type: array
+          maxItems: 128
+          items:
+            $ref: "#/components/schemas/Mount"
+        restart_policy:
+          $ref: "#/components/schemas/RestartPolicy"
+        labels:
+          type: object
+          maxProperties: 256
+          additionalProperties:
+            type: string
+            maxLength: 4096
+        network:
+          type: string
+          description: The network to join. Leave out for Docker's default bridge.
+          pattern: "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$"
+        start:
+          type: boolean
+          default: true
+
+    ContainerEdit:
+      type: object
+      properties:
+        image:
+          type: string
+          minLength: 1
+          maxLength: 512
+        env:
+          type: array
+          description: The complete new list, entries of the form KEY=VALUE.
+          maxItems: 512
+          items:
+            type: string
+            maxLength: 32768
+        ports:
+          type: array
+          description: The complete new list of published ports.
+          maxItems: 256
+          items:
+            $ref: "#/components/schemas/Port"
+        mounts:
+          type: array
+          description: The complete new list of mounts.
+          maxItems: 128
+          items:
+            $ref: "#/components/schemas/Mount"
+        restart_policy:
+          $ref: "#/components/schemas/RestartPolicy"
+
+    ContainerCreated:
+      type: object
+      required: [id, warnings]
+      properties:
+        id:
+          type: string
+        warnings:
+          type: array
+          description: Things worth a second look, such as a port open to the internet.
+          items:
+            type: string
+
+    RenameContainerRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          pattern: "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$"
+
+    Processes:
+      type: object
+      required: [titles, rows]
+      properties:
+        titles:
+          type: array
+          items:
+            type: string
+        rows:
+          type: array
+          items:
+            type: array
+            items:
+              type: string
+
+    LogLine:
+      type: object
+      required: [stream, text]
+      properties:
+        stream:
+          type: string
+          enum: [stdout, stderr]
+        text:
+          type: string
+
+    ContainerStats:
+      type: object
+      required: [at, cpu_percent, memory_used, memory_limit, network_rx, network_tx, block_read, block_write, processes]
+      properties:
+        at:
+          type: string
+          format: date-time
+        cpu_percent:
+          type: number
+          description: 100 means one fully used CPU core.
+        memory_used:
+          type: integer
+          format: int64
+        memory_limit:
+          type: integer
+          format: int64
+        network_rx:
+          type: integer
+          format: int64
+        network_tx:
+          type: integer
+          format: int64
+        block_read:
+          type: integer
+          format: int64
+        block_write:
+          type: integer
+          format: int64
+        processes:
+          type: integer
+          format: int64
+
+    DockerEvent:
+      type: object
+      required: [at, type, action, id, attributes]
+      properties:
+        at:
+          type: string
+          format: date-time
+        type:
+          type: string
+        action:
+          type: string
+        id:
+          type: string
+        attributes:
+          type: object
+          additionalProperties:
+            type: string
+
+    Image:
+      type: object
+      required: [id, tags, digests, size, created_at, containers, labels]
+      properties:
+        id:
+          type: string
+        tags:
+          type: array
+          items:
+            type: string
+        digests:
+          type: array
+          items:
+            type: string
+        size:
+          type: integer
+          format: int64
+        created_at:
+          type: string
+          format: date-time
+        containers:
+          type: integer
+          format: int64
+          description: How many containers use the image; -1 when Docker did not count.
+        labels:
+          type: object
+          additionalProperties:
+            type: string
+
+    PullImageRequest:
+      type: object
+      required: [image]
+      properties:
+        image:
+          type: string
+          description: The image name, such as nginx:1.27 or ghcr.io/org/app:v2.
+          minLength: 1
+          maxLength: 512
+
+    PullProgress:
+      type: object
+      required: [layer, status, current, total]
+      properties:
+        layer:
+          type: string
+        status:
+          type: string
+        current:
+          type: integer
+          format: int64
+        total:
+          type: integer
+          format: int64
+
+    RemovedImage:
+      type: object
+      properties:
+        untagged:
+          type: string
+        deleted:
+          type: string
+
+    TagImageRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          description: The new name, such as registry.example.com/app:v2.
+          minLength: 1
+          maxLength: 512
+
+    Volume:
+      type: object
+      required: [name, driver, mountpoint, scope, created_at, labels]
+      properties:
+        name:
+          type: string
+        driver:
+          type: string
+        mountpoint:
+          type: string
+        scope:
+          type: string
+        created_at:
+          type: string
+          description: Docker's own text; some drivers leave it empty.
+        labels:
+          type: object
+          additionalProperties:
+            type: string
+
+    CreateVolumeRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          pattern: "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,254}$"
+        driver:
+          type: string
+          pattern: "^[a-zA-Z0-9][a-zA-Z0-9_./:-]{0,254}$"
+        labels:
+          type: object
+          maxProperties: 256
+          additionalProperties:
+            type: string
+            maxLength: 4096
+
+    Network:
+      type: object
+      required: [id, name, driver, scope, internal, subnets, created_at, labels]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        driver:
+          type: string
+        scope:
+          type: string
+        internal:
+          type: boolean
+        subnets:
+          type: array
+          items:
+            type: string
+        created_at:
+          type: string
+          format: date-time
+        labels:
+          type: object
+          additionalProperties:
+            type: string
+
+    CreateNetworkRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          pattern: "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$"
+        driver:
+          type: string
+          pattern: "^[a-zA-Z0-9][a-zA-Z0-9_./:-]{0,254}$"
+        internal:
+          type: boolean
+        subnet:
+          type: string
+          description: An address range in CIDR form, such as 172.30.0.0/24.
+          maxLength: 64
+        labels:
+          type: object
+          maxProperties: 256
+          additionalProperties:
+            type: string
+            maxLength: 4096
+
+    NetworkCreated:
+      type: object
+      required: [id]
+      properties:
+        id:
+          type: string
+
+    NetworkConnectRequest:
+      type: object
+      required: [container]
+      properties:
+        container:
+          type: string
+          pattern: "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$"
+
+    NetworkDisconnectRequest:
+      type: object
+      required: [container]
+      properties:
+        container:
+          type: string
+          pattern: "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$"
+        force:
+          type: boolean
+
+    PublishedPort:
+      type: object
+      required: [server_id, server_name, container_id, container_name, container_port, protocol, host_ip, host_port, public]
+      properties:
+        server_id:
+          type: string
+          format: uuid
+        server_name:
+          type: string
+        container_id:
+          type: string
+        container_name:
+          type: string
+        container_port:
+          type: integer
+        protocol:
+          type: string
+        host_ip:
+          type: string
+        host_port:
+          type: integer
+        public:
+          type: boolean
+          description: True when other machines can reach the port, not only the server itself.
+
+    PublishedPorts:
+      type: object
+      required: [ports, unreachable]
+      properties:
+        ports:
+          type: array
+          items:
+            $ref: "#/components/schemas/PublishedPort"
+        unreachable:
+          type: array
+          description: Servers that did not answer; their ports are not in the list.
+          items:
+            type: string
+            format: uuid
+
+    Registry:
+      type: object
+      required: [id, group_id, name, host, username, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        group_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        host:
+          type: string
+          description: The registry's host as it appears in image names, such as ghcr.io.
+        username:
+          type: string
+        updated_at:
+          type: string
+          format: date-time
+
+    CreateRegistryRequest:
+      type: object
+      required: [name, host, username, password]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 64
+        host:
+          type: string
+          minLength: 1
+          maxLength: 255
+        username:
+          type: string
+          minLength: 1
+          maxLength: 255
+        password:
+          type: string
+          minLength: 1
+          maxLength: 4096
+
+    UpdateRegistryRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 64
+        username:
+          type: string
+          minLength: 1
+          maxLength: 255
+        password:
+          type: string
+          minLength: 1
+          maxLength: 4096

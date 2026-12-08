@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"net/http"
 	"net/netip"
 
 	"github.com/getkin/kin-openapi/routers"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/kychongdev/kaze/internal/access"
 	"github.com/kychongdev/kaze/internal/audit"
+	"github.com/kychongdev/kaze/internal/fleet"
 	"github.com/kychongdev/kaze/internal/identity"
 )
 
@@ -31,6 +33,14 @@ type requestState struct {
 	op         *operation
 	route      *routers.Route
 	pathParams map[string]string
+	// server is set by authorize for operations under /servers/{id}, after
+	// the user's permission for that server's group was checked.
+	server *fleet.Server
+	// groupID is the group the operation acts in, when it has one.
+	groupID *uuid.UUID
+	// request is the request as the handler sees it. Only the WebSocket
+	// endpoints need it, to take over the connection.
+	request *http.Request
 }
 
 func withRequestState(ctx context.Context, state *requestState) context.Context {
@@ -55,6 +65,16 @@ func clientIP(ctx context.Context) *netip.Addr {
 	}
 
 	return &ip
+}
+
+// serverFrom returns the server an operation under /servers/{id} is for.
+// authorize guarantees it is set for those operations.
+func serverFrom(ctx context.Context) fleet.Server {
+	if server := stateFrom(ctx).server; server != nil {
+		return *server
+	}
+
+	return fleet.Server{}
 }
 
 func withUser(ctx context.Context, user identity.User) context.Context {
@@ -98,6 +118,12 @@ func draftFrom(ctx context.Context) *auditDraft {
 // auditTarget records what the operation acted on, such as "user:<id>".
 func auditTarget(ctx context.Context, kind string, id uuid.UUID) {
 	draftFrom(ctx).entry.Target = kind + ":" + id.String()
+}
+
+// auditObject records a Docker object the operation acted on, such as
+// "container:web".
+func auditObject(ctx context.Context, kind, name string) {
+	draftFrom(ctx).entry.Target = kind + ":" + name
 }
 
 // auditDetail adds one detail to the entry. Values must not be secrets.

@@ -19,6 +19,7 @@ import (
 
 	"github.com/kychongdev/kaze/internal/api/openapi"
 	"github.com/kychongdev/kaze/internal/audit"
+	"github.com/kychongdev/kaze/internal/fleet"
 	"github.com/kychongdev/kaze/internal/identity"
 )
 
@@ -286,15 +287,44 @@ func (s *Server) sessionUser(ctx context.Context, rawID string) (identity.User, 
 	return s.identity.SessionUser(ctx, id, s.sessions.GetInt(ctx, sessionEpoch))
 }
 
+// Route prefixes of the operations that act inside one server group. For
+// these, holding the permission somewhere is not enough: it must be held for
+// that group.
+const (
+	serverRoutePrefix = "/servers/{id}"
+	groupRoutePrefix  = "/groups/{id}/"
+)
+
+// decision is the outcome of the access check for one request.
+type decision int
+
+const (
+	decisionUnknown decision = iota
+	// decisionAllow lets the request through.
+	decisionAllow
+	// decisionDeny answers 403 and writes an audit entry.
+	decisionDeny
+	// decisionHide answers 404: the user may not even know the server or
+	// group exists.
+	decisionHide
+)
+
+// verdict is a decision with the message for a hidden target.
+type verdict struct {
+	decision decision
+	// hiddenDetail is what a 404 says, such as "No such server.".
+	hiddenDetail string
+}
+
 // authorize enforces what the operation declares in x-kaze-access. It runs
 // for every request, so no handler can be reached without passing it. A
 // logged-in user who is refused is written to the audit log.
 func (s *Server) authorize(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
-		op := stateFrom(ctx).op
+		state := stateFrom(ctx)
 
-		if op.access == accessPublic {
+		if state.op.access == accessPublic {
 			next.ServeHTTP(w, r)
 
 			return
@@ -307,7 +337,7 @@ func (s *Server) authorize(next http.Handler) http.Handler {
 			return
 		}
 
-		isAllowed, err := s.isAllowed(ctx, user, op)
+		result, err := s.decide(ctx, user, state)
 		if err != nil {
 			s.logger.ErrorContext(ctx, "checking access", "error", err)
 			s.writeProblem(w, r, http.StatusInternalServerError, "")
@@ -315,15 +345,123 @@ func (s *Server) authorize(next http.Handler) http.Handler {
 			return
 		}
 
-		if !isAllowed {
+		switch result.decision {
+		case decisionAllow:
+			next.ServeHTTP(w, r)
+		case decisionHide:
+			s.writeProblem(w, r, http.StatusNotFound, result.hiddenDetail)
+		case decisionDeny, decisionUnknown:
 			s.recordDenied(ctx, r, user)
 			s.writeProblem(w, r, http.StatusForbidden, "You are not allowed to do this.")
-
-			return
+		default:
+			// A decision this switch does not know must not let anyone in.
+			s.recordDenied(ctx, r, user)
+			s.writeProblem(w, r, http.StatusForbidden, "You are not allowed to do this.")
 		}
-
-		next.ServeHTTP(w, r)
 	})
+}
+
+// decide works out whether the user may call the operation. For operations
+// inside one server group it also loads the server and checks the
+// permission for exactly that group, so handlers never have to.
+func (s *Server) decide(ctx context.Context, user identity.User, state *requestState) (verdict, error) {
+	isAllowed, err := s.isAllowed(ctx, user, state.op)
+	if err != nil {
+		return verdict{}, err
+	}
+
+	if !isAllowed {
+		return verdict{decision: decisionDeny}, nil
+	}
+
+	if state.op.access != accessPermission {
+		return verdict{decision: decisionAllow}, nil
+	}
+
+	switch {
+	case strings.HasPrefix(state.op.route, serverRoutePrefix):
+		return s.decideForServer(ctx, user, state)
+	case strings.HasPrefix(state.op.route, groupRoutePrefix):
+		return s.decideForGroup(ctx, user, state)
+	default:
+		// The operation spans groups; its handler narrows the result to
+		// the groups the permission is held for.
+		return verdict{decision: decisionAllow}, nil
+	}
+}
+
+func (s *Server) decideForServer(ctx context.Context, user identity.User, state *requestState) (verdict, error) {
+	hidden := verdict{decision: decisionHide, hiddenDetail: detailNoServer}
+
+	id, err := uuid.Parse(state.pathParams["id"])
+	if err != nil {
+		// Not an ID at all, so there is nothing to find.
+		return hidden, nil //nolint:nilerr // a malformed ID is answered like an unknown one
+	}
+
+	server, err := s.fleet.GetServer(ctx, id)
+	if errors.Is(err, fleet.ErrServerNotFound) {
+		return hidden, nil
+	}
+
+	if err != nil {
+		return verdict{}, err
+	}
+
+	result, err := s.decideForGroupID(ctx, user, state, server.GroupID)
+	if err != nil {
+		return verdict{}, err
+	}
+
+	if result.decision == decisionHide {
+		return hidden, nil
+	}
+
+	state.server = &server
+
+	return result, nil
+}
+
+func (s *Server) decideForGroup(ctx context.Context, user identity.User, state *requestState) (verdict, error) {
+	id, err := uuid.Parse(state.pathParams["id"])
+	if err != nil {
+		return verdict{decision: decisionHide, hiddenDetail: detailNoGroup}, nil //nolint:nilerr // as above
+	}
+
+	return s.decideForGroupID(ctx, user, state, id)
+}
+
+// decideForGroupID checks the operation's permission for one group. A user
+// with no access to the group at all is told it does not exist.
+func (s *Server) decideForGroupID(
+	ctx context.Context,
+	user identity.User,
+	state *requestState,
+	groupID uuid.UUID,
+) (verdict, error) {
+	subject := subjectOf(user)
+
+	isAllowed, err := s.access.Can(ctx, subject, state.op.permission, groupID)
+	if err != nil {
+		return verdict{}, err
+	}
+
+	state.groupID = &groupID
+
+	if isAllowed {
+		return verdict{decision: decisionAllow}, nil
+	}
+
+	effective, err := s.access.EffectiveFor(ctx, subject)
+	if err != nil {
+		return verdict{}, err
+	}
+
+	if !effective.VisibleGroups().Contains(groupID) {
+		return verdict{decision: decisionHide, hiddenDetail: detailNoGroup}, nil
+	}
+
+	return verdict{decision: decisionDeny}, nil
 }
 
 // isAllowed reports whether a logged-in user may call the operation at all.
@@ -365,7 +503,12 @@ func (s *Server) recordDenied(ctx context.Context, r *http.Request, user identit
 		IP:        clientIP(ctx),
 		Action:    action,
 		Target:    r.Method + " " + state.op.route,
+		GroupID:   state.groupID,
 		Result:    audit.ResultDenied,
+	}
+
+	if state.server != nil {
+		entry.ServerID = &state.server.ID
 	}
 
 	if id, hasID := state.pathParams["id"]; hasID {
@@ -454,6 +597,13 @@ func (s *Server) auditOperation(next openapi.StrictHandlerFunc, operationID stri
 			draft.entry.UserEmail = user.Email
 		}
 
+		state := stateFrom(ctx)
+		draft.entry.GroupID = state.groupID
+
+		if state.server != nil {
+			draft.entry.ServerID = &state.server.ID
+		}
+
 		response, err := next(withAuditDraft(ctx, draft), w, r, request)
 		if err != nil {
 			markFailed(draft, err)
@@ -464,6 +614,17 @@ func (s *Server) auditOperation(next openapi.StrictHandlerFunc, operationID stri
 		}
 
 		return response, err
+	}
+}
+
+// keepRequest stores the request in the shared state. The generated handlers
+// get only the decoded parameters, but a WebSocket endpoint needs the
+// request itself to take over the connection.
+func keepRequest(next openapi.StrictHandlerFunc, _ string) openapi.StrictHandlerFunc {
+	return func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		stateFrom(ctx).request = r
+
+		return next(ctx, w, r, request)
 	}
 }
 

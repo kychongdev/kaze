@@ -7,6 +7,8 @@ import (
 	"strconv"
 
 	"github.com/kychongdev/kaze/internal/access"
+	"github.com/kychongdev/kaze/internal/docker"
+	"github.com/kychongdev/kaze/internal/fleet"
 	"github.com/kychongdev/kaze/internal/identity"
 )
 
@@ -21,6 +23,13 @@ type problemError struct {
 func (e *problemError) Error() string {
 	return "api: http " + strconv.Itoa(e.status)
 }
+
+// What a request for something hidden is told. The words are the same
+// whether the thing does not exist or the user may not know that it does.
+const (
+	detailNoGroup  = "No such group."
+	detailNoServer = "No such server."
+)
 
 func newProblem(status int, detail string) *problemError {
 	return &problemError{status: status, detail: detail}
@@ -46,7 +55,7 @@ var knownProblems = []struct {
 	{err: identity.ErrLastSuperadmin, status: http.StatusConflict, detail: "This is the last active superadmin. Make another one first."},
 	{err: identity.ErrSessionInvalid, status: http.StatusUnauthorized, detail: "Log in first."},
 	{err: access.ErrRoleNotFound, status: http.StatusNotFound, detail: "No such role."},
-	{err: access.ErrGroupNotFound, status: http.StatusNotFound, detail: "No such group."},
+	{err: access.ErrGroupNotFound, status: http.StatusNotFound, detail: detailNoGroup},
 	{err: access.ErrNameTaken, status: http.StatusConflict, detail: "This name is already in use."},
 	{err: access.ErrInvalidName, status: http.StatusBadRequest, detail: "The name must be 1 to 64 characters."},
 	{err: access.ErrInvalidDescription, status: http.StatusBadRequest, detail: "The description must be at most 500 characters."},
@@ -54,6 +63,26 @@ var knownProblems = []struct {
 	{err: access.ErrUnknownRole, status: http.StatusBadRequest, detail: "One of the roles does not exist."},
 	{err: access.ErrUnknownGroup, status: http.StatusBadRequest, detail: "One of the groups does not exist."},
 	{err: access.ErrTooManyGrants, status: http.StatusBadRequest, detail: "Too many roles and permissions for one user."},
+	{err: access.ErrGroupInUse, status: http.StatusConflict, detail: "This group still has servers. Remove them first."},
+	{err: fleet.ErrServerNotFound, status: http.StatusNotFound, detail: detailNoServer},
+	{err: fleet.ErrRegistryNotFound, status: http.StatusNotFound, detail: "No such registry login."},
+	{err: fleet.ErrNameTaken, status: http.StatusConflict, detail: "Another server already has this name."},
+	{err: fleet.ErrInvalidName, status: http.StatusBadRequest, detail: "The name must be 1 to 64 characters."},
+	{err: fleet.ErrUnknownGroup, status: http.StatusNotFound, detail: detailNoGroup},
+	{err: fleet.ErrRegistryExists, status: http.StatusConflict, detail: "This group already has a login for that registry."},
+	{err: fleet.ErrInvalidHost, status: http.StatusBadRequest, detail: "The registry host must be a host name, such as ghcr.io."},
+	{err: fleet.ErrInvalidCredentials, status: http.StatusBadRequest, detail: "The registry username or password is not valid."},
+	{err: docker.ErrOffline, status: http.StatusServiceUnavailable, detail: "The server is offline."},
+}
+
+// dockerStatus maps the reason Docker refused something to an HTTP status.
+var dockerStatus = map[docker.ErrorKind]int{
+	docker.KindNotFound:    http.StatusNotFound,
+	docker.KindConflict:    http.StatusConflict,
+	docker.KindInvalid:     http.StatusBadRequest,
+	docker.KindUnavailable: http.StatusServiceUnavailable,
+	// Kaze passed the request on and Docker failed at it.
+	docker.KindFailed: http.StatusBadGateway,
 }
 
 // problemFor returns the response for an error a handler returned. isKnown
@@ -65,6 +94,14 @@ func problemFor(err error) (status int, detail string, isKnown bool) {
 
 	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 		return http.StatusRequestEntityTooLarge, "The request body is too large.", true
+	}
+
+	if dockerErr, ok := errors.AsType[*docker.Error](err); ok {
+		if status, hasStatus := dockerStatus[dockerErr.Kind]; hasStatus {
+			// Docker's own message says what is wrong ("container name
+			// already in use"); it names objects but holds no secrets.
+			return status, "Docker: " + dockerErr.Message + ".", true
+		}
 	}
 
 	for _, known := range knownProblems {

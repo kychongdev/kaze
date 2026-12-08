@@ -28,6 +28,8 @@ import (
 	"github.com/kychongdev/kaze/internal/access"
 	"github.com/kychongdev/kaze/internal/api/openapi"
 	"github.com/kychongdev/kaze/internal/audit"
+	"github.com/kychongdev/kaze/internal/docker"
+	"github.com/kychongdev/kaze/internal/fleet"
 	"github.com/kychongdev/kaze/internal/identity"
 )
 
@@ -81,7 +83,11 @@ type Deps struct {
 	Identity *identity.Service
 	Access   *access.Service
 	Audit    *audit.Log
-	Logger   *slog.Logger
+	// Fleet stores the servers and registry logins.
+	Fleet *fleet.Service
+	// Docker runs the Docker operations on those servers.
+	Docker *docker.Service
+	Logger *slog.Logger
 }
 
 // Option changes how a Server behaves.
@@ -105,6 +111,8 @@ type Server struct {
 	identity *identity.Service
 	access   *access.Service
 	audit    *audit.Log
+	fleet    *fleet.Service
+	docker   *docker.Service
 	logger   *slog.Logger
 	sessions *scs.SessionManager
 	// sessionStore is kept so Close can stop its cleanup goroutine.
@@ -148,6 +156,8 @@ func New(ctx context.Context, cfg Config, deps Deps, opts ...Option) (*Server, e
 		identity:       deps.Identity,
 		access:         deps.Access,
 		audit:          deps.Audit,
+		fleet:          deps.Fleet,
+		docker:         deps.Docker,
 		logger:         deps.Logger,
 		now:            time.Now,
 		specRouter:     specRouter,
@@ -251,7 +261,7 @@ func (s *Server) routes() http.Handler {
 
 		strict := openapi.NewStrictHandlerWithOptions(
 			s,
-			[]openapi.StrictMiddlewareFunc{s.auditOperation},
+			[]openapi.StrictMiddlewareFunc{s.auditOperation, keepRequest},
 			openapi.StrictHTTPServerOptions{
 				RequestErrorHandlerFunc: func(w http.ResponseWriter, r *http.Request, _ error) {
 					s.writeProblem(w, r, http.StatusBadRequest, "The request body could not be read.")
