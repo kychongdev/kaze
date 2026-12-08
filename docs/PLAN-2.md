@@ -232,4 +232,4 @@ Suggested on 2026-12-08 and not chosen yet:
 
 "Git deploy" means Kaze itself watches a Git repository. On every push it fetches the code, builds the images from the Dockerfiles in it, and deploys the Compose file from the repository. That is how Coolify, Dokploy or Heroku work. Kaze would then be the CI system: it would need build machines, build caches, Git credentials and a place to keep build logs.
 
-PLAN.md leaves it out (section 19). The deploy hooks of phase 10 cover the same need in the usual way: the CI you already use (GitHub Actions, GitLab CI) builds and pushes the image, then calls Kaze to deploy it.
+PLAN.md leaves it out (section 19), and that is settled (2026-12-08): Kaze will not become a CI system. It does not build images or read code from Git; it deploys images that are already built. The deploy hooks of phase 10 cover the same need in the usual way: the CI you already use (GitHub Actions, GitLab CI) builds and pushes the image, then calls Kaze to deploy it.
