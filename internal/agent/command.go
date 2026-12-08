@@ -175,10 +175,13 @@ func (a *Agent) serveCommand(ctx context.Context, stream *tunnel.Incoming) {
 
 	a.commands.Go(func() {
 		defer close(done)
-		defer a.gate.endCommand()
-		defer a.projectLocks.unlock(header.Project)
 
 		code := a.runCommand(lifetime, header, files, output)
+
+		// Free the project before saying the command ended: whoever reads
+		// the exit code may start the next command at once.
+		a.projectLocks.unlock(header.Project)
+		a.gate.endCommand()
 
 		if err := output.exit(code); err != nil {
 			a.logger.DebugContext(lifetime, "kaze left before the command ended", slog.Any("error", err))
