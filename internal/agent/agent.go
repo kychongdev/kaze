@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/moby/moby/client"
 
 	"github.com/kychongdev/kaze/internal/tunnel"
 )
@@ -50,6 +51,8 @@ type Agent struct {
 
 	dockerNetwork string
 	dockerAddress string
+	// docker is for the agent's own questions to Docker.
+	docker *client.Client
 
 	minBackoff time.Duration
 	maxBackoff time.Duration
@@ -90,7 +93,13 @@ func New(cfg Config, version string, logger *slog.Logger, opts ...Option) (*Agen
 		return nil, err
 	}
 
+	docker, err := newDockerClient(network, address)
+	if err != nil {
+		return nil, err
+	}
+
 	a := &Agent{
+		docker:        docker,
 		cfg:           cfg,
 		version:       version,
 		logger:        logger,
@@ -114,6 +123,7 @@ func New(cfg Config, version string, logger *slog.Logger, opts ...Option) (*Agen
 // longer after each failure.
 func (a *Agent) Run(ctx context.Context) error {
 	defer a.httpClient.CloseIdleConnections()
+	defer func() { _ = a.docker.Close() }()
 
 	a.logger.InfoContext(ctx, "agent started",
 		slog.String("server", a.cfg.ServerURL),
@@ -248,7 +258,9 @@ func (a *Agent) handleStream(ctx context.Context, stream *tunnel.Incoming) {
 		a.serveDocker(ctx, stream)
 	case tunnel.StreamTerminal:
 		a.serveTerminal(ctx, stream)
-	case tunnel.StreamTCP, tunnel.StreamCommand, tunnel.StreamMetrics:
+	case tunnel.StreamTCP:
+		a.serveTCP(ctx, stream)
+	case tunnel.StreamCommand, tunnel.StreamMetrics:
 		a.refuse(ctx, stream, "This agent does not serve "+stream.Type.String()+" streams yet. Upgrade the agent.")
 	default:
 		a.refuse(ctx, stream, "This agent does not know this kind of stream. Upgrade the agent.")

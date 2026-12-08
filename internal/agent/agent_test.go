@@ -383,7 +383,6 @@ func TestAgent_RefusesStreamsItDoesNotServe(t *testing.T) {
 		kind     tunnel.StreamType
 		expected string
 	}{
-		{kind: tunnel.StreamTCP, expected: "does not serve tcp streams yet"},
 		{kind: tunnel.StreamCommand, expected: "does not serve command streams yet"},
 		{kind: tunnel.StreamMetrics, expected: "does not serve metrics streams yet"},
 		{kind: tunnel.StreamType(77), expected: "does not know this kind of stream"},
