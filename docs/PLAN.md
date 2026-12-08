@@ -756,7 +756,7 @@ Kaze has no built-in backup. The documentation will cover a scheduled `pg_dump` 
 - To manage this machine's Docker without an agent, set `KAZE_DEV_DOCKER_HOST=unix:///var/run/docker.sock` in `.env`. Kaze then creates a group `Local` with a server `local` and logs a warning on every start. Everyone who can log in controls that Docker daemon, so the setting only works on `http://localhost`.
 - `make build` builds the dashboard and a binary that serves it. `make build-api` builds the binary without it and needs no Node; such a binary says "this build has no dashboard" at `/`.
 - While working on the dashboard: `npm run dev` in `web/` serves it on port 5173 with live reload and passes `/api` on to `kaze server` on port 8080. Set `KAZE_PUBLIC_URL=http://localhost:5173` so setup links point at it.
-- `make web-check` lints and tests the dashboard and checks that its generated API types are up to date.
+- `make web-check` lints and tests the dashboard, checks its formatting, and checks that its generated API types are up to date.
 
 ## 17. Phases
 
@@ -809,7 +809,9 @@ Done when: all of phase 2 works against a remote server through its agent.
 
 **The React UI starts here.** First screens: login with two-factor, servers, containers, logs and exec.
 
-**Status of the first screens: built** (December 2026). Sign-in with two-factor, the account setup page behind a setup link, the servers list with "add server", a server's containers with start, stop and restart, and a container's live log, terminal and details. Each was clicked through in a browser against a real Kaze with an agent and test containers, in the light and the dark theme and at phone width. Not there yet: users, roles and groups, the audit log, images, volumes, networks, registries, creating and editing containers.
+**Status of the first screens: built** (December 2026). Sign-in with two-factor, the account setup page behind a setup link, the servers list with "add server", a server's containers with start, stop and restart, and a container's live log, terminal and details. Each was clicked through in a browser against a real Kaze with an agent and test containers, in the light and the dark theme and at phone width. Not there yet: the audit log, images, volumes, networks, registries, creating and editing containers.
+
+**Status of users and access: built** (December 2026). Superadmins get three more areas: groups (add, rename, delete), roles (the three built-in ones and their own, with every permission of the catalog to tick) and users (add with a setup link, rename, make superadmin, disable, delete, a new setup link to reset password and two-factor). A user's page says what they may do: roles and single permissions, each for all groups or for one. The areas are in a sidebar that folds to icons and is a panel on a phone. People who are not superadmins do not see the three new areas, and a person with no access yet is told so on the servers page instead of getting an error. Clicked through in a browser against a real Kaze, in both themes and at phone width.
 
 ### Phase 4: host terminal
 

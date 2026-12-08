@@ -27,6 +27,7 @@ production.
 | `npm run dev` | Serve the dashboard with live reload |
 | `npm run build` | Type-check and build into `dist/` |
 | `npm run lint` | Lint |
+| `npm run format` | Format the code. `npm run format:check` only checks it |
 | `npm test` | Unit tests |
 | `npm run generate` | Rewrite `src/api/schema.d.ts` from `../api/openapi.yaml` |
 
@@ -37,7 +38,7 @@ the `kaze` binary.
 
 - `src/pages`: one file per screen.
 - `src/features`: the larger parts of a screen: the log viewer, the
-  terminal, the "add server" dialog.
+  terminal, the "add server" dialog, the editor for what a user may do.
 - `src/components`: shared pieces; `src/components/ui` holds the shadcn
   components (`npx shadcn@latest add <name>`).
 - `src/api`: the API client. `schema.d.ts` is generated: never edit it.

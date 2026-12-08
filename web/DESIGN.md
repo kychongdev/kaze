@@ -37,9 +37,16 @@ Dial: ENERGY 1 / RHYTHM 2 / MOTION 1
 
 ## Layout
 
-- One top bar. There is one area so far (servers), and a sidebar with one
-  entry would only take width from the tables. Revisit when there are more
-  areas than fit in a bar.
+- The areas of Kaze are in a sidebar on the left (the shadcn sidebar):
+  servers, and for superadmins groups, users and roles under
+  "Administration". The account menu is at its foot. It folds to a strip of
+  icons (the button in the top row, or Ctrl+B / Cmd+B outside a text field),
+  and the browser remembers that. On a phone it is a panel over the page.
+- The sidebar takes its share of the window, so a table drops columns by
+  the width of the page area (`@xl/page:`, `@3xl/page:`, `@4xl/page:`),
+  never by the width of the window (`sm:`, `md:`, `lg:`).
+- Controls are 44 px tall on a phone, so a finger hits them. This is set once
+  in the button and select components, never per page.
 - Every screen is built around the decision made on it. The servers list
   answers "which server, and is it reachable?", so the state comes right after
   the name.
