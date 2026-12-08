@@ -197,7 +197,7 @@ internal/
   compose/     Compose projects: storage, versions, deploy            (phase 7)
   metrics/     ingest, rollups, retention, live fan-out               (phase 6)
   alerts/      rules, evaluation, delivery                            (phase 8)
-  terminal/    browser WebSocket to stream bridge                     (phase 4)
+  terminal/    host terminals over the tunnel; the record of sessions
   swarm/       cluster routing, Swarm resources, stacks               (phase 9)
 web/           the dashboard (React, Vite, shadcn/ui). `web/embed.go` puts its build into the binary when built with the `embedui` tag
 deploy/        the reference deployment (Dockerfile, compose.yaml, Caddyfile, README.md) and compose.dev.yaml (development database)
@@ -327,7 +327,7 @@ All IDs are UUIDv7 unless noted. All tables have `created_at`; mutable ones have
 | Table | Columns | Notes |
 |---|---|---|
 | `audit_log` | `id` (bigint identity), `at`, `user_id`, `ip`, `action`, `server_id`, `target`, `detail` (jsonb), `result` (`ok`, `denied`, `error`) | Append only; partitioned by month; partitions older than 1 year are dropped |
-| `terminal_sessions` | `id`, `user_id`, `server_id`, `kind` (`host` or `exec`), `container_id`, `client_ip`, `started_at`, `ended_at` | Who had a shell, where and when. Content is not recorded |
+| `terminal_sessions` | `id`, `user_id`, `user_email`, `server_id`, `server_name`, `kind` (`host` or `exec`), `container_id`, `client_ip`, `started_at`, `ended_at` | Who had a shell, where and when. Content is not recorded. The email and the server name are kept so the row still says who and where after the user or the server is deleted. A shell is not opened when its row cannot be written. Rows still open when Kaze starts are ended then |
 
 ### Metrics
 
@@ -379,12 +379,14 @@ The agent only talks to an `https://` address. Plain `http://` is accepted for t
 
 Every stream starts with a 1-byte type and a length-prefixed JSON header (4 bytes of length, at most 64 KiB). The other side answers with one byte: `0` to accept, or `1` followed by a length-prefixed reason to refuse. So a stream that cannot be served fails with words ("Docker is not reachable on this server"), not with a connection that just closes.
 
-Only `docker` is served so far. An agent refuses the other types and says that it must be upgraded; Kaze refuses every stream an agent opens until `metrics` exists.
+`docker` and `terminal` are served so far. An agent refuses the other types and says that it must be upgraded; Kaze refuses every stream an agent opens until `metrics` exists.
+
+Serving `terminal` did not need a new protocol version: version 1 already described the stream, and an agent from before phase 4 refuses it with words ("upgrade the agent") while its Docker streams keep working. A new version would have locked those agents out of everything.
 
 | Type | Header | Body |
 |---|---|---|
 | `docker` | none | Raw bytes, copied both ways to the Docker socket |
-| `terminal` | `cols`, `rows` | Frames: `data`, `resize`, `exit` (1-byte kind, 4-byte length, payload) |
+| `terminal` | `cols`, `rows` | Frames of 1 byte kind, 4 bytes length and a payload of at most 32 KiB: `data` (1, terminal bytes, both ways), `resize` (2, columns and rows as 2 bytes each, from Kaze), `exit` (3, the exit code as 4 bytes, from the agent, last) |
 | `tcp` | `container_id`, `port` | Raw bytes, copied both ways to that container's port |
 | `command` | `name` (from the allowlist), typed arguments, `project` | Stdin carries the files; frames back: `stdout`, `stderr`, `exit` |
 | `metrics` | host facts on first open | Newline-delimited JSON samples |
@@ -398,8 +400,8 @@ Rules for specific streams:
 
 | Setting | Default | Purpose |
 |---|---|---|
-| `shell_user` | `root` | The user the host terminal runs as |
-| `no_terminal` | off | Disables the terminal stream on this host |
+| `shell_user` | `root` | The user the host terminal runs as. Set at enrollment with `--shell-user`. An agent that is not root can only start a shell as itself |
+| `no_terminal` | off | Disables the terminal stream on this host. Set at enrollment with `--no-terminal`. It lives in the agent's own config file, so Kaze cannot turn the terminal back on |
 | `ca_file` | system roots | A private CA for verifying the control plane |
 | `docker_host` | `unix:///var/run/docker.sock` | Where the Docker daemon listens |
 | Projects directory | `/var/lib/kaze/projects` | Where Compose files are written before running |
@@ -486,7 +488,7 @@ Event streams (SSE) send named messages with a JSON body:
 
 A failure before the first message is a normal error response. After that it is a last message named `error` with a problem body. A quiet stream gets a `: ping` comment every 15 seconds. A pull is written to the audit log when it ends, with its real outcome.
 
-Exec (WebSocket): binary messages are terminal bytes in both directions. The browser may send the text message `{"type":"resize","cols":120,"rows":40}`. The server sends `{"type":"exit","code":0}` and closes when the command ends. Anything else closes the connection. A browser on another site is refused by its `Origin`.
+Exec (WebSocket): binary messages are terminal bytes in both directions. The browser may send the text message `{"type":"resize","cols":120,"rows":40}`. The server sends `{"type":"exit","code":0}` and closes when the command ends, and `{"type":"idle"}` and closes after `KAZE_TERMINAL_IDLE` without a message from the browser (what the shell prints does not count). Anything else closes the connection. The host terminal speaks the same messages. A browser on another site is refused by its `Origin`.
 
 ### Previews
 
@@ -817,6 +819,12 @@ Done when: all of phase 2 works against a remote server through its agent.
 
 ### Phase 4: host terminal
 
+**Status: built** (December 2026). A user with `terminal.open` gets a real login shell on a remote server through its agent, in the dashboard (a "Terminal" button on the server's page); a user without it is refused. Tested through the real router with a real agent and a real shell: output, resize, exit code, the idle limit, every refusal, and that the shell does not outlive its terminal. Tried by hand in a browser against an agent on a Mac. Lint and both security scanners are clean.
+
+Container shells got the same idle limit and are recorded in `terminal_sessions` as well, which settles the open question about recording when an exec session ends.
+
+Not in this phase, on purpose: a screen that lists terminal sessions (the rows are written; the audit log shows every opening), and a host terminal for the development server, which has no agent.
+
 - `terminal` stream with PTY spawn, resize and exit.
 - Browser WebSocket bridge, 30 minute idle timeout.
 - `terminal.open` permission, `shell_user` and `no_terminal` settings, `terminal_sessions` records.
@@ -878,7 +886,8 @@ Done when: every endpoint in the Swarm table works against a multi-node test swa
 | Whether replacing a credential should stay a manual step on the server. It is the safe choice after a leak, but it means a visit to every server for a routine rotation. A second, automatic way over the live tunnel could be added for routine use | Before the first real deployment |
 | Whether Kaze should cap how much of a Docker answer it reads into memory. A server that was broken into controls what its agent sends back, and a very large answer could use up the memory of the Kaze machine | Before servers that are not fully trusted are added |
 | A first run of the reference deployment on a real domain, and a first tagged release, to confirm `deploy/` and `.goreleaser.yaml` end to end | Before the first real deployment |
-| Whether an exec session should be recorded when it ends as well as when it opens (today: one audit entry when the terminal opens) | Phase 4, with `terminal_sessions` |
+| A human review of `internal/store/migration/00004_terminal_sessions.sql` (the `terminal_sessions` table) | Before the first real deployment |
+| Whether agents from before a new stream type should count as "needs upgrade" in the servers list. Today such an agent shows as online and only the new feature says "upgrade the agent" | Before agents in the field lag behind Kaze |
 | The remaining UI tooling: router, data fetching, charts, terminal widget (the build tool and component library are already chosen) | Settled at the start of the UI, except charts: TanStack Router, TanStack Query and xterm.js. The chart library is chosen in phase 6, when there is something to chart |
 | A designed logo. The dashboard shows a small green wind mark drawn as a stand-in | Whenever one exists |
 | Whether `sslip.io` is reliable enough as the default, or the default should require a domain | Phase 5 |

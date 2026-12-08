@@ -13,8 +13,8 @@ Before any Go coding, review, debugging, troubleshooting, or setup task, load th
 - `cmd/kaze/` — the commands, one file each. No logic here.
 - `internal/app/` — the only place services are wired together (manual constructors).
 - `internal/identity`, `internal/access`, `internal/audit`, `internal/fleet` (servers, agent
-  credentials, registry logins), `internal/docker` (Docker operations) — features, flat, one
-  package each.
+  credentials, registry logins), `internal/docker` (Docker operations), `internal/terminal`
+  (host terminals and the record of who had a shell) — features, flat, one package each.
 - `internal/tunnel` (streams over one connection), `internal/hub` (connected agents, server side),
   `internal/agent` (the agent itself). A change to how a stream starts or what a stream type
   carries needs a new `tunnel.ProtocolVersion`: agents in the field speak the old one.
