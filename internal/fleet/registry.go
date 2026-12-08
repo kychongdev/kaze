@@ -212,6 +212,28 @@ func (s *Service) Credentials(
 	return Credentials{Host: row.Host, Username: row.Username, Password: string(password)}, true, nil
 }
 
+// GroupCredentials returns every registry login of a group in the clear,
+// for a tool that pulls images of its own choosing, such as Compose.
+func (s *Service) GroupCredentials(ctx context.Context, groupID uuid.UUID) ([]Credentials, error) {
+	rows, err := s.queries.ListRegistriesByGroup(ctx, groupID)
+	if err != nil {
+		return nil, fmt.Errorf("listing registries: %w", err)
+	}
+
+	credentials := make([]Credentials, 0, len(rows))
+
+	for _, row := range rows {
+		password, err := s.sealer.Open(row.PasswordEnc)
+		if err != nil {
+			return nil, fmt.Errorf("opening registry password: %w", err)
+		}
+
+		credentials = append(credentials, Credentials{Host: row.Host, Username: row.Username, Password: string(password)})
+	}
+
+	return credentials, nil
+}
+
 // NormalizeRegistryHost turns what a user typed into the host name Docker
 // uses in image names: lower case, no scheme, no path. The names people use
 // for Docker Hub all become docker.io. It returns ErrInvalidHost for

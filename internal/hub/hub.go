@@ -271,8 +271,8 @@ func (h *Hub) Client(ctx context.Context, serverID uuid.UUID) (*client.Client, e
 	return nil, docker.ErrOffline
 }
 
-// ErrNoAgent is returned by OpenTerminal and OpenTCP for the development
-// server, which Kaze reaches without an agent.
+// ErrNoAgent is returned by OpenTerminal, OpenTCP and OpenCommand for the
+// development server, which Kaze reaches without an agent.
 var ErrNoAgent = errors.New("hub: this server has no agent")
 
 // OpenTerminal starts a shell on the server itself and returns the stream
@@ -294,6 +294,17 @@ func (h *Hub) OpenTerminal(ctx context.Context, serverID uuid.UUID, size tunnel.
 // listening.
 func (h *Hub) OpenTCP(ctx context.Context, serverID uuid.UUID, target tunnel.TCPHeader) (net.Conn, error) {
 	return h.open(ctx, serverID, tunnel.StreamTCP, target)
+}
+
+// OpenCommand starts one Compose command on the server and returns the
+// stream that carries it. The caller sends the files the header lists and
+// reads the output (see tunnel.ReadOutput).
+//
+// The errors are those of OpenTerminal. A *tunnel.RefusedError says why
+// the agent will not run the command: Compose is not installed, another
+// command runs for the project, or the agent is too old.
+func (h *Hub) OpenCommand(ctx context.Context, serverID uuid.UUID, header tunnel.CommandHeader) (net.Conn, error) {
+	return h.open(ctx, serverID, tunnel.StreamCommand, header)
 }
 
 // open starts a stream that only an agent can serve.
