@@ -15,6 +15,9 @@ export type Access = Schemas["Access"]
 export type SetupLink = Schemas["SetupLink"]
 export type AuditEntry = Schemas["AuditEntry"]
 export type Preview = Schemas["Preview"]
+export type ComposeProject = Schemas["ComposeProject"]
+export type ComposeProjectDetail = Schemas["ComposeProjectDetail"]
+export type ComposeVersion = Schemas["ComposeVersion"]
 
 /** Where the API lives. The dashboard is served from the same origin. */
 export const API_BASE = "/api/v1"

@@ -139,4 +139,27 @@ describe("readEventStream", () => {
       readEventStream("/x", abort.signal, () => undefined)
     ).resolves.toBeUndefined()
   })
+
+  it("sends a method and a JSON body when asked", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(streamOf(["event: done\ndata: {}\n\n"]))
+    vi.stubGlobal("fetch", fetchMock)
+
+    const events: StreamEvent[] = []
+
+    await readEventStream(
+      "/servers/x/compose/shop",
+      new AbortController().signal,
+      (event) => events.push(event),
+      { method: "PUT", body: { compose: "services: {}" } }
+    )
+
+    expect(events).toEqual([{ event: "done", data: "{}" }])
+
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(init.method).toBe("PUT")
+    expect(init.body).toBe('{"compose":"services: {}"}')
+    expect(init.headers).toMatchObject({ "Content-Type": "application/json" })
+  })
 })

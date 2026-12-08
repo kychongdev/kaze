@@ -2,6 +2,13 @@ import { API_BASE, ApiError, detailOf } from "@/api/client"
 
 export type StreamEvent = { event: string; data: string }
 
+/** How to ask for a stream that is not a plain GET, such as a deploy. */
+export type StreamRequest = {
+  method?: "GET" | "POST" | "PUT" | "DELETE"
+  /** Sent as JSON. */
+  body?: unknown
+}
+
 /**
  * Reads a server-sent event stream of the API until it ends or `signal`
  * aborts it, and hands every message to `onEvent`.
@@ -13,14 +20,21 @@ export type StreamEvent = { event: string; data: string }
 export async function readEventStream(
   path: string,
   signal: AbortSignal,
-  onEvent: (event: StreamEvent) => void
+  onEvent: (event: StreamEvent) => void,
+  request: StreamRequest = {}
 ): Promise<void> {
   let response: Response
+
+  const hasBody = request.body !== undefined
 
   try {
     response = await fetch(API_BASE + path, {
       signal,
-      headers: { Accept: "text/event-stream" },
+      method: request.method ?? "GET",
+      headers: hasBody
+        ? { Accept: "text/event-stream", "Content-Type": "application/json" }
+        : { Accept: "text/event-stream" },
+      body: hasBody ? JSON.stringify(request.body) : undefined,
     })
   } catch {
     if (signal.aborted) {

@@ -107,6 +107,62 @@ export function containerQuery(serverId: string, containerId: string) {
   })
 }
 
+export function composeProjectsQuery(serverId: string) {
+  return queryOptions({
+    queryKey: ["servers", serverId, "compose"],
+    queryFn: () =>
+      unwrap(
+        api.GET("/servers/{id}/compose", { params: { path: { id: serverId } } })
+      ),
+    refetchInterval: REFRESH_MS,
+  })
+}
+
+export function composeProjectQuery(serverId: string, name: string) {
+  return queryOptions({
+    queryKey: ["servers", serverId, "compose", name],
+    queryFn: () =>
+      unwrap(
+        api.GET("/servers/{id}/compose/{name}", {
+          params: { path: { id: serverId, name } },
+        })
+      ),
+    refetchInterval: REFRESH_MS,
+  })
+}
+
+export function composeVersionsQuery(serverId: string, name: string) {
+  return queryOptions({
+    queryKey: ["servers", serverId, "compose", name, "versions"],
+    queryFn: () =>
+      unwrap(
+        api.GET("/servers/{id}/compose/{name}/versions", {
+          params: { path: { id: serverId, name } },
+        })
+      ),
+  })
+}
+
+/** The files of one version; version 0 is the current one. */
+export function composeFilesQuery(
+  serverId: string,
+  name: string,
+  version: number
+) {
+  return queryOptions({
+    queryKey: ["servers", serverId, "compose", name, "versions", version],
+    queryFn: () =>
+      unwrap(
+        api.GET("/servers/{id}/compose/{name}/versions/{version}", {
+          params: { path: { id: serverId, name, version } },
+        })
+      ),
+    // A stored version never changes; the current one changes with a deploy,
+    // which refetches it.
+    staleTime: version === 0 ? 2000 : Infinity,
+  })
+}
+
 /**
  * The parts of Docker's own container description the dashboard reads. The
  * API passes Docker's JSON through, so every field may be missing.
