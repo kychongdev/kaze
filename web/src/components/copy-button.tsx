@@ -1,32 +1,33 @@
-import { useEffect, useState } from "react"
+import { useRef, useState } from "react"
 import { RiCheckLine, RiFileCopyLine } from "@remixicon/react"
 
 import { Button } from "@/components/ui/button"
+import { useMountEffect } from "@/lib/use-mount-effect"
 
 const CONFIRM_MS = 2000
 
 /** Copies a text and says so for a moment, in words as well as with the icon. */
 export function CopyButton({ text, label }: { text: string; label: string }) {
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle")
+  const timer = useRef(0)
 
-  useEffect(() => {
-    if (state === "idle") {
-      return undefined
-    }
+  useMountEffect(() => () => window.clearTimeout(timer.current))
 
-    const timer = window.setTimeout(() => setState("idle"), CONFIRM_MS)
-
-    return () => window.clearTimeout(timer)
-  }, [state])
+  // Shows the outcome for a moment. A second click starts the moment over.
+  function show(outcome: "copied" | "failed") {
+    setState(outcome)
+    window.clearTimeout(timer.current)
+    timer.current = window.setTimeout(() => setState("idle"), CONFIRM_MS)
+  }
 
   async function copy() {
     try {
       await navigator.clipboard.writeText(text)
-      setState("copied")
+      show("copied")
     } catch {
       // The browser refused, for example on a page that is not served
       // securely. The text is on screen, so it can still be selected.
-      setState("failed")
+      show("failed")
     }
   }
 

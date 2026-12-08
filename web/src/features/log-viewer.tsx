@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react"
+import { useRef, useState } from "react"
 import { RiRefreshLine } from "@remixicon/react"
 
 import { messageOf } from "@/api/client"
@@ -13,6 +13,7 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { Spinner } from "@/components/ui/spinner"
 import { readEventStream } from "@/lib/event-stream"
+import { useMountEffect } from "@/lib/use-mount-effect"
 import { cn } from "@/lib/utils"
 
 /** How many of the newest lines are asked for when the log opens. */
@@ -38,10 +39,11 @@ export function LogViewer({
 }) {
   const [attempt, setAttempt] = useState(0)
 
-  // A new attempt starts from an empty log, which a key does without an effect.
+  // Another container or a new attempt starts from an empty log: the key
+  // mounts a fresh stream instead of an effect starting one over.
   return (
     <LogStream
-      key={attempt}
+      key={`${serverId}/${containerId}/${attempt}`}
       serverId={serverId}
       containerId={containerId}
       onReconnect={() => setAttempt((count) => count + 1)}
@@ -65,7 +67,7 @@ function LogStream({
   const [isAtEnd, setIsAtEnd] = useState(true)
   const scroller = useRef<HTMLDivElement>(null)
 
-  useEffect(() => {
+  useMountEffect(() => {
     const abort = new AbortController()
     const path =
       `/servers/${encodeURIComponent(serverId)}/docker/containers/` +
@@ -129,16 +131,18 @@ function LogStream({
       abort.abort()
       cancelAnimationFrame(frame)
     }
-  }, [serverId, containerId])
+  })
 
-  // Keeps the view on the newest line while the reader is at the end.
-  useLayoutEffect(() => {
+  // Keeps the view on the newest line while the reader is at the end. A
+  // new function each render, so React calls it after every render: new
+  // lines, "Jump to newest" and wrapping on or off.
+  const keepAtEnd = (node: HTMLDivElement | null) => {
     const element = scroller.current
 
-    if (element && isAtEnd) {
+    if (node && element && isAtEnd) {
       element.scrollTop = element.scrollHeight
     }
-  }, [lines, isAtEnd, isWrapping])
+  }
 
   function onScroll() {
     const element = scroller.current
@@ -222,9 +226,10 @@ function LogStream({
               This container has not written anything yet.
             </p>
           ) : null}
-          {lines.map((line) => (
+          {lines.map((line, index) => (
             <div
               key={line.id}
+              ref={index === lines.length - 1 ? keepAtEnd : undefined}
               className={cn(
                 isWrapping ? "break-all whitespace-pre-wrap" : "whitespace-pre",
                 // Error output is marked by weight as well as by color.

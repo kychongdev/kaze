@@ -18,8 +18,42 @@ export default defineConfig([
     languageOptions: {
       globals: globals.browser,
     },
+    settings: {
+      // So Effect Events may be called from useMountEffect, as from useEffect.
+      'react-hooks': { additionalEffectHooks: '^useMountEffect$' },
+    },
     rules: {
       'react-refresh/only-export-components': 'off',
+    },
+  },
+  {
+    // Components do not call effects themselves: see the no-use-effect skill.
+    // Hooks in src/lib may, and the shadcn components are left as generated.
+    files: ['src/**/*.{ts,tsx}'],
+    ignores: ['src/lib/**', 'src/components/ui/**'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            {
+              name: 'react',
+              importNames: ['useEffect', 'useLayoutEffect'],
+              message:
+                'Derive it, do it in an event handler, use a key or a query, or useMountEffect from @/lib/use-mount-effect.',
+            },
+          ],
+        },
+      ],
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector:
+            "MemberExpression[object.name='React'][property.name=/^use(Layout)?Effect$/]",
+          message:
+            'Derive it, do it in an event handler, use a key or a query, or useMountEffect from @/lib/use-mount-effect.',
+        },
+      ],
     },
   },
 ])

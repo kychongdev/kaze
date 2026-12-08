@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react"
+import { useMemo, useState, type ReactNode } from "react"
 import { keepPreviousData, useQuery } from "@tanstack/react-query"
 import {
   CartesianGrid,
@@ -28,6 +28,7 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { readEventStream } from "@/lib/event-stream"
+import { useMountEffect } from "@/lib/use-mount-effect"
 import { dateTime } from "@/lib/format"
 import {
   FRESH_MS,
@@ -106,14 +107,40 @@ function LiveMetrics({
   isOnline: boolean
   hasWrongClock: boolean
 }) {
+  const [attempt, setAttempt] = useState(0)
+
+  // Another server or a new attempt opens a fresh stream: the key mounts
+  // one instead of an effect starting it over. The stream begins with the
+  // last minutes Kaze holds, so the charts fill again at once.
+  return (
+    <LiveStream
+      key={`${serverId}/${attempt}`}
+      serverId={serverId}
+      isOnline={isOnline}
+      hasWrongClock={hasWrongClock}
+      onRetry={() => setAttempt((count) => count + 1)}
+    />
+  )
+}
+
+function LiveStream({
+  serverId,
+  isOnline,
+  hasWrongClock,
+  onRetry,
+}: {
+  serverId: string
+  isOnline: boolean
+  hasWrongClock: boolean
+  onRetry: () => void
+}) {
   const [samples, setSamples] = useState<MetricsSample[]>([])
   // When the newest sample arrived, by this browser's clock.
   const [receivedAt, setReceivedAt] = useState(0)
   const [failure, setFailure] = useState<unknown>(null)
-  const [attempt, setAttempt] = useState(0)
   const [now, setNow] = useState(() => Date.now())
 
-  useEffect(() => {
+  useMountEffect(() => {
     const controller = new AbortController()
     const openedAt = Date.now()
 
@@ -165,14 +192,14 @@ function LiveMetrics({
       })
 
     return () => controller.abort()
-  }, [serverId, attempt])
+  })
 
   // The time axis moves on while the server is quiet, so a gap shows.
-  useEffect(() => {
+  useMountEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 5_000)
 
     return () => window.clearInterval(timer)
-  }, [])
+  })
 
   const view = useMemo(() => viewOfSamples(samples), [samples])
 
@@ -181,10 +208,7 @@ function LiveMetrics({
       <LoadError
         title="The live metrics stopped"
         error={failure}
-        onRetry={() => {
-          setFailure(null)
-          setAttempt((count) => count + 1)
-        }}
+        onRetry={onRetry}
       />
     )
   }

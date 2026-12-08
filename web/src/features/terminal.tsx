@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react"
+import { useRef, useState } from "react"
 import { FitAddon } from "@xterm/addon-fit"
 import { Terminal as Xterm } from "@xterm/xterm"
 import { RiRefreshLine } from "@remixicon/react"
@@ -8,6 +8,7 @@ import "@xterm/xterm/css/xterm.css"
 import { API_BASE } from "@/api/client"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
+import { useMountEffect } from "@/lib/use-mount-effect"
 
 type Status =
   | { kind: "connecting" }
@@ -79,10 +80,11 @@ export function HostTerminal({ serverId }: { serverId: string }) {
 function Reopenable({ target }: { target: Target }) {
   const [attempt, setAttempt] = useState(0)
 
-  // A new attempt starts from a clean terminal, which a key does without an effect.
+  // Another shell or a new attempt starts from a clean terminal: the key
+  // mounts a fresh session instead of an effect starting one over.
   return (
     <TerminalSession
-      key={attempt}
+      key={`${target.path}/${attempt}`}
       target={target}
       onReconnect={() => setAttempt((count) => count + 1)}
     />
@@ -100,7 +102,7 @@ function TerminalSession({
   const host = useRef<HTMLDivElement>(null)
   const [status, setStatus] = useState<Status>({ kind: "connecting" })
 
-  useEffect(() => {
+  useMountEffect(() => {
     const element = host.current
     if (!element) {
       return undefined
@@ -197,7 +199,7 @@ function TerminalSession({
       socket.close()
       terminal.dispose()
     }
-  }, [path, unopened])
+  })
 
   const isOver = status.kind === "exited" || status.kind === "closed"
 
