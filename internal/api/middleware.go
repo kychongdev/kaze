@@ -190,10 +190,22 @@ func (s *Server) securityHeaders(next http.Handler) http.Handler {
 	})
 }
 
+// bodyLimitFor returns the largest body a request for path may have. A
+// Compose project is sent as two files of up to 1 MiB each, and JSON makes
+// text longer: every line break becomes two characters. Everything else
+// is small.
+func bodyLimitFor(path string) int64 {
+	if strings.Contains(path, "/compose/") {
+		return maxComposeBodyBytes
+	}
+
+	return maxBodyBytes
+}
+
 // limitBody caps the request body, so a huge upload cannot use up memory.
 func limitBody(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+		r.Body = http.MaxBytesReader(w, r.Body, bodyLimitFor(r.URL.Path))
 
 		next.ServeHTTP(w, r)
 	})

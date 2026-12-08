@@ -9,6 +9,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/kychongdev/kaze/internal/tunnel"
 )
 
 func TestResolveClientIP(t *testing.T) {
@@ -188,4 +190,23 @@ func TestSetupURL(t *testing.T) {
 			assert.Equal(t, tt.expected, SetupURL(publicURL, "tok"))
 		})
 	}
+}
+
+func TestBodyLimitFor(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, int64(maxBodyBytes), bodyLimitFor("/api/v1/auth/login"))
+	assert.Equal(t, int64(maxBodyBytes), bodyLimitFor("/api/v1/servers/x/compose"))
+
+	// A Compose file and a .env file of 1 MiB each do not fit in 1 MiB,
+	// least of all as JSON.
+	for _, path := range []string{
+		"/api/v1/servers/x/compose/shop",
+		"/api/v1/servers/x/compose/shop/import",
+	} {
+		assert.Equal(t, int64(maxComposeBodyBytes), bodyLimitFor(path), path)
+	}
+
+	assert.Greater(t, int64(maxComposeBodyBytes), int64(2*2*tunnel.MaxCommandFileBytes),
+		"two files, each twice as long as JSON")
 }

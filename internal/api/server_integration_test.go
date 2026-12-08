@@ -588,14 +588,22 @@ func TestServer_RateLimitCredentials(t *testing.T) {
 	h := newHarness(t)
 	visitor := h.newClient()
 
-	// Each attempt names another account, so only the limit per address can
-	// stop them, not the limit per account.
-	for i := range authRateLimit {
-		visitor.post("/auth/login", loginBody(fmt.Sprintf("user%d@example.com", i), "not the right password")).
+	// The limit counts the requests of one address within a minute of real
+	// time, so the attempts must be quick ones. A wrong password is slow on
+	// purpose, and twenty of them take longer than a minute on a busy
+	// machine: the window would move on and the test would count wrong. A
+	// wrong enrollment token is refused at once and is counted by the same
+	// limit.
+	for range authRateLimit {
+		visitor.post("/agent/enroll", map[string]any{"token": "not-an-enrollment-token-at-all"}).
 			problem(http.StatusUnauthorized)
 	}
 
-	visitor.post("/auth/login", loginBody("one-more@example.com", "not the right password")).
+	// The limit is one for every endpoint that takes credentials: a login
+	// from that address is refused now too.
+	visitor.post("/auth/login", loginBody("someone@example.com", "not the right password")).
+		problem(http.StatusTooManyRequests)
+	visitor.post("/agent/enroll", map[string]any{"token": "not-an-enrollment-token-at-all"}).
 		problem(http.StatusTooManyRequests)
 
 	// The rest of the API is still reachable.

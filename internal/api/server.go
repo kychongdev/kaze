@@ -46,6 +46,10 @@ const BasePath = "/api/v1"
 const (
 	// maxBodyBytes caps the size of a request body.
 	maxBodyBytes = 1 << 20
+	// maxComposeBodyBytes caps a request that carries a Compose file and a
+	// .env file: twice their limit together, for what JSON adds, and a
+	// little more.
+	maxComposeBodyBytes = 5 << 20
 
 	// authRateLimit is how many requests per minute one address may make to
 	// the endpoints that take credentials.
