@@ -195,7 +195,7 @@ internal/
   testdocker/  a Docker daemon in a container for integration tests (build tag `integration`)
   preview/     preview hostnames, their storage and the reverse proxy
   compose/     Compose projects: storage, versions, deploy            (phase 7)
-  metrics/     ingest, rollups, retention, live fan-out               (phase 6)
+  metrics/     ingest, rollups, retention, history and live fan-out
   alerts/      rules, evaluation, delivery                            (phase 8)
   terminal/    host terminals over the tunnel; the record of sessions
   swarm/       cluster routing, Swarm resources, stacks               (phase 9)
@@ -339,7 +339,9 @@ All IDs are UUIDv7 unless noted. All tables have `created_at`; mutable ones have
 | `metric_host_1m`, `metric_disk_1m`, `metric_net_1m` | Same keys, with average and maximum per minute | 14 days |
 | `metric_host_1h`, `metric_disk_1h`, `metric_net_1h` | Same keys, with average and maximum per hour | 1 year |
 
-- Raw and 1-minute tables are range-partitioned by day on `at`. A background job creates tomorrow's partition and drops expired ones, so there is no extension to install.
+- Raw and 1-minute tables are range-partitioned by day on `at`. Kaze creates yesterday's, today's and tomorrow's partitions at start and every hour, and drops a day once all of it is older than the retention, so there is no extension to install. Raw data is therefore kept between 24 and 48 hours.
+- The 1-hour tables are small and not partitioned; old rows are deleted.
+- Every table has a foreign key to `servers` with `ON DELETE CASCADE`: a deleted server's history goes with it.
 - At 50 servers this is roughly 7 million raw rows a day across the three tables, all dropped after 24 hours.
 
 ### Added in later phases
@@ -379,9 +381,9 @@ The agent only talks to an `https://` address. Plain `http://` is accepted for t
 
 Every stream starts with a 1-byte type and a length-prefixed JSON header (4 bytes of length, at most 64 KiB). The other side answers with one byte: `0` to accept, or `1` followed by a length-prefixed reason to refuse. So a stream that cannot be served fails with words ("Docker is not reachable on this server"), not with a connection that just closes.
 
-`docker`, `terminal` and `tcp` are served so far. An agent refuses the other types and says that it must be upgraded; Kaze refuses every stream an agent opens until `metrics` exists.
+`docker`, `terminal` and `tcp` (opened by Kaze) and `metrics` (opened by the agent) are served so far. An agent refuses the other types and says that it must be upgraded; Kaze refuses every stream an agent opens except `metrics`.
 
-Serving `terminal` did not need a new protocol version: version 1 already described the stream, and an agent from before phase 4 refuses it with words ("upgrade the agent") while its Docker streams keep working. A new version would have locked those agents out of everything.
+Serving `terminal` and `metrics` did not need a new protocol version: version 1 already described the stream, and an agent from before phase 4 refuses it with words ("upgrade the agent") while its Docker streams keep working. A new version would have locked those agents out of everything.
 
 | Type | Header | Body |
 |---|---|---|
@@ -389,7 +391,7 @@ Serving `terminal` did not need a new protocol version: version 1 already descri
 | `terminal` | `cols`, `rows` | Frames of 1 byte kind, 4 bytes length and a payload of at most 32 KiB: `data` (1, terminal bytes, both ways), `resize` (2, columns and rows as 2 bytes each, from Kaze), `exit` (3, the exit code as 4 bytes, from the agent, last) |
 | `tcp` | `container` (a name or an ID), `port` | Raw bytes, copied both ways to that container's port |
 | `command` | `name` (from the allowlist), typed arguments, `project` | Stdin carries the files; frames back: `stdout`, `stderr`, `exit` |
-| `metrics` | host facts on first open | Newline-delimited JSON samples |
+| `metrics` | none | Newline-delimited JSON samples, from the agent, at most 64 KiB each, 64 disks and 64 interfaces |
 
 Rules for specific streams:
 
@@ -519,7 +521,7 @@ All under `/servers/{id}/compose`.
 
 | Method and path | Purpose |
 |---|---|
-| `GET /servers/{id}/metrics?from=&to=&step=` | History; picks the raw, 1-minute or 1-hour table from the range |
+| `GET /servers/{id}/metrics?from=&to=` | History, the last hour by default and at most 400 days; picks the raw, 1-minute or 1-hour table from the range and says which |
 | `GET /servers/{id}/metrics/live` | SSE, one event per sample |
 | `GET /metrics/overview` | Latest sample for every visible server |
 | `/alert-rules`, `/alert-channels`, `/alert-events` | Phase 8 |
@@ -635,7 +637,9 @@ http://*.203.0.113.10.sslip.io {
 
 - **Sampling:** the agent samples every 5 seconds with gopsutil: CPU percent, load, memory, swap, per-mount disk use and per-interface network rates.
 - **Live view:** the server keeps the latest samples in memory and fans them out to SSE subscribers. Live graphs do not read the database.
-- **Storage:** every sample is written to the raw tables in batches. A rollup job computes 1-minute and 1-hour averages and maximums.
+- **Storage:** every sample is written to the raw tables in batches, every 5 seconds or at 1000 samples. Each minute a rollup computes 1-minute and 1-hour averages and maximums again for the last minutes and hours.
+- **Buffering:** an agent keeps the last 10 minutes of samples while it is disconnected and sends them when it is back. Kaze skips samples more than 15 minutes old or from the future.
+- **Resolution:** a range up to 2 hours is read from the raw table, up to 3 days from the 1-minute table, anything longer from the 1-hour table. A range older than a table's retention moves to the next one.
 - **Retention:** raw data is dropped after 24 hours, 1-minute data after 14 days and 1-hour data after 1 year. All three are config values.
 - **Container stats:** streamed live from Docker's stats endpoint on request, not stored.
 
@@ -854,9 +858,16 @@ Done when: a web app in a container on a remote server opens from a random URL i
 
 ### Phase 6: monitoring
 
+**Status: built** (December 2026). Tried by hand with Kaze, an agent on a Mac and a browser: the servers list shows CPU, memory and the fullest disk; a server's metrics page shows them live and over an hour, in light and dark and at phone width. The tests take samples from a real agent through its tunnel to the overview, the live stream and the history, and cover rollups, partitions, retention, bad ranges and who may see what.
+
+What differs from the first plan. The `metrics` stream has no header: what the host is was already known from Docker. The history has no `step` parameter; Kaze picks the resolution and says which in the answer. Raw data is kept 24 to 48 hours, because a whole day's partition is dropped at once. The dashboard draws charts with Recharts, through the shadcn `chart` component, loaded only with the metrics page.
+
+Known limits: an agent that runs in a container measures that container, not the host, unless it is given the host's `/proc`. macOS lists every APFS volume as a disk; managed servers run Linux. Kaze's own development Docker (`KAZE_DEV_DOCKER_HOST`) has no metrics, as it has no agent.
+
 - Agent sampler and the `metrics` stream, with buffering while disconnected.
 - Partitioned tables, batch ingest, rollups and retention jobs.
 - History, live and overview endpoints.
+- Charts on the dashboard.
 
 Done when: live and historical CPU, memory, disk and network data is available for every online server.
 
@@ -899,9 +910,10 @@ Done when: every endpoint in the Swarm table works against a multi-node test swa
 | A first run of the reference deployment on a real domain, and a first tagged release, to confirm `deploy/` and `.goreleaser.yaml` end to end | Before the first real deployment |
 | A human review of `internal/store/migration/00004_terminal_sessions.sql` (the `terminal_sessions` table) | Before the first real deployment |
 | Whether agents from before a new stream type should count as "needs upgrade" in the servers list. Today such an agent shows as online and only the new feature says "upgrade the agent" | Before agents in the field lag behind Kaze |
-| The remaining UI tooling: router, data fetching, charts, terminal widget (the build tool and component library are already chosen) | Settled at the start of the UI, except charts: TanStack Router, TanStack Query and xterm.js. The chart library is chosen in phase 6, when there is something to chart |
+| The remaining UI tooling: router, data fetching, charts, terminal widget (the build tool and component library are already chosen) | Settled at the start of the UI, except charts: TanStack Router, TanStack Query and xterm.js. Charts were chosen in phase 6: Recharts, through the shadcn `chart` component |
 | A designed logo. The dashboard shows a small green wind mark drawn as a stand-in | Whenever one exists |
 | A human review of `internal/store/migration/00005_previews.sql` (the `previews` table) | Before the first real deployment |
+| A human review of `internal/store/migration/00006_metrics.sql` (the nine metrics tables, their keys and partitioning). The size estimate in section 6 has not been measured | Before the first real deployment |
 | A first run of the own-domain preview mode: Caddy's on-demand certificates asking `GET /previews/tls-check` | Before the first real deployment that uses it |
 | Whether preview traffic needs a rate limit, and whether the visitor's address should be passed to the app when the request came through a trusted proxy | Before previews are used on the open internet for long |
 | Whether sqlc and the other tools fully support Postgres 19, which was released on 2026-11-19 | Confirmed in phase 1: sqlc 1.31.1, pgx 5.13, goose 3.30 and testcontainers all work against `postgres:19` |
