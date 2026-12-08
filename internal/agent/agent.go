@@ -1,0 +1,315 @@
+package agent
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"math/rand/v2"
+	"net"
+	"net/http"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"github.com/kychongdev/kaze/internal/tunnel"
+)
+
+const (
+	// The agent waits between connection attempts: one second after the
+	// first failure, twice as long after each further one, up to a minute.
+	defaultMinBackoff = time.Second
+	defaultMaxBackoff = time.Minute
+	backoffFactor     = 2
+	// jitterShare is the part of a wait that is random. Without it every
+	// agent would come back at the same moment after Kaze restarts.
+	jitterShare = 0.5
+
+	// dockerDialTimeout bounds connecting to the Docker daemon.
+	dockerDialTimeout = 10 * time.Second
+)
+
+// Reasons Kaze turns an agent away for good. Trying again quickly cannot
+// help, so the agent waits the longest time between attempts.
+var (
+	errCredentialRefused = errors.New("agent: kaze does not accept this agent's credential; " +
+		"enroll the server again with `kaze agent enroll --force`")
+	errOutdated = errors.New("agent: this agent is not compatible with kaze; upgrade the agent")
+)
+
+// Agent keeps this server connected to Kaze. Create one with New.
+type Agent struct {
+	cfg        Config
+	version    string
+	logger     *slog.Logger
+	httpClient *http.Client
+	connectURL string
+
+	dockerNetwork string
+	dockerAddress string
+
+	minBackoff time.Duration
+	maxBackoff time.Duration
+}
+
+// Option changes how an Agent behaves.
+type Option func(*Agent)
+
+// WithBackoff sets the shortest and longest wait between connection
+// attempts. Tests use it so that a reconnect does not take seconds.
+func WithBackoff(shortest, longest time.Duration) Option {
+	return func(a *Agent) {
+		a.minBackoff = shortest
+		a.maxBackoff = longest
+	}
+}
+
+// New returns an Agent for the server described by cfg. version is the
+// version of this binary, which Kaze shows next to the server. It returns
+// ErrInvalidConfig when cfg cannot be used.
+func New(cfg Config, version string, logger *slog.Logger, opts ...Option) (*Agent, error) {
+	if err := cfg.validate(); err != nil {
+		return nil, err
+	}
+
+	serverURL, err := parseServerURL(cfg.ServerURL)
+	if err != nil {
+		return nil, err
+	}
+
+	httpClient, err := newHTTPClient(cfg.CAFile)
+	if err != nil {
+		return nil, err
+	}
+
+	network, address, err := cfg.dockerAddress()
+	if err != nil {
+		return nil, err
+	}
+
+	a := &Agent{
+		cfg:           cfg,
+		version:       version,
+		logger:        logger,
+		httpClient:    httpClient,
+		connectURL:    serverURL.String() + connectPath,
+		dockerNetwork: network,
+		dockerAddress: address,
+		minBackoff:    defaultMinBackoff,
+		maxBackoff:    defaultMaxBackoff,
+	}
+
+	for _, opt := range opts {
+		opt(a)
+	}
+
+	return a, nil
+}
+
+// Run keeps the agent connected until ctx is cancelled, which is the only
+// way it returns. Whenever the connection is lost it connects again, waiting
+// longer after each failure.
+func (a *Agent) Run(ctx context.Context) error {
+	defer a.httpClient.CloseIdleConnections()
+
+	a.logger.InfoContext(ctx, "agent started",
+		slog.String("server", a.cfg.ServerURL),
+		slog.String("server_id", a.cfg.ServerID.String()),
+		slog.String("version", a.version),
+	)
+
+	failures := 0
+
+	for {
+		wasConnected, err := a.connect(ctx)
+		if ctx.Err() != nil {
+			a.logger.InfoContext(ctx, "agent stopped")
+
+			return nil
+		}
+
+		if wasConnected {
+			// A connection that worked means the way to Kaze is fine, so
+			// the next attempt starts from the shortest wait again.
+			failures = 0
+		}
+
+		wait := a.backoff(failures)
+		failures++
+
+		isFinal := errors.Is(err, errCredentialRefused) || errors.Is(err, errOutdated)
+		if isFinal {
+			wait = a.maxBackoff
+		}
+
+		a.logger.WarnContext(ctx, "not connected to kaze",
+			slog.Any("error", err),
+			slog.Duration("retry_in", wait.Round(time.Millisecond)),
+		)
+
+		timer := time.NewTimer(wait)
+
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			a.logger.InfoContext(ctx, "agent stopped")
+
+			return nil
+		case <-timer.C:
+		}
+	}
+}
+
+// backoff returns how long to wait after the given number of failed
+// attempts in a row.
+func (a *Agent) backoff(failures int) time.Duration {
+	wait := a.minBackoff
+
+	for range failures {
+		wait *= backoffFactor
+		if wait >= a.maxBackoff {
+			wait = a.maxBackoff
+
+			break
+		}
+	}
+
+	// Jitter is not a secret, so the fast generator is the right one.
+	jitter := time.Duration(rand.Float64() * jitterShare * float64(wait)) // #nosec G404 -- see above
+
+	return wait - jitter
+}
+
+// connect opens the tunnel and serves it until it ends. wasConnected says
+// whether the tunnel was up at all.
+func (a *Agent) connect(ctx context.Context) (wasConnected bool, err error) {
+	conn, err := a.dial(ctx)
+	if err != nil {
+		return false, err
+	}
+
+	// CloseNow is a no-op once the tunnel has closed the connection.
+	defer func() { _ = conn.CloseNow() }()
+
+	session, err := tunnel.NewClient(websocket.NetConn(ctx, conn, websocket.MessageBinary), a.logger)
+	if err != nil {
+		return false, fmt.Errorf("starting tunnel: %w", err)
+	}
+
+	a.logger.InfoContext(ctx, "connected to kaze")
+
+	return true, session.Serve(ctx, a.handleStream)
+}
+
+// dial makes the WebSocket connection to Kaze.
+func (a *Agent) dial(ctx context.Context) (*websocket.Conn, error) {
+	header := http.Header{}
+	header.Set("Authorization", "Bearer "+a.cfg.Credential)
+	header.Set(tunnel.HeaderProtocol, strconv.Itoa(tunnel.ProtocolVersion))
+	header.Set(tunnel.HeaderAgentVersion, a.version)
+
+	// The deadline is for the handshake only: the connection outlives it.
+	dialCtx, cancel := context.WithTimeout(ctx, handshakeTimeout)
+	defer cancel()
+
+	//nolint:bodyclose // the library owns the body: it is the connection on success and closed on failure
+	conn, response, err := websocket.Dial(dialCtx, a.connectURL, &websocket.DialOptions{
+		HTTPClient: a.httpClient,
+		HTTPHeader: header,
+	})
+	if err == nil {
+		return conn, nil
+	}
+
+	if response == nil {
+		return nil, fmt.Errorf("reaching kaze: %w", err)
+	}
+
+	switch {
+	case response.StatusCode == http.StatusUnauthorized:
+		return nil, errCredentialRefused
+	case response.StatusCode == http.StatusUpgradeRequired && response.Header.Get(tunnel.HeaderProtocol) != "":
+		return nil, fmt.Errorf("%w (agent protocol %d, kaze protocol %s)",
+			errOutdated, tunnel.ProtocolVersion, response.Header.Get(tunnel.HeaderProtocol))
+	default:
+		// The answer may come from a proxy in between, so only its status
+		// is worth repeating.
+		return nil, &RefusedError{Status: response.StatusCode}
+	}
+}
+
+// handleStream serves one stream Kaze opened.
+func (a *Agent) handleStream(ctx context.Context, stream *tunnel.Incoming) {
+	switch stream.Type {
+	case tunnel.StreamDocker:
+		a.serveDocker(ctx, stream)
+	case tunnel.StreamTerminal, tunnel.StreamTCP, tunnel.StreamCommand, tunnel.StreamMetrics:
+		a.refuse(ctx, stream, "This agent does not serve "+stream.Type.String()+" streams yet. Upgrade the agent.")
+	default:
+		a.refuse(ctx, stream, "This agent does not know this kind of stream. Upgrade the agent.")
+	}
+}
+
+func (a *Agent) refuse(ctx context.Context, stream *tunnel.Incoming, reason string) {
+	if err := stream.Refuse(reason); err != nil {
+		a.logger.DebugContext(ctx, "refusing stream", slog.Any("error", err))
+	}
+}
+
+// serveDocker connects one stream to the Docker daemon and copies bytes
+// both ways until either side is done. Kaze's Docker client is on the
+// other end, so the agent never looks at what goes through.
+func (a *Agent) serveDocker(ctx context.Context, stream *tunnel.Incoming) {
+	dialer := net.Dialer{Timeout: dockerDialTimeout}
+
+	daemon, err := dialer.DialContext(ctx, a.dockerNetwork, a.dockerAddress)
+	if err != nil {
+		a.logger.WarnContext(ctx, "the docker daemon is not reachable", slog.Any("error", err))
+		a.refuse(ctx, stream, "Docker is not reachable on this server. Is it running?")
+
+		return
+	}
+
+	defer func() { _ = daemon.Close() }()
+
+	kaze, err := stream.Accept()
+	if err != nil {
+		a.logger.DebugContext(ctx, "accepting docker stream", slog.Any("error", err))
+
+		return
+	}
+
+	pipe(ctx, kaze, daemon)
+}
+
+// pipe copies bytes between two connections until one of them ends or ctx
+// is cancelled, then closes both and waits for the copying to stop.
+func pipe(ctx context.Context, left, right io.ReadWriteCloser) {
+	closeBoth := sync.OnceFunc(func() {
+		_ = left.Close()
+		_ = right.Close()
+	})
+
+	stop := context.AfterFunc(ctx, closeBoth)
+	defer stop()
+
+	var copies sync.WaitGroup
+
+	// When one direction ends the other has nothing left to wait for:
+	// both ends speak HTTP, where a closed connection is a finished one.
+	copies.Go(func() {
+		_, _ = io.Copy(left, right)
+
+		closeBoth()
+	})
+	copies.Go(func() {
+		_, _ = io.Copy(right, left)
+
+		closeBoth()
+	})
+
+	copies.Wait()
+}
