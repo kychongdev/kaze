@@ -16,7 +16,9 @@ import { AuthFrame } from "@/components/auth-frame"
 import { LoadError } from "@/components/states"
 import { buttonVariants } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
+import { dayOf, type AuditFilter } from "@/lib/audit"
 import { usePageTitle } from "@/lib/use-page-title"
+import { AuditPage } from "@/pages/audit"
 import {
   CONTAINER_TABS,
   ContainerPage,
@@ -187,6 +189,30 @@ const containerRoute = createRoute({
   },
 })
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+const auditRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/audit",
+  // Anything in the address that is not a usable filter is dropped, so a
+  // mistyped link shows the whole log instead of an error from the API.
+  validateSearch: (search: Record<string, unknown>): AuditFilter => ({
+    user:
+      typeof search.user === "string" && UUID.test(search.user)
+        ? search.user
+        : undefined,
+    action:
+      typeof search.action === "string" && search.action !== ""
+        ? search.action
+        : undefined,
+    from: dayOf(search.from),
+    to: dayOf(search.to),
+  }),
+  component: function AuditRoute() {
+    return <AuditPage filter={auditRoute.useSearch()} />
+  },
+})
+
 const groupsRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/groups",
@@ -268,6 +294,7 @@ const routeTree = rootRoute.addChildren([
     serversRoute,
     serverRoute,
     containerRoute,
+    auditRoute,
     groupsRoute,
     rolesRoute,
     newRoleRoute,

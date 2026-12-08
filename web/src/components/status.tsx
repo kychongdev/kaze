@@ -1,4 +1,4 @@
-import type { Server } from "@/api/client"
+import type { AuditEntry, Server } from "@/api/client"
 import { cn } from "@/lib/utils"
 
 type Tone = "good" | "bad" | "warn" | "idle"
@@ -58,5 +58,17 @@ export function ContainerState({ state }: { state: string }) {
       return <Status tone="bad">{label}</Status>
     default:
       return <Status tone="idle">{label}</Status>
+  }
+}
+
+/** How an audited action ended. */
+export function AuditResult({ result }: { result: AuditEntry["result"] }) {
+  switch (result) {
+    case "ok":
+      return <Status tone="good">Done</Status>
+    case "denied":
+      return <Status tone="warn">Refused</Status>
+    default:
+      return <Status tone="bad">Failed</Status>
   }
 }

@@ -9,12 +9,13 @@ import {
   RiExpandUpDownLine,
   RiFolder3Line,
   RiGroupLine,
+  RiHistoryLine,
   RiServerLine,
   RiShieldUserLine,
   type RemixiconComponentType,
 } from "@remixicon/react"
 
-import { api, unwrap } from "@/api/client"
+import { api, can, unwrap } from "@/api/client"
 import { meQuery } from "@/api/queries"
 import { Logo } from "@/components/logo"
 import { useTheme } from "@/components/theme-provider"
@@ -48,12 +49,13 @@ import {
 } from "@/components/ui/sidebar"
 
 type Area = {
-  to: "/servers" | "/groups" | "/users" | "/roles"
+  to: "/servers" | "/audit" | "/groups" | "/users" | "/roles"
   label: string
   icon: RemixiconComponentType
 }
 
 const SERVERS: Area = { to: "/servers", label: "Servers", icon: RiServerLine }
+const AUDIT: Area = { to: "/audit", label: "Audit log", icon: RiHistoryLine }
 
 /** The areas only superadmins can use. Others are not shown a way in. */
 const ADMIN_AREAS: Area[] = [
@@ -105,6 +107,7 @@ export function AppShell() {
               <SidebarGroupContent>
                 <SidebarMenu>
                   <AreaLink area={SERVERS} />
+                  {can(me, "audit.view") ? <AreaLink area={AUDIT} /> : null}
                 </SidebarMenu>
               </SidebarGroupContent>
             </SidebarGroup>
