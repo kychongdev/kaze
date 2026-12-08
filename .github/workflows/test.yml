@@ -45,8 +45,10 @@ jobs:
       - name: Check generated code is up to date
         run: make generate-check
 
+      # Without the dashboard, so this job needs no Node. The web job below
+      # builds the binary with it.
       - name: Build
-        run: make build
+        run: make build-api
 
       # Unit and integration tests. The integration tests start PostgreSQL 19
       # in Docker themselves (testcontainers); the runner already has Docker.
@@ -75,4 +77,22 @@ jobs:
 
       - run: npm ci
       - run: npm run lint
+      - run: npm test
+
+      # The API types are made from api/openapi.yaml and must match it.
+      - name: Check generated API types are up to date
+        run: |
+          npm run generate
+          git diff --exit-code -- src/api/schema.d.ts
+
       - run: npm run build
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+
+      # The binary people run: the dashboard embedded in it.
+      - name: Build the binary with the dashboard
+        working-directory: .
+        run: go build -tags embedui -o bin/kaze ./cmd/kaze

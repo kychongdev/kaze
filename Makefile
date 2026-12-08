@@ -18,14 +18,27 @@ COMPOSE_DEV = docker compose -f deploy/compose.dev.yaml
 PKGS    = ./cmd/... ./internal/...
 COVERED = ./cmd/...,./internal/...
 
-.PHONY: all build clean test test-integration lint lint-fix fmt generate generate-check
+.PHONY: all build build-api web web-check clean test test-integration lint lint-fix fmt generate generate-check
 .PHONY: audit run dev-db dev-db-down install deps-update help
 
 all: generate lint test-integration build
 
-## build: Build the kaze binary into bin/
-build:
+## build: Build the dashboard and the kaze binary that serves it, into bin/
+build: web
+	$(GO) build -tags embedui $(LDFLAGS) -o bin/$(BINARY_NAME) ./cmd/kaze
+
+## build-api: Build the kaze binary without the dashboard (needs no Node)
+build-api:
 	$(GO) build $(LDFLAGS) -o bin/$(BINARY_NAME) ./cmd/kaze
+
+## web: Build the dashboard into web/dist
+web:
+	cd web && npm ci --no-audit --no-fund && npm run build
+
+## web-check: Lint and test the dashboard, and check its generated API types are up to date
+web-check:
+	cd web && npm run lint && npm test && npm run generate
+	git diff --exit-code -- web/src/api/schema.d.ts
 
 ## clean: Remove build and coverage output
 clean:
@@ -53,6 +66,8 @@ fmt:
 	golangci-lint fmt $(PKGS)
 
 ## generate: Regenerate the code made from api/openapi.yaml and the SQL queries
+# The dashboard's API types come from the same file: `npm run generate` in
+# web/, which `make web-check` runs and checks.
 generate:
 	$(GOTOOL) oapi-codegen -config api/oapi-codegen.yaml api/openapi.yaml
 	sqlc generate

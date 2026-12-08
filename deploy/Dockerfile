@@ -6,6 +6,17 @@
 # The image holds one static binary. The same binary is the agent, so a
 # server can get its copy from the image, see deploy/README.md.
 
+# The dashboard is built first. Its files are embedded in the binary below.
+FROM node:24-alpine AS dashboard
+
+WORKDIR /web
+
+COPY web/package.json web/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+
+COPY web ./
+RUN npm run build
+
 FROM golang:1.27-alpine AS build
 
 WORKDIR /src
@@ -18,12 +29,14 @@ RUN go mod download
 COPY cmd ./cmd
 COPY internal ./internal
 COPY api ./api
+COPY web/embed.go web/embed_stub.go ./web/
+COPY --from=dashboard /web/dist ./web/dist
 
 ARG VERSION=dev
 ARG COMMIT=unknown
 ARG DATE=unknown
 
-RUN CGO_ENABLED=0 go build -trimpath \
+RUN CGO_ENABLED=0 go build -trimpath -tags embedui \
     -ldflags "-s -w -X main.version=${VERSION} -X main.commit=${COMMIT} -X main.date=${DATE}" \
     -o /out/kaze ./cmd/kaze
 

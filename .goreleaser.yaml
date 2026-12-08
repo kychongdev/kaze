@@ -8,6 +8,9 @@ project_name: kaze
 before:
   hooks:
     - go mod verify
+    # The dashboard is built first and then embedded in the binary.
+    - npm --prefix web ci --no-audit --no-fund
+    - npm --prefix web run build
 
 builds:
   - id: kaze
@@ -22,6 +25,8 @@ builds:
       - arm64
     flags:
       - -trimpath
+      # With the dashboard, see web/embed.go.
+      - -tags=embedui
     # The same three values the Makefile sets, see cmd/kaze/main.go.
     ldflags:
       - -s -w -X main.version={{ .Version }} -X main.commit={{ .ShortCommit }} -X main.date={{ .CommitDate }}
