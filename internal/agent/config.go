@@ -20,6 +20,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -47,6 +48,9 @@ const (
 	handshakeTimeout = 30 * time.Second
 )
 
+// shellUserPattern is what an account name on a Unix system may look like.
+var shellUserPattern = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,31}$`)
+
 // Errors returned by this package. Callers match them with errors.Is.
 var (
 	// ErrInvalidConfig is returned when the agent's settings cannot be used.
@@ -72,6 +76,12 @@ type Config struct {
 	// DockerHost is where the Docker daemon listens. Empty means
 	// DefaultDockerHost.
 	DockerHost string `json:"docker_host,omitempty"`
+	// ShellUser is the account the host terminal runs as. Empty means
+	// DefaultShellUser.
+	ShellUser string `json:"shell_user,omitempty"`
+	// NoTerminal turns the host terminal off on this server. Kaze cannot
+	// change it: only whoever can edit this file can.
+	NoTerminal bool `json:"no_terminal,omitempty"`
 }
 
 // LoadConfig reads the config file. It returns ErrNotEnrolled when the
@@ -171,7 +181,20 @@ func (c Config) validate() error {
 		return err
 	}
 
+	if !shellUserPattern.MatchString(c.shellUser()) {
+		return fmt.Errorf("%w: shell_user must be the name of an account on this server", ErrInvalidConfig)
+	}
+
 	return nil
+}
+
+// shellUser returns the account the host terminal runs as.
+func (c Config) shellUser() string {
+	if c.ShellUser == "" {
+		return DefaultShellUser
+	}
+
+	return c.ShellUser
 }
 
 // dockerAddress returns the network and address of the Docker daemon.

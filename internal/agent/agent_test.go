@@ -180,13 +180,23 @@ func fakeDaemon(t *testing.T, greeting string) (host string) {
 
 // startAgent runs an agent against the fake Kaze until the test ends or
 // the returned function is called. It returns what the agent logs.
-func startAgent(t *testing.T, kaze *fakeKaze, dockerHost string) (logs *syncBuffer, stop func() error) {
+func startAgent(
+	t *testing.T,
+	kaze *fakeKaze,
+	dockerHost string,
+	changes ...func(*Config),
+) (logs *syncBuffer, stop func() error) {
 	t.Helper()
 
 	logs = &syncBuffer{}
 
+	cfg := Config{ServerURL: kaze.server.URL, ServerID: uuid.New(), Credential: testCredential, DockerHost: dockerHost}
+	for _, change := range changes {
+		change(&cfg)
+	}
+
 	runner, err := New(
-		Config{ServerURL: kaze.server.URL, ServerID: uuid.New(), Credential: testCredential, DockerHost: dockerHost},
+		cfg,
 		testVersion,
 		slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
 		WithBackoff(testMinBackoff, testMaxBackoff),
@@ -373,7 +383,6 @@ func TestAgent_RefusesStreamsItDoesNotServe(t *testing.T) {
 		kind     tunnel.StreamType
 		expected string
 	}{
-		{kind: tunnel.StreamTerminal, expected: "does not serve terminal streams yet"},
 		{kind: tunnel.StreamTCP, expected: "does not serve tcp streams yet"},
 		{kind: tunnel.StreamCommand, expected: "does not serve command streams yet"},
 		{kind: tunnel.StreamMetrics, expected: "does not serve metrics streams yet"},

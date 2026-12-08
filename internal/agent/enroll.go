@@ -48,6 +48,10 @@ type EnrollParams struct {
 	// CAFile and DockerHost are stored in the config file as they are.
 	CAFile     string
 	DockerHost string
+	// ShellUser and NoTerminal are the host terminal's settings, stored in
+	// the config file as they are.
+	ShellUser  string
+	NoTerminal bool
 	// Force replaces an existing config file, for a server that enrolls
 	// again after its credential was taken away.
 	Force bool
@@ -79,9 +83,19 @@ func Enroll(ctx context.Context, params EnrollParams) (Enrolled, error) {
 		return Enrolled{}, fmt.Errorf("%w: the enrollment token is missing", ErrInvalidConfig)
 	}
 
-	cfg := Config{ServerURL: serverURL.String(), CAFile: params.CAFile, DockerHost: params.DockerHost}
+	cfg := Config{
+		ServerURL:  serverURL.String(),
+		CAFile:     params.CAFile,
+		DockerHost: params.DockerHost,
+		ShellUser:  params.ShellUser,
+		NoTerminal: params.NoTerminal,
+	}
 	if _, _, err := cfg.dockerAddress(); err != nil {
 		return Enrolled{}, err
+	}
+
+	if !shellUserPattern.MatchString(cfg.shellUser()) {
+		return Enrolled{}, fmt.Errorf("%w: the shell user must be the name of an account on this server", ErrInvalidConfig)
 	}
 
 	// Checked before the token is spent: a token is good for one try.

@@ -18,6 +18,8 @@ const (
 	flagConfig     = "config"
 	flagCAFile     = "ca-file"
 	flagDockerHost = "docker-host"
+	flagShellUser  = "shell-user"
+	flagNoTerminal = "no-terminal"
 	flagForce      = "force"
 	flagUnit       = "unit"
 	flagNoStart    = "no-start"
@@ -99,6 +101,8 @@ After this, run "kaze agent install" to start the agent.`,
 	flags.StringVar(&params.ConfigPath, flagConfig, agent.DefaultConfigPath, "where to write the agent's config file")
 	flags.StringVar(&params.CAFile, flagCAFile, "", "certificate file to verify Kaze with, for a private certificate authority")
 	flags.StringVar(&params.DockerHost, flagDockerHost, "", "where Docker listens (default "+agent.DefaultDockerHost+")")
+	flags.StringVar(&params.ShellUser, flagShellUser, "", "account the host terminal runs as (default "+agent.DefaultShellUser+")")
+	flags.BoolVar(&params.NoTerminal, flagNoTerminal, false, "turn the host terminal off on this server")
 	flags.BoolVar(&params.Force, flagForce, false, "replace an existing config file, to enroll a server again")
 
 	requireFlags(command, flagServer)

@@ -246,7 +246,9 @@ func (a *Agent) handleStream(ctx context.Context, stream *tunnel.Incoming) {
 	switch stream.Type {
 	case tunnel.StreamDocker:
 		a.serveDocker(ctx, stream)
-	case tunnel.StreamTerminal, tunnel.StreamTCP, tunnel.StreamCommand, tunnel.StreamMetrics:
+	case tunnel.StreamTerminal:
+		a.serveTerminal(ctx, stream)
+	case tunnel.StreamTCP, tunnel.StreamCommand, tunnel.StreamMetrics:
 		a.refuse(ctx, stream, "This agent does not serve "+stream.Type.String()+" streams yet. Upgrade the agent.")
 	default:
 		a.refuse(ctx, stream, "This agent does not know this kind of stream. Upgrade the agent.")
