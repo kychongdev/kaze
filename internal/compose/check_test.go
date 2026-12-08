@@ -1,6 +1,7 @@
 package compose
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -43,6 +44,20 @@ func TestCheckFiles(t *testing.T) {
 			files:   Files{Compose: "x-api: &api\n  build: .\nservices:\n  api: *api\n"},
 			wantErr: `"api" has a build section`,
 		},
+		{
+			name:  "a merge that points at itself",
+			files: Files{Compose: "services:\n  web: &web\n    <<: *web\n    image: nginx\n"},
+		},
+		{
+			name:  "a merge that points at the whole file",
+			files: Files{Compose: "x-all: &all\n  services:\n    web:\n      <<: *all\n      image: nginx\n<<: *all\n"},
+		},
+		{
+			name:    "a build next to a merge that points at itself",
+			files:   Files{Compose: "x-base: &base\n  build: .\nservices:\n  api: &api\n    <<: [*api, *base]\n"},
+			wantErr: `"api" has a build section`,
+		},
+		{name: "merges that share mappings many times over", files: Files{Compose: sharedMerges(40)}},
 		{name: "include", files: Files{Compose: "include: [other.yaml]\nservices: {}"}, wantErr: "includes other files"},
 		{
 			name:    "extends from a file",
@@ -79,4 +94,20 @@ func TestCheckFiles(t *testing.T) {
 			assert.Contains(t, fileErr.Reason, test.wantErr)
 		})
 	}
+}
+
+// sharedMerges is a Compose file with a chain of mappings, each merging
+// the one before it twice. Followed naively that is 2^depth lookups.
+func sharedMerges(depth int) string {
+	var file strings.Builder
+
+	file.WriteString("x-0: &m0\n  restart: always\n")
+
+	for level := 1; level <= depth; level++ {
+		fmt.Fprintf(&file, "x-%d: &m%d\n  <<: [*m%d, *m%d]\n", level, level, level-1, level-1)
+	}
+
+	fmt.Fprintf(&file, "services:\n  web:\n    <<: *m%d\n    image: nginx\n", depth)
+
+	return file.String()
 }

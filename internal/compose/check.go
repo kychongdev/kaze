@@ -131,6 +131,19 @@ func checkService(name string, service *yaml.Node) error {
 // value returns the value of a key in a YAML mapping, or nil. Keys merged
 // in with << are looked at too.
 func value(mapping *yaml.Node, key string) *yaml.Node {
+	return lookUp(mapping, key, map[*yaml.Node]bool{})
+}
+
+// lookUp is value with the mappings it has looked in already. A merge may
+// point back at a mapping it is part of, and many merges may share one
+// mapping: each is looked in once, so the search always ends.
+func lookUp(mapping *yaml.Node, key string, seen map[*yaml.Node]bool) *yaml.Node {
+	if seen[mapping] {
+		return nil
+	}
+
+	seen[mapping] = true
+
 	for i := 0; i+1 < len(mapping.Content); i += 2 {
 		if mapping.Content[i].Value == key {
 			return resolve(mapping.Content[i+1])
@@ -143,6 +156,9 @@ func value(mapping *yaml.Node, key string) *yaml.Node {
 		}
 
 		merged := resolve(mapping.Content[i+1])
+		if merged == nil {
+			continue
+		}
 
 		sources := []*yaml.Node{merged}
 		if merged.Kind == yaml.SequenceNode {
@@ -150,8 +166,8 @@ func value(mapping *yaml.Node, key string) *yaml.Node {
 		}
 
 		for _, source := range sources {
-			if source = resolve(source); source.Kind == yaml.MappingNode {
-				if found := value(source, key); found != nil {
+			if source = resolve(source); source != nil && source.Kind == yaml.MappingNode {
+				if found := lookUp(source, key, seen); found != nil {
 					return found
 				}
 			}
