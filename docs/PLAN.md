@@ -183,11 +183,13 @@ internal/
   access/      permission catalog, roles, groups, grants, the Can() check
   audit/       audit log writer, reader and monthly partitions
   store/       sqlc-generated code, queries/*.sql and migration/*.sql
+  fleet/       servers and the registry logins of their groups
+  docker/      Docker operations over the moby client; the `Connector` interface and the direct connector
   testdb/      PostgreSQL in Docker for integration tests (build tag `integration`)
+  testdocker/  a Docker daemon in a container for integration tests (build tag `integration`)
   hub/         live agent sessions; implements Connector              (phase 3)
   tunnel/      yamux over WebSocket, stream framing                   (phase 3)
   agent/       agent runtime: Docker pipe, PTY, TCP dial, sampler     (phase 3)
-  docker/      Docker operations over the moby client                 (phase 2)
   preview/     preview hostnames and the reverse proxy                (phase 5)
   compose/     Compose projects: storage, versions, deploy            (phase 7)
   metrics/     ingest, rollups, retention, live fan-out               (phase 6)
@@ -233,7 +235,7 @@ One function, `can(user, permission, server)`, is the only place this is decided
 | | `container.view_env` | See environment variables unhidden |
 | | `container.logs` | Read container logs |
 | | `container.create` | Create containers |
-| | `container.edit` | Edit and recreate a container |
+| | `container.edit` | Edit and recreate a container; rename it |
 | | `container.start_stop` | Start, stop, restart, kill, pause and unpause |
 | | `container.remove` | Remove containers |
 | | `container.exec` | Open a shell inside a container |
@@ -304,10 +306,10 @@ All IDs are UUIDv7 unless noted. All tables have `created_at`; mutable ones have
 
 | Table | Columns | Notes |
 |---|---|---|
-| `servers` | `id`, `group_id`, `name`, `hostname`, `os`, `arch`, `kernel`, `agent_version`, `docker_version`, `is_kaze_host`, `cluster_id` (nullable), `swarm_node_id` (nullable), `swarm_role` (nullable), `last_seen_at` | Online status is in memory; `last_seen_at` is for display |
+| `servers` | `id`, `group_id`, `name` (unique), `hostname`, `os`, `arch`, `kernel`, `agent_version`, `docker_version`, `is_kaze_host`, `last_seen_at` | Online status is in memory; `last_seen_at` is for display. A group cannot be deleted while it has servers. The Swarm columns (`cluster_id`, `swarm_node_id`, `swarm_role`) come in phase 9 |
 | `enrollment_tokens` | `id`, `token_hash`, `group_id`, `server_name`, `created_by`, `expires_at`, `used_at` | Single use, 1 hour expiry |
 | `agent_credentials` | `server_id` (pk), `token_hash`, `rotated_at`, `revoked_at` | SHA-256 of a random 32-byte token |
-| `registries` | `id`, `group_id`, `name`, `url`, `username`, `password_enc` | For private image pulls |
+| `registries` | `id`, `group_id`, `name`, `host`, `username`, `password_enc` | For private image pulls. `host` is the registry as image names write it (`ghcr.io`, `registry.example.com:5000`); one login per group and host. Kaze picks the login by the host in the image name |
 
 ### Previews and projects
 
@@ -400,11 +402,13 @@ Rules for specific streams:
 Everything is under `/api/v1`. Conventions:
 
 - `api/openapi.yaml` is the source of truth for JSON endpoints. Handler interfaces and types are generated from it, and the TypeScript client for the UI is generated from the same file.
-- Streaming endpoints (WebSocket and server-sent events) are written by hand and documented in the spec as plain descriptions.
+- Streaming endpoints (WebSocket and server-sent events) are in the spec like every other endpoint, so they get the same permission check and audit entry. What flows over them is written by hand and described in the spec in words.
 - JSON errors use RFC 9457 problem details.
 - Cookie session auth for browsers; bearer credential for agents.
 - WebSocket for two-way streams (terminal, exec). Server-sent events for one-way streams (logs, stats, events, pull progress, live metrics).
 - List and action endpoints return Kaze-defined types. Inspect endpoints pass Docker's JSON through, with environment variables hidden unless the user has `container.view_env`.
+- A server or group the user may not know about answers 404, in the same words as one that does not exist. One the user can see, but without the needed permission, answers 403.
+- Docker's own failures keep Docker's words: 404, 409 and 400 as Docker gave them, 502 when the daemon itself failed (for example "port is already allocated"), 503 when the server is offline.
 
 ### Auth and access
 
@@ -443,7 +447,7 @@ All under `/servers/{id}/docker`.
 |---|---|
 | System | `GET /info`, `GET /version`, `GET /df`, `GET /events` (SSE), `POST /prune` |
 | Containers | `GET, POST /containers`; `GET, DELETE /containers/{cid}`; `POST /containers/{cid}/{start,stop,restart,kill,pause,unpause,rename}`; `POST /containers/{cid}/recreate` (edit and recreate); `GET /containers/{cid}/logs` (SSE); `GET /containers/{cid}/stats` (SSE); `GET /containers/{cid}/top`; `GET /containers/{cid}/exec` (WebSocket) |
-| Images | `GET /images`; `POST /images/pull` (SSE progress); `GET, DELETE /images/{iid}`; `POST /images/{iid}/tag`; `POST /images/prune` |
+| Images | `GET /images`; `POST /images/pull` (SSE progress); `GET, DELETE /images/{iid}` (`DELETE ...?tag=name` takes one name off and keeps the image); `POST /images/{iid}/tag`; `POST /images/prune` |
 | Volumes | `GET, POST /volumes`; `GET, DELETE /volumes/{name}`; `POST /volumes/prune` |
 | Networks | `GET, POST /networks`; `GET, DELETE /networks/{nid}`; `POST /networks/{nid}/{connect,disconnect}`; `POST /networks/prune` |
 
@@ -451,8 +455,21 @@ Across servers:
 
 | Method and path | Purpose |
 |---|---|
-| `GET /ports` | Every port published to the internet, on every server the user can see |
-| `GET, POST /groups/{id}/registries`; `PATCH, DELETE /registries/{rid}` | Private registry logins |
+| `GET /ports` | Every published port on every server the user can see, each marked public or not. Servers that did not answer are listed by ID |
+| `GET, POST /groups/{id}/registries`; `PATCH, DELETE /registries/{rid}` | Private registry logins. A password goes in and never comes out |
+
+Event streams (SSE) send named messages with a JSON body:
+
+| Stream | Messages |
+|---|---|
+| Logs | `log` for each line, then `end` (unless following) |
+| Stats | `stats` about once a second, then `end` when the container stops |
+| Events | `event` for each Docker event |
+| Pull | `progress`, then `done` |
+
+A failure before the first message is a normal error response. After that it is a last message named `error` with a problem body. A quiet stream gets a `: ping` comment every 15 seconds. A pull is written to the audit log when it ends, with its real outcome.
+
+Exec (WebSocket): binary messages are terminal bytes in both directions. The browser may send the text message `{"type":"resize","cols":120,"rows":40}`. The server sends `{"type":"exit","code":0}` and closes when the command ends. Anything else closes the connection. A browser on another site is refused by its `Origin`.
 
 ### Previews
 
@@ -508,8 +525,10 @@ Docker cannot change most settings on an existing container, so editing means re
 
 1. Kaze reads the container's full configuration.
 2. The user changes ports, environment variables, volumes, the image version or the restart policy.
-3. Kaze shows what will change. If the container has data outside a volume, it warns that the data will be lost.
+3. Kaze shows what will change. If the container has data outside a volume, it warns that the data will be lost. (This step is the dashboard's; the API only applies the edit.)
 4. Kaze pulls the image if needed, stops and renames the old container, creates and starts the new one, then removes the old one. If the new one fails to start, the old one is put back.
+
+A container that was stopped stays stopped. A container that removes itself when it stops (`--rm`) is refused, because there would be nothing to put back. Containers that belong to a Compose project are not treated differently yet; phase 7 decides whether editing them here should be refused.
 
 This also covers "update to a newer image".
 
@@ -518,12 +537,13 @@ This also covers "update to a newer image".
 - A public port is Docker's own port mapping, for example container port 3306 on host port 3306. You connect to `server-ip:3306`.
 - Adding or changing a port on an existing container goes through edit and recreate.
 - Publishing a port needs the `container.publish_ports` permission, separate from creating a container.
+- "Public" means bound to any host address that is not the server's own loopback address. A port left without an address is bound to every address, so it is public.
 - Kaze warns when a port is opened to all addresses, and `GET /ports` backs one page that lists every public port on every server.
 - Kaze does not restrict which IP addresses can connect. A database opened this way is visible to the whole internet and needs a strong password.
 
 ### Kaze's own containers
 
-Kaze's own host is a normal server in the dashboard. Kaze warns before stopping, recreating or removing its own containers or its Postgres.
+Kaze's own host is a normal server in the dashboard (`servers.is_kaze_host`). Kaze warns before stopping, recreating or removing its own containers or its Postgres. The warning comes with the dashboard and the reference deployment (phase 3); the API does not have it yet.
 
 ## 10. Preview URLs
 
@@ -659,13 +679,15 @@ Docker socket access is root-equivalent, so Kaze holds root on every enrolled se
 | Tunnel framing | Unit tests for the stream header and frame codecs |
 | Store | sqlc queries against a real Postgres 19 started by testcontainers |
 | Tunnel | In-process server and agent over an `httptest` server: all five stream types, reconnect, session replacement |
-| Docker | Integration tests against a real Docker daemon, including edit-and-recreate with rollback |
+| Docker | Integration tests against a real Docker daemon, including edit-and-recreate with rollback, exec, and a pull from a private registry that wants a login |
 | Previews | A test web server in a container, reached through the proxy and tunnel, including WebSockets |
 | Compose | Deploy, redeploy, rollback and import against Docker-in-Docker |
-| API | `httptest` with the real router and database, and a fake `Connector`; responses checked against the OpenAPI spec |
+| API | `httptest` with the real router, database and Docker daemon, including the event streams and the exec WebSocket; responses checked against the OpenAPI spec |
 | End to end | A Compose file that starts Postgres, Caddy, the server and two Docker-in-Docker hosts with agents |
 
 Tests that need PostgreSQL carry the build tag `integration` and get their own database from `internal/testdb`, so they run in parallel. `make test` runs the unit tests only; `make test-integration` runs everything.
+
+Tests that need Docker never use the developer's own daemon: a prune test would delete their containers and images. `internal/testdocker` starts a separate daemon inside a container (Docker-in-Docker) and the tests talk only to that one.
 
 CI (GitHub Actions, `.github/workflows/`): `go mod tidy` and generated code are up to date, `go vet`, `golangci-lint`, `go test -race -tags=integration`, `govulncheck`, `gosec`, and lint and build of `web/`.
 
@@ -693,6 +715,7 @@ CI (GitHub Actions, `.github/workflows/`): `go mod tidy` and generated code are 
 | `KAZE_AUTO_MIGRATE` | Apply migrations when the server starts | `true` |
 | `KAZE_DB_MAX_CONNS` | Size of the Postgres connection pool | 10 |
 | `KAZE_LOG_FORMAT`, `KAZE_LOG_LEVEL` | `json` or `text`; `debug`, `info`, `warn`, `error`. Logs go to stderr | `json`, `info` |
+| `KAZE_DEV_DOCKER_HOST` | Development only: a Docker daemon (`unix://...` or `tcp://...`) that Kaze controls directly, shown as a server named `local`. Refused unless `KAZE_PUBLIC_URL` is plain `http://localhost` | off |
 | `KAZE_TERMINAL_IDLE` | Terminal idle timeout | 30 minutes |
 | `KAZE_AUDIT_RETENTION` | Audit log retention | 1 year |
 | `KAZE_METRICS_RAW`, `KAZE_METRICS_1M`, `KAZE_METRICS_1H` | Metrics retention | 24 hours, 14 days, 1 year |
@@ -711,7 +734,7 @@ Kaze has no built-in backup. The documentation will cover a scheduled `pg_dump` 
 
 - `cp .env.example .env`, put the output of `kaze genkey` in `KAZE_SECRET_KEY`, then `make dev-db` (PostgreSQL 19 on port 54320) and `make run`.
 - `make help` lists the targets: `build`, `generate`, `lint`, `fmt`, `test`, `test-integration`, `audit`.
-- From phase 2: the direct-socket connector, so no agent is needed in development.
+- To manage this machine's Docker without an agent, set `KAZE_DEV_DOCKER_HOST=unix:///var/run/docker.sock` in `.env`. Kaze then creates a group `Local` with a server `local` and logs a warning on every start. Everyone who can log in controls that Docker daemon, so the setting only works on `http://localhost`.
 - The UI: `npm run dev` in `web/`.
 
 ## 17. Phases
@@ -733,6 +756,10 @@ Each phase ends with something usable. Phases 1 to 3 are backend only. The React
 Done when: a superadmin can log in with two-factor, create users, groups and roles, assign access, and every request is permission-checked and audited.
 
 ### Phase 2: Docker
+
+**Status: built** (December 2026). Every endpoint in the per-server Docker table is tested through the real router against a real Docker daemon (Docker 29 in a container), with the race detector on. Lint and both security scanners are clean.
+
+Not in this phase, on purpose: enrolling servers (phase 3; until then the only reachable server is the development one), the warning for Kaze's own containers and the "what will change" view (they come with the dashboard), and an idle timeout for exec sessions (phase 4, with the host terminal).
 
 - `Connector` interface with the direct-socket implementation for development.
 - Containers, images, volumes, networks and system endpoints.
@@ -814,7 +841,9 @@ Done when: every endpoint in the Swarm table works against a multi-node test swa
 
 | Item | When |
 |---|---|
-| The exact minimum Docker Engine version the `moby/moby/client` SDK supports (planned: 25) | Start of phase 2 |
+| The exact minimum Docker Engine version the `moby/moby/client` SDK supports (planned: 25) | Confirmed in phase 2: client 0.6 speaks API 1.40 and up, which is Docker 19.03. Kaze itself has only been tested against Docker 29, so 25 stays the promise until older versions are tried |
+| A human review of `internal/store/migration/00002_servers.sql` (the `servers` and `registries` tables) | Before the first real deployment |
+| Whether an exec session should be recorded when it ends as well as when it opens (today: one audit entry when the terminal opens) | Phase 4, with `terminal_sessions` |
 | The remaining UI tooling: router, data fetching, charts, terminal widget (the build tool and component library are already chosen) | Start of the UI, after phase 3 |
 | Whether `sslip.io` is reliable enough as the default, or the default should require a domain | Phase 5 |
 | Whether sqlc and the other tools fully support Postgres 19, which was released on 2026-11-19 | Confirmed in phase 1: sqlc 1.31.1, pgx 5.13, goose 3.30 and testcontainers all work against `postgres:19` |

@@ -11,7 +11,8 @@ Before any Go coding, review, debugging, troubleshooting, or setup task, load th
 
 - `cmd/kaze/` — the commands, one file each. No logic here.
 - `internal/app/` — the only place services are wired together (manual constructors).
-- `internal/identity`, `internal/access`, `internal/audit` — features, flat, one package each.
+- `internal/identity`, `internal/access`, `internal/audit`, `internal/fleet` (servers, registry logins),
+  `internal/docker` (Docker operations) — features, flat, one package each.
 - `internal/api/` — HTTP layer. `api/openapi.yaml` is the source of truth: every
   operation must declare `x-kaze-access` and `x-kaze-audit`.
 - `internal/store/` — sqlc queries (`queries/*.sql`) and migrations (`migration/*.sql`).
@@ -23,6 +24,8 @@ Before any Go coding, review, debugging, troubleshooting, or setup task, load th
 - `make lint` and `make test-integration` before calling work done. `make test` is the fast
   unit run; `make test-integration` also starts PostgreSQL 19 in Docker.
 - Integration tests carry `//go:build integration` and use `internal/testdb`.
+- Tests that need Docker use `internal/testdocker` (a daemon in a container). Never point a test at the
+  developer's own Docker daemon: prune tests would delete their containers and images.
 - `make dev-db` starts PostgreSQL 19 on port 54320; `make run` runs the server with `.env`.
 
 ## Rules
