@@ -61,6 +61,36 @@ func (r streamResponse) VisitStreamServerMetricsResponse(w http.ResponseWriter) 
 	return r.serve(w)
 }
 
+// VisitDeployComposeProjectResponse implements the generated response type.
+func (r streamResponse) VisitDeployComposeProjectResponse(w http.ResponseWriter) error {
+	return r.serve(w)
+}
+
+// VisitDeleteComposeProjectResponse implements the generated response type.
+func (r streamResponse) VisitDeleteComposeProjectResponse(w http.ResponseWriter) error {
+	return r.serve(w)
+}
+
+// VisitRollbackComposeProjectResponse implements the generated response type.
+func (r streamResponse) VisitRollbackComposeProjectResponse(w http.ResponseWriter) error {
+	return r.serve(w)
+}
+
+// VisitPullComposeProjectResponse implements the generated response type.
+func (r streamResponse) VisitPullComposeProjectResponse(w http.ResponseWriter) error {
+	return r.serve(w)
+}
+
+// VisitRestartComposeProjectResponse implements the generated response type.
+func (r streamResponse) VisitRestartComposeProjectResponse(w http.ResponseWriter) error {
+	return r.serve(w)
+}
+
+// VisitDownComposeProjectResponse implements the generated response type.
+func (r streamResponse) VisitDownComposeProjectResponse(w http.ResponseWriter) error {
+	return r.serve(w)
+}
+
 // VisitPullImageResponse implements the generated response type.
 func (r streamResponse) VisitPullImageResponse(w http.ResponseWriter) error {
 	return r.serve(w)
@@ -76,6 +106,17 @@ func (r streamResponse) VisitPullImageResponse(w http.ResponseWriter) error {
 // For an audited operation the audit entry is written when the stream ends,
 // not when it starts, so the entry says whether the work succeeded.
 func (s *Server) stream(ctx context.Context, run func(send sendFunc) error) streamResponse {
+	return s.streamWith(ctx, run, false)
+}
+
+// streamToEnd is stream for work that goes on when the client leaves, such
+// as a deploy. The audit entry then records how the work really ended,
+// not that it was cancelled.
+func (s *Server) streamToEnd(ctx context.Context, run func(send sendFunc) error) streamResponse {
+	return s.streamWith(ctx, run, true)
+}
+
+func (s *Server) streamWith(ctx context.Context, run func(send sendFunc) error, runsToEnd bool) streamResponse {
 	finishAudit := s.deferAudit(ctx)
 
 	return streamResponse{serve: func(w http.ResponseWriter) error {
@@ -89,7 +130,7 @@ func (s *Server) stream(ctx context.Context, run func(send sendFunc) error) stre
 		// A client that closed the stream gets no answer. The audit log
 		// still says that the work was cut short.
 		if ctx.Err() != nil || out.isClientGone() {
-			if err != nil {
+			if err != nil && !runsToEnd {
 				err = errCancelled
 			}
 

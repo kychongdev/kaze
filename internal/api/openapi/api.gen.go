@@ -44,6 +44,45 @@ func (e AuditEntryResult) Valid() bool {
 	}
 }
 
+// Defines values for ComposeOutputStream.
+const (
+	ComposeOutputStreamStderr ComposeOutputStream = "stderr"
+	ComposeOutputStreamStdout ComposeOutputStream = "stdout"
+)
+
+// Valid indicates whether the value is a known member of the ComposeOutputStream enum.
+func (e ComposeOutputStream) Valid() bool {
+	switch e {
+	case ComposeOutputStreamStderr:
+		return true
+	case ComposeOutputStreamStdout:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ComposeVersionSource.
+const (
+	Deploy   ComposeVersionSource = "deploy"
+	Import   ComposeVersionSource = "import"
+	Rollback ComposeVersionSource = "rollback"
+)
+
+// Valid indicates whether the value is a known member of the ComposeVersionSource enum.
+func (e ComposeVersionSource) Valid() bool {
+	switch e {
+	case Deploy:
+		return true
+	case Import:
+		return true
+	case Rollback:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for DiskUsageKind.
 const (
 	BuildCache DiskUsageKind = "build_cache"
@@ -70,16 +109,16 @@ func (e DiskUsageKind) Valid() bool {
 
 // Defines values for LogLineStream.
 const (
-	Stderr LogLineStream = "stderr"
-	Stdout LogLineStream = "stdout"
+	LogLineStreamStderr LogLineStream = "stderr"
+	LogLineStreamStdout LogLineStream = "stdout"
 )
 
 // Valid indicates whether the value is a known member of the LogLineStream enum.
 func (e LogLineStream) Valid() bool {
 	switch e {
-	case Stderr:
+	case LogLineStreamStderr:
 		return true
-	case Stdout:
+	case LogLineStreamStdout:
 		return true
 	default:
 		return false
@@ -248,6 +287,107 @@ type ChangePasswordRequest struct {
 type CompleteSetupRequest struct {
 	Password string `json:"password"`
 	TotpCode string `json:"totp_code"`
+}
+
+// ComposeFiles defines model for ComposeFiles.
+type ComposeFiles struct {
+	// Compose The Compose file, at most 1 MiB.
+	Compose string `json:"compose"`
+
+	// Env The `.env` file Compose reads variables from. Empty or left out means none.
+	Env *string `json:"env,omitempty"`
+}
+
+// ComposeOutput defines model for ComposeOutput.
+type ComposeOutput struct {
+	// Stream Compose prints its progress on stderr.
+	Stream ComposeOutputStream `json:"stream"`
+	Text   string              `json:"text"`
+}
+
+// ComposeOutputStream Compose prints its progress on stderr.
+type ComposeOutputStream string
+
+// ComposeProject defines model for ComposeProject.
+type ComposeProject struct {
+	// ContainersKnown False when the server could not be asked, such as when it is offline.
+	ContainersKnown bool            `json:"containers_known"`
+	Current         *ComposeVersion `json:"current,omitempty"`
+
+	// Managed Whether Kaze has the project's file. False for a project started by hand.
+	Managed bool   `json:"managed"`
+	Name    string `json:"name"`
+
+	// Running How many of the project's containers run.
+	Running  int      `json:"running"`
+	Services []string `json:"services"`
+
+	// Total How many containers the project has, stopped ones included.
+	Total int `json:"total"`
+
+	// WorkingDir Where Compose ran for the project, as its containers say.
+	WorkingDir *string `json:"working_dir,omitempty"`
+}
+
+// ComposeProjectDetail defines model for ComposeProjectDetail.
+type ComposeProjectDetail struct {
+	Containers []Container `json:"containers"`
+
+	// ContainersKnown False when the server could not be asked, such as when it is offline.
+	ContainersKnown bool            `json:"containers_known"`
+	Current         *ComposeVersion `json:"current,omitempty"`
+
+	// Managed Whether Kaze has the project's file. False for a project started by hand.
+	Managed bool   `json:"managed"`
+	Name    string `json:"name"`
+
+	// Running How many of the project's containers run.
+	Running  int      `json:"running"`
+	Services []string `json:"services"`
+
+	// Total How many containers the project has, stopped ones included.
+	Total int `json:"total"`
+
+	// WorkingDir Where Compose ran for the project, as its containers say.
+	WorkingDir *string `json:"working_dir,omitempty"`
+}
+
+// ComposeRollbackRequest defines model for ComposeRollbackRequest.
+type ComposeRollbackRequest struct {
+	// Version The version to deploy again.
+	Version int `json:"version"`
+}
+
+// ComposeVersion defines model for ComposeVersion.
+type ComposeVersion struct {
+	CreatedAt      time.Time           `json:"created_at"`
+	CreatedBy      *openapi_types.UUID `json:"created_by,omitempty"`
+	CreatedByEmail *string             `json:"created_by_email,omitempty"`
+
+	// DeployedAt When the deploy of this version ended. Missing for an import and for a deploy that did not end.
+	DeployedAt *time.Time `json:"deployed_at,omitempty"`
+
+	// ExitCode The exit code of `docker compose up`; 0 is success.
+	ExitCode *int `json:"exit_code,omitempty"`
+
+	// RestoredFrom The version a rollback copied.
+	RestoredFrom *int `json:"restored_from,omitempty"`
+
+	// Source How the version came to be.
+	Source  ComposeVersionSource `json:"source"`
+	Version int                  `json:"version"`
+}
+
+// ComposeVersionSource How the version came to be.
+type ComposeVersionSource string
+
+// ComposeVersionFiles defines model for ComposeVersionFiles.
+type ComposeVersionFiles struct {
+	Compose string `json:"compose"`
+
+	// Env Empty when the version has no `.env` file.
+	Env     string         `json:"env"`
+	Version ComposeVersion `json:"version"`
 }
 
 // Container defines model for Container.
@@ -982,6 +1122,9 @@ type ImageId = string
 // NetworkId defines model for NetworkId.
 type NetworkId = string
 
+// ProjectName defines model for ProjectName.
+type ProjectName = string
+
 // RegistryId defines model for RegistryId.
 type RegistryId = openapi_types.UUID
 
@@ -1021,6 +1164,22 @@ type ListAuditParams struct {
 // CheckPreviewHostParams defines parameters for CheckPreviewHost.
 type CheckPreviewHostParams struct {
 	Domain string `form:"domain" json:"domain"`
+}
+
+// DeleteComposeProjectParams defines parameters for DeleteComposeProject.
+type DeleteComposeProjectParams struct {
+	// Volumes Also remove the project's volumes, with their data.
+	Volumes *bool `form:"volumes,omitempty" json:"volumes,omitempty"`
+
+	// Forget Only delete what Kaze stored and leave the server alone, for a server
+	// that is gone for good or cannot run Compose any more.
+	Forget *bool `form:"forget,omitempty" json:"forget,omitempty"`
+}
+
+// DownComposeProjectParams defines parameters for DownComposeProject.
+type DownComposeProjectParams struct {
+	// Volumes Also remove the project's volumes, with their data.
+	Volumes *bool `form:"volumes,omitempty" json:"volumes,omitempty"`
 }
 
 // ListContainersParams defines parameters for ListContainers.
@@ -1145,6 +1304,15 @@ type UpdateRoleJSONRequestBody = UpdateRoleRequest
 
 // UpdateServerJSONRequestBody defines body for UpdateServer for application/json ContentType.
 type UpdateServerJSONRequestBody = UpdateServerRequest
+
+// DeployComposeProjectJSONRequestBody defines body for DeployComposeProject for application/json ContentType.
+type DeployComposeProjectJSONRequestBody = ComposeFiles
+
+// ImportComposeProjectJSONRequestBody defines body for ImportComposeProject for application/json ContentType.
+type ImportComposeProjectJSONRequestBody = ComposeFiles
+
+// RollbackComposeProjectJSONRequestBody defines body for RollbackComposeProject for application/json ContentType.
+type RollbackComposeProjectJSONRequestBody = ComposeRollbackRequest
 
 // CreateContainerJSONRequestBody defines body for CreateContainer for application/json ContentType.
 type CreateContainerJSONRequestBody = ContainerSpec
@@ -1298,6 +1466,39 @@ type ServerInterface interface {
 
 	// (PATCH /servers/{id})
 	UpdateServer(w http.ResponseWriter, r *http.Request, id Id)
+	// ListComposeProjects The Compose projects of a server, including ones started by hand.
+	// (GET /servers/{id}/compose)
+	ListComposeProjects(w http.ResponseWriter, r *http.Request, id Id)
+	// DeleteComposeProject Take a project down and delete it (server-sent events).
+	// (DELETE /servers/{id}/compose/{name})
+	DeleteComposeProject(w http.ResponseWriter, r *http.Request, id Id, name ProjectName, params DeleteComposeProjectParams)
+	// GetComposeProject One project and its containers.
+	// (GET /servers/{id}/compose/{name})
+	GetComposeProject(w http.ResponseWriter, r *http.Request, id Id, name ProjectName)
+	// DeployComposeProject Save the files as a new version and deploy it (server-sent events).
+	// (PUT /servers/{id}/compose/{name})
+	DeployComposeProject(w http.ResponseWriter, r *http.Request, id Id, name ProjectName)
+	// DownComposeProject Stop and remove a project's containers and networks (server-sent events).
+	// (POST /servers/{id}/compose/{name}/down)
+	DownComposeProject(w http.ResponseWriter, r *http.Request, id Id, name ProjectName, params DownComposeProjectParams)
+	// ImportComposeProject Give Kaze the files of a project that was started by hand.
+	// (POST /servers/{id}/compose/{name}/import)
+	ImportComposeProject(w http.ResponseWriter, r *http.Request, id Id, name ProjectName)
+	// PullComposeProject Pull the images of the current version (server-sent events).
+	// (POST /servers/{id}/compose/{name}/pull)
+	PullComposeProject(w http.ResponseWriter, r *http.Request, id Id, name ProjectName)
+	// RestartComposeProject Restart the containers of a project (server-sent events).
+	// (POST /servers/{id}/compose/{name}/restart)
+	RestartComposeProject(w http.ResponseWriter, r *http.Request, id Id, name ProjectName)
+	// RollbackComposeProject Deploy an earlier version again, as a new version (server-sent events).
+	// (POST /servers/{id}/compose/{name}/rollback)
+	RollbackComposeProject(w http.ResponseWriter, r *http.Request, id Id, name ProjectName)
+	// ListComposeVersions The stored versions of a managed project, newest first.
+	// (GET /servers/{id}/compose/{name}/versions)
+	ListComposeVersions(w http.ResponseWriter, r *http.Request, id Id, name ProjectName)
+	// GetComposeVersion The files of one version.
+	// (GET /servers/{id}/compose/{name}/versions/{version})
+	GetComposeVersion(w http.ResponseWriter, r *http.Request, id Id, name ProjectName, version int)
 
 	// (GET /servers/{id}/docker/containers)
 	ListContainers(w http.ResponseWriter, r *http.Request, id Id, params ListContainersParams)
@@ -1652,6 +1853,72 @@ func (_ Unimplemented) GetServer(w http.ResponseWriter, r *http.Request, id Id) 
 
 // (PATCH /servers/{id})
 func (_ Unimplemented) UpdateServer(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListComposeProjects The Compose projects of a server, including ones started by hand.
+// (GET /servers/{id}/compose)
+func (_ Unimplemented) ListComposeProjects(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// DeleteComposeProject Take a project down and delete it (server-sent events).
+// (DELETE /servers/{id}/compose/{name})
+func (_ Unimplemented) DeleteComposeProject(w http.ResponseWriter, r *http.Request, id Id, name ProjectName, params DeleteComposeProjectParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetComposeProject One project and its containers.
+// (GET /servers/{id}/compose/{name})
+func (_ Unimplemented) GetComposeProject(w http.ResponseWriter, r *http.Request, id Id, name ProjectName) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// DeployComposeProject Save the files as a new version and deploy it (server-sent events).
+// (PUT /servers/{id}/compose/{name})
+func (_ Unimplemented) DeployComposeProject(w http.ResponseWriter, r *http.Request, id Id, name ProjectName) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// DownComposeProject Stop and remove a project's containers and networks (server-sent events).
+// (POST /servers/{id}/compose/{name}/down)
+func (_ Unimplemented) DownComposeProject(w http.ResponseWriter, r *http.Request, id Id, name ProjectName, params DownComposeProjectParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ImportComposeProject Give Kaze the files of a project that was started by hand.
+// (POST /servers/{id}/compose/{name}/import)
+func (_ Unimplemented) ImportComposeProject(w http.ResponseWriter, r *http.Request, id Id, name ProjectName) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PullComposeProject Pull the images of the current version (server-sent events).
+// (POST /servers/{id}/compose/{name}/pull)
+func (_ Unimplemented) PullComposeProject(w http.ResponseWriter, r *http.Request, id Id, name ProjectName) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// RestartComposeProject Restart the containers of a project (server-sent events).
+// (POST /servers/{id}/compose/{name}/restart)
+func (_ Unimplemented) RestartComposeProject(w http.ResponseWriter, r *http.Request, id Id, name ProjectName) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// RollbackComposeProject Deploy an earlier version again, as a new version (server-sent events).
+// (POST /servers/{id}/compose/{name}/rollback)
+func (_ Unimplemented) RollbackComposeProject(w http.ResponseWriter, r *http.Request, id Id, name ProjectName) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListComposeVersions The stored versions of a managed project, newest first.
+// (GET /servers/{id}/compose/{name}/versions)
+func (_ Unimplemented) ListComposeVersions(w http.ResponseWriter, r *http.Request, id Id, name ProjectName) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetComposeVersion The files of one version.
+// (GET /servers/{id}/compose/{name}/versions/{version})
+func (_ Unimplemented) GetComposeVersion(w http.ResponseWriter, r *http.Request, id Id, name ProjectName, version int) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -2789,6 +3056,436 @@ func (siw *ServerInterfaceWrapper) UpdateServer(w http.ResponseWriter, r *http.R
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.UpdateServer(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListComposeProjects operation middleware
+func (siw *ServerInterfaceWrapper) ListComposeProjects(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListComposeProjects(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteComposeProject operation middleware
+func (siw *ServerInterfaceWrapper) DeleteComposeProject(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "name" -------------
+	var name ProjectName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", chi.URLParam(r, "name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params DeleteComposeProjectParams
+
+	// ------------- Optional query parameter "volumes" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "volumes", r.URL.Query(), &params.Volumes, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "volumes"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "volumes", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "forget" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "forget", r.URL.Query(), &params.Forget, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "forget"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "forget", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteComposeProject(w, r, id, name, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetComposeProject operation middleware
+func (siw *ServerInterfaceWrapper) GetComposeProject(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "name" -------------
+	var name ProjectName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", chi.URLParam(r, "name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetComposeProject(w, r, id, name)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeployComposeProject operation middleware
+func (siw *ServerInterfaceWrapper) DeployComposeProject(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "name" -------------
+	var name ProjectName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", chi.URLParam(r, "name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeployComposeProject(w, r, id, name)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DownComposeProject operation middleware
+func (siw *ServerInterfaceWrapper) DownComposeProject(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "name" -------------
+	var name ProjectName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", chi.URLParam(r, "name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params DownComposeProjectParams
+
+	// ------------- Optional query parameter "volumes" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "volumes", r.URL.Query(), &params.Volumes, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "volumes"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "volumes", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DownComposeProject(w, r, id, name, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ImportComposeProject operation middleware
+func (siw *ServerInterfaceWrapper) ImportComposeProject(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "name" -------------
+	var name ProjectName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", chi.URLParam(r, "name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ImportComposeProject(w, r, id, name)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PullComposeProject operation middleware
+func (siw *ServerInterfaceWrapper) PullComposeProject(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "name" -------------
+	var name ProjectName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", chi.URLParam(r, "name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PullComposeProject(w, r, id, name)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RestartComposeProject operation middleware
+func (siw *ServerInterfaceWrapper) RestartComposeProject(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "name" -------------
+	var name ProjectName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", chi.URLParam(r, "name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RestartComposeProject(w, r, id, name)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RollbackComposeProject operation middleware
+func (siw *ServerInterfaceWrapper) RollbackComposeProject(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "name" -------------
+	var name ProjectName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", chi.URLParam(r, "name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RollbackComposeProject(w, r, id, name)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListComposeVersions operation middleware
+func (siw *ServerInterfaceWrapper) ListComposeVersions(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "name" -------------
+	var name ProjectName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", chi.URLParam(r, "name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListComposeVersions(w, r, id, name)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetComposeVersion operation middleware
+func (siw *ServerInterfaceWrapper) GetComposeVersion(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "name" -------------
+	var name ProjectName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", chi.URLParam(r, "name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "version" -------------
+	var version int
+
+	err = runtime.BindStyledParameterWithOptions("simple", "version", chi.URLParam(r, "version"), &version, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "version", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetComposeVersion(w, r, id, name, version)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -5014,6 +5711,39 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	r.Group(func(r chi.Router) {
 		r.Patch(options.BaseURL+"/registries/{rid}", wrapper.UpdateRegistry)
 	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/servers/{id}/compose", wrapper.ListComposeProjects)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/servers/{id}/compose/{name}", wrapper.DeleteComposeProject)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/servers/{id}/compose/{name}", wrapper.GetComposeProject)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/servers/{id}/compose/{name}", wrapper.DeployComposeProject)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/servers/{id}/compose/{name}/versions", wrapper.ListComposeVersions)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/servers/{id}/compose/{name}/versions/{version}", wrapper.GetComposeVersion)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/servers/{id}/compose/{name}/rollback", wrapper.RollbackComposeProject)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/servers/{id}/compose/{name}/pull", wrapper.PullComposeProject)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/servers/{id}/compose/{name}/restart", wrapper.RestartComposeProject)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/servers/{id}/compose/{name}/down", wrapper.DownComposeProject)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/servers/{id}/compose/{name}/import", wrapper.ImportComposeProject)
+	})
 
 	return r
 }
@@ -6320,6 +7050,619 @@ type UpdateServerdefaultApplicationProblemPlusJSONResponse struct {
 }
 
 func (response UpdateServerdefaultApplicationProblemPlusJSONResponse) VisitUpdateServerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListComposeProjectsRequestObject struct {
+	Id Id `json:"id"`
+}
+
+type ListComposeProjectsResponseObject interface {
+	VisitListComposeProjectsResponse(w http.ResponseWriter) error
+}
+
+type ListComposeProjects200JSONResponse []ComposeProject
+
+func (response ListComposeProjects200JSONResponse) VisitListComposeProjectsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListComposeProjectsdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ListComposeProjectsdefaultApplicationProblemPlusJSONResponse) VisitListComposeProjectsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteComposeProjectRequestObject struct {
+	Id     Id          `json:"id"`
+	Name   ProjectName `json:"name"`
+	Params DeleteComposeProjectParams
+}
+
+type DeleteComposeProjectResponseObject interface {
+	VisitDeleteComposeProjectResponse(w http.ResponseWriter) error
+}
+
+type DeleteComposeProject200TexteventStreamResponse struct {
+	EventStreamTexteventStreamResponse
+}
+
+func (response DeleteComposeProject200TexteventStreamResponse) VisitDeleteComposeProjectResponse(w http.ResponseWriter) error {
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	if response.ContentLength != 0 {
+		w.Header().Set("Content-Length", fmt.Sprint(response.ContentLength))
+	}
+	w.WriteHeader(200)
+
+	if closer, ok := response.Body.(io.ReadCloser); ok {
+		defer closer.Close()
+	}
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		// If w doesn't support flushing, fall back to io.Copy.
+		_, err := io.Copy(w, response.Body)
+		return err
+	}
+	// text/event-stream messages are typically small; use a
+	// modest buffer and flush after each chunk so clients see
+	// events immediately instead of waiting on OS buffering.
+	buf := make([]byte, 4096)
+	for {
+		n, err := response.Body.Read(buf)
+		if n > 0 {
+			if _, writeErr := w.Write(buf[:n]); writeErr != nil {
+				return writeErr
+			}
+			flusher.Flush()
+		}
+		if err != nil {
+			if err == io.EOF {
+				return nil
+			}
+			return err
+		}
+	}
+}
+
+type DeleteComposeProjectdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response DeleteComposeProjectdefaultApplicationProblemPlusJSONResponse) VisitDeleteComposeProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetComposeProjectRequestObject struct {
+	Id   Id          `json:"id"`
+	Name ProjectName `json:"name"`
+}
+
+type GetComposeProjectResponseObject interface {
+	VisitGetComposeProjectResponse(w http.ResponseWriter) error
+}
+
+type GetComposeProject200JSONResponse ComposeProjectDetail
+
+func (response GetComposeProject200JSONResponse) VisitGetComposeProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetComposeProjectdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response GetComposeProjectdefaultApplicationProblemPlusJSONResponse) VisitGetComposeProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeployComposeProjectRequestObject struct {
+	Id   Id          `json:"id"`
+	Name ProjectName `json:"name"`
+	Body *DeployComposeProjectJSONRequestBody
+}
+
+type DeployComposeProjectResponseObject interface {
+	VisitDeployComposeProjectResponse(w http.ResponseWriter) error
+}
+
+type DeployComposeProject200TexteventStreamResponse struct {
+	EventStreamTexteventStreamResponse
+}
+
+func (response DeployComposeProject200TexteventStreamResponse) VisitDeployComposeProjectResponse(w http.ResponseWriter) error {
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	if response.ContentLength != 0 {
+		w.Header().Set("Content-Length", fmt.Sprint(response.ContentLength))
+	}
+	w.WriteHeader(200)
+
+	if closer, ok := response.Body.(io.ReadCloser); ok {
+		defer closer.Close()
+	}
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		// If w doesn't support flushing, fall back to io.Copy.
+		_, err := io.Copy(w, response.Body)
+		return err
+	}
+	// text/event-stream messages are typically small; use a
+	// modest buffer and flush after each chunk so clients see
+	// events immediately instead of waiting on OS buffering.
+	buf := make([]byte, 4096)
+	for {
+		n, err := response.Body.Read(buf)
+		if n > 0 {
+			if _, writeErr := w.Write(buf[:n]); writeErr != nil {
+				return writeErr
+			}
+			flusher.Flush()
+		}
+		if err != nil {
+			if err == io.EOF {
+				return nil
+			}
+			return err
+		}
+	}
+}
+
+type DeployComposeProjectdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response DeployComposeProjectdefaultApplicationProblemPlusJSONResponse) VisitDeployComposeProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DownComposeProjectRequestObject struct {
+	Id     Id          `json:"id"`
+	Name   ProjectName `json:"name"`
+	Params DownComposeProjectParams
+}
+
+type DownComposeProjectResponseObject interface {
+	VisitDownComposeProjectResponse(w http.ResponseWriter) error
+}
+
+type DownComposeProject200TexteventStreamResponse struct {
+	EventStreamTexteventStreamResponse
+}
+
+func (response DownComposeProject200TexteventStreamResponse) VisitDownComposeProjectResponse(w http.ResponseWriter) error {
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	if response.ContentLength != 0 {
+		w.Header().Set("Content-Length", fmt.Sprint(response.ContentLength))
+	}
+	w.WriteHeader(200)
+
+	if closer, ok := response.Body.(io.ReadCloser); ok {
+		defer closer.Close()
+	}
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		// If w doesn't support flushing, fall back to io.Copy.
+		_, err := io.Copy(w, response.Body)
+		return err
+	}
+	// text/event-stream messages are typically small; use a
+	// modest buffer and flush after each chunk so clients see
+	// events immediately instead of waiting on OS buffering.
+	buf := make([]byte, 4096)
+	for {
+		n, err := response.Body.Read(buf)
+		if n > 0 {
+			if _, writeErr := w.Write(buf[:n]); writeErr != nil {
+				return writeErr
+			}
+			flusher.Flush()
+		}
+		if err != nil {
+			if err == io.EOF {
+				return nil
+			}
+			return err
+		}
+	}
+}
+
+type DownComposeProjectdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response DownComposeProjectdefaultApplicationProblemPlusJSONResponse) VisitDownComposeProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ImportComposeProjectRequestObject struct {
+	Id   Id          `json:"id"`
+	Name ProjectName `json:"name"`
+	Body *ImportComposeProjectJSONRequestBody
+}
+
+type ImportComposeProjectResponseObject interface {
+	VisitImportComposeProjectResponse(w http.ResponseWriter) error
+}
+
+type ImportComposeProject201JSONResponse ComposeVersion
+
+func (response ImportComposeProject201JSONResponse) VisitImportComposeProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ImportComposeProjectdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ImportComposeProjectdefaultApplicationProblemPlusJSONResponse) VisitImportComposeProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PullComposeProjectRequestObject struct {
+	Id   Id          `json:"id"`
+	Name ProjectName `json:"name"`
+}
+
+type PullComposeProjectResponseObject interface {
+	VisitPullComposeProjectResponse(w http.ResponseWriter) error
+}
+
+type PullComposeProject200TexteventStreamResponse struct {
+	EventStreamTexteventStreamResponse
+}
+
+func (response PullComposeProject200TexteventStreamResponse) VisitPullComposeProjectResponse(w http.ResponseWriter) error {
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	if response.ContentLength != 0 {
+		w.Header().Set("Content-Length", fmt.Sprint(response.ContentLength))
+	}
+	w.WriteHeader(200)
+
+	if closer, ok := response.Body.(io.ReadCloser); ok {
+		defer closer.Close()
+	}
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		// If w doesn't support flushing, fall back to io.Copy.
+		_, err := io.Copy(w, response.Body)
+		return err
+	}
+	// text/event-stream messages are typically small; use a
+	// modest buffer and flush after each chunk so clients see
+	// events immediately instead of waiting on OS buffering.
+	buf := make([]byte, 4096)
+	for {
+		n, err := response.Body.Read(buf)
+		if n > 0 {
+			if _, writeErr := w.Write(buf[:n]); writeErr != nil {
+				return writeErr
+			}
+			flusher.Flush()
+		}
+		if err != nil {
+			if err == io.EOF {
+				return nil
+			}
+			return err
+		}
+	}
+}
+
+type PullComposeProjectdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response PullComposeProjectdefaultApplicationProblemPlusJSONResponse) VisitPullComposeProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RestartComposeProjectRequestObject struct {
+	Id   Id          `json:"id"`
+	Name ProjectName `json:"name"`
+}
+
+type RestartComposeProjectResponseObject interface {
+	VisitRestartComposeProjectResponse(w http.ResponseWriter) error
+}
+
+type RestartComposeProject200TexteventStreamResponse struct {
+	EventStreamTexteventStreamResponse
+}
+
+func (response RestartComposeProject200TexteventStreamResponse) VisitRestartComposeProjectResponse(w http.ResponseWriter) error {
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	if response.ContentLength != 0 {
+		w.Header().Set("Content-Length", fmt.Sprint(response.ContentLength))
+	}
+	w.WriteHeader(200)
+
+	if closer, ok := response.Body.(io.ReadCloser); ok {
+		defer closer.Close()
+	}
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		// If w doesn't support flushing, fall back to io.Copy.
+		_, err := io.Copy(w, response.Body)
+		return err
+	}
+	// text/event-stream messages are typically small; use a
+	// modest buffer and flush after each chunk so clients see
+	// events immediately instead of waiting on OS buffering.
+	buf := make([]byte, 4096)
+	for {
+		n, err := response.Body.Read(buf)
+		if n > 0 {
+			if _, writeErr := w.Write(buf[:n]); writeErr != nil {
+				return writeErr
+			}
+			flusher.Flush()
+		}
+		if err != nil {
+			if err == io.EOF {
+				return nil
+			}
+			return err
+		}
+	}
+}
+
+type RestartComposeProjectdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response RestartComposeProjectdefaultApplicationProblemPlusJSONResponse) VisitRestartComposeProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RollbackComposeProjectRequestObject struct {
+	Id   Id          `json:"id"`
+	Name ProjectName `json:"name"`
+	Body *RollbackComposeProjectJSONRequestBody
+}
+
+type RollbackComposeProjectResponseObject interface {
+	VisitRollbackComposeProjectResponse(w http.ResponseWriter) error
+}
+
+type RollbackComposeProject200TexteventStreamResponse struct {
+	EventStreamTexteventStreamResponse
+}
+
+func (response RollbackComposeProject200TexteventStreamResponse) VisitRollbackComposeProjectResponse(w http.ResponseWriter) error {
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	if response.ContentLength != 0 {
+		w.Header().Set("Content-Length", fmt.Sprint(response.ContentLength))
+	}
+	w.WriteHeader(200)
+
+	if closer, ok := response.Body.(io.ReadCloser); ok {
+		defer closer.Close()
+	}
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		// If w doesn't support flushing, fall back to io.Copy.
+		_, err := io.Copy(w, response.Body)
+		return err
+	}
+	// text/event-stream messages are typically small; use a
+	// modest buffer and flush after each chunk so clients see
+	// events immediately instead of waiting on OS buffering.
+	buf := make([]byte, 4096)
+	for {
+		n, err := response.Body.Read(buf)
+		if n > 0 {
+			if _, writeErr := w.Write(buf[:n]); writeErr != nil {
+				return writeErr
+			}
+			flusher.Flush()
+		}
+		if err != nil {
+			if err == io.EOF {
+				return nil
+			}
+			return err
+		}
+	}
+}
+
+type RollbackComposeProjectdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response RollbackComposeProjectdefaultApplicationProblemPlusJSONResponse) VisitRollbackComposeProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListComposeVersionsRequestObject struct {
+	Id   Id          `json:"id"`
+	Name ProjectName `json:"name"`
+}
+
+type ListComposeVersionsResponseObject interface {
+	VisitListComposeVersionsResponse(w http.ResponseWriter) error
+}
+
+type ListComposeVersions200JSONResponse []ComposeVersion
+
+func (response ListComposeVersions200JSONResponse) VisitListComposeVersionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListComposeVersionsdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ListComposeVersionsdefaultApplicationProblemPlusJSONResponse) VisitListComposeVersionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetComposeVersionRequestObject struct {
+	Id      Id          `json:"id"`
+	Name    ProjectName `json:"name"`
+	Version int         `json:"version"`
+}
+
+type GetComposeVersionResponseObject interface {
+	VisitGetComposeVersionResponse(w http.ResponseWriter) error
+}
+
+type GetComposeVersion200JSONResponse ComposeVersionFiles
+
+func (response GetComposeVersion200JSONResponse) VisitGetComposeVersionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetComposeVersiondefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response GetComposeVersiondefaultApplicationProblemPlusJSONResponse) VisitGetComposeVersionResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -8557,6 +9900,39 @@ type StrictServerInterface interface {
 
 	// (PATCH /servers/{id})
 	UpdateServer(ctx context.Context, request UpdateServerRequestObject) (UpdateServerResponseObject, error)
+	// ListComposeProjects The Compose projects of a server, including ones started by hand.
+	// (GET /servers/{id}/compose)
+	ListComposeProjects(ctx context.Context, request ListComposeProjectsRequestObject) (ListComposeProjectsResponseObject, error)
+	// DeleteComposeProject Take a project down and delete it (server-sent events).
+	// (DELETE /servers/{id}/compose/{name})
+	DeleteComposeProject(ctx context.Context, request DeleteComposeProjectRequestObject) (DeleteComposeProjectResponseObject, error)
+	// GetComposeProject One project and its containers.
+	// (GET /servers/{id}/compose/{name})
+	GetComposeProject(ctx context.Context, request GetComposeProjectRequestObject) (GetComposeProjectResponseObject, error)
+	// DeployComposeProject Save the files as a new version and deploy it (server-sent events).
+	// (PUT /servers/{id}/compose/{name})
+	DeployComposeProject(ctx context.Context, request DeployComposeProjectRequestObject) (DeployComposeProjectResponseObject, error)
+	// DownComposeProject Stop and remove a project's containers and networks (server-sent events).
+	// (POST /servers/{id}/compose/{name}/down)
+	DownComposeProject(ctx context.Context, request DownComposeProjectRequestObject) (DownComposeProjectResponseObject, error)
+	// ImportComposeProject Give Kaze the files of a project that was started by hand.
+	// (POST /servers/{id}/compose/{name}/import)
+	ImportComposeProject(ctx context.Context, request ImportComposeProjectRequestObject) (ImportComposeProjectResponseObject, error)
+	// PullComposeProject Pull the images of the current version (server-sent events).
+	// (POST /servers/{id}/compose/{name}/pull)
+	PullComposeProject(ctx context.Context, request PullComposeProjectRequestObject) (PullComposeProjectResponseObject, error)
+	// RestartComposeProject Restart the containers of a project (server-sent events).
+	// (POST /servers/{id}/compose/{name}/restart)
+	RestartComposeProject(ctx context.Context, request RestartComposeProjectRequestObject) (RestartComposeProjectResponseObject, error)
+	// RollbackComposeProject Deploy an earlier version again, as a new version (server-sent events).
+	// (POST /servers/{id}/compose/{name}/rollback)
+	RollbackComposeProject(ctx context.Context, request RollbackComposeProjectRequestObject) (RollbackComposeProjectResponseObject, error)
+	// ListComposeVersions The stored versions of a managed project, newest first.
+	// (GET /servers/{id}/compose/{name}/versions)
+	ListComposeVersions(ctx context.Context, request ListComposeVersionsRequestObject) (ListComposeVersionsResponseObject, error)
+	// GetComposeVersion The files of one version.
+	// (GET /servers/{id}/compose/{name}/versions/{version})
+	GetComposeVersion(ctx context.Context, request GetComposeVersionRequestObject) (GetComposeVersionResponseObject, error)
 
 	// (GET /servers/{id}/docker/containers)
 	ListContainers(ctx context.Context, request ListContainersRequestObject) (ListContainersResponseObject, error)
@@ -9721,6 +11097,326 @@ func (sh *strictHandler) UpdateServer(w http.ResponseWriter, r *http.Request, id
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(UpdateServerResponseObject); ok {
 		if err := validResponse.VisitUpdateServerResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListComposeProjects operation middleware
+func (sh *strictHandler) ListComposeProjects(w http.ResponseWriter, r *http.Request, id Id) {
+	var request ListComposeProjectsRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListComposeProjects(ctx, request.(ListComposeProjectsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListComposeProjects")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListComposeProjectsResponseObject); ok {
+		if err := validResponse.VisitListComposeProjectsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeleteComposeProject operation middleware
+func (sh *strictHandler) DeleteComposeProject(w http.ResponseWriter, r *http.Request, id Id, name ProjectName, params DeleteComposeProjectParams) {
+	var request DeleteComposeProjectRequestObject
+
+	request.Id = id
+	request.Name = name
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.DeleteComposeProject(ctx, request.(DeleteComposeProjectRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeleteComposeProject")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DeleteComposeProjectResponseObject); ok {
+		if err := validResponse.VisitDeleteComposeProjectResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetComposeProject operation middleware
+func (sh *strictHandler) GetComposeProject(w http.ResponseWriter, r *http.Request, id Id, name ProjectName) {
+	var request GetComposeProjectRequestObject
+
+	request.Id = id
+	request.Name = name
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetComposeProject(ctx, request.(GetComposeProjectRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetComposeProject")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetComposeProjectResponseObject); ok {
+		if err := validResponse.VisitGetComposeProjectResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeployComposeProject operation middleware
+func (sh *strictHandler) DeployComposeProject(w http.ResponseWriter, r *http.Request, id Id, name ProjectName) {
+	var request DeployComposeProjectRequestObject
+
+	request.Id = id
+	request.Name = name
+
+	var body DeployComposeProjectJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.DeployComposeProject(ctx, request.(DeployComposeProjectRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeployComposeProject")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DeployComposeProjectResponseObject); ok {
+		if err := validResponse.VisitDeployComposeProjectResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DownComposeProject operation middleware
+func (sh *strictHandler) DownComposeProject(w http.ResponseWriter, r *http.Request, id Id, name ProjectName, params DownComposeProjectParams) {
+	var request DownComposeProjectRequestObject
+
+	request.Id = id
+	request.Name = name
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.DownComposeProject(ctx, request.(DownComposeProjectRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DownComposeProject")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DownComposeProjectResponseObject); ok {
+		if err := validResponse.VisitDownComposeProjectResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ImportComposeProject operation middleware
+func (sh *strictHandler) ImportComposeProject(w http.ResponseWriter, r *http.Request, id Id, name ProjectName) {
+	var request ImportComposeProjectRequestObject
+
+	request.Id = id
+	request.Name = name
+
+	var body ImportComposeProjectJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ImportComposeProject(ctx, request.(ImportComposeProjectRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ImportComposeProject")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ImportComposeProjectResponseObject); ok {
+		if err := validResponse.VisitImportComposeProjectResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PullComposeProject operation middleware
+func (sh *strictHandler) PullComposeProject(w http.ResponseWriter, r *http.Request, id Id, name ProjectName) {
+	var request PullComposeProjectRequestObject
+
+	request.Id = id
+	request.Name = name
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PullComposeProject(ctx, request.(PullComposeProjectRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PullComposeProject")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PullComposeProjectResponseObject); ok {
+		if err := validResponse.VisitPullComposeProjectResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RestartComposeProject operation middleware
+func (sh *strictHandler) RestartComposeProject(w http.ResponseWriter, r *http.Request, id Id, name ProjectName) {
+	var request RestartComposeProjectRequestObject
+
+	request.Id = id
+	request.Name = name
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.RestartComposeProject(ctx, request.(RestartComposeProjectRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RestartComposeProject")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RestartComposeProjectResponseObject); ok {
+		if err := validResponse.VisitRestartComposeProjectResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RollbackComposeProject operation middleware
+func (sh *strictHandler) RollbackComposeProject(w http.ResponseWriter, r *http.Request, id Id, name ProjectName) {
+	var request RollbackComposeProjectRequestObject
+
+	request.Id = id
+	request.Name = name
+
+	var body RollbackComposeProjectJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.RollbackComposeProject(ctx, request.(RollbackComposeProjectRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RollbackComposeProject")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RollbackComposeProjectResponseObject); ok {
+		if err := validResponse.VisitRollbackComposeProjectResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListComposeVersions operation middleware
+func (sh *strictHandler) ListComposeVersions(w http.ResponseWriter, r *http.Request, id Id, name ProjectName) {
+	var request ListComposeVersionsRequestObject
+
+	request.Id = id
+	request.Name = name
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListComposeVersions(ctx, request.(ListComposeVersionsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListComposeVersions")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListComposeVersionsResponseObject); ok {
+		if err := validResponse.VisitListComposeVersionsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetComposeVersion operation middleware
+func (sh *strictHandler) GetComposeVersion(w http.ResponseWriter, r *http.Request, id Id, name ProjectName, version int) {
+	var request GetComposeVersionRequestObject
+
+	request.Id = id
+	request.Name = name
+	request.Version = version
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetComposeVersion(ctx, request.(GetComposeVersionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetComposeVersion")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetComposeVersionResponseObject); ok {
+		if err := validResponse.VisitGetComposeVersionResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -11220,211 +12916,243 @@ func (sh *strictHandler) CreateSetupLink(w http.ResponseWriter, r *http.Request,
 // const string: with thousands of chunks the chained `+` fold is several
 // times slower for the Go compiler than parsing a slice literal.
 var swaggerSpec = []string{
-	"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",
-	"8OXhfw8A",
+	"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",
+	"21v0/tP9/xoA",
 }
 
 // decodeSpec returns the embedded OpenAPI spec as raw JSON bytes,

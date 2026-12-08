@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/kychongdev/kaze/internal/api"
+	"github.com/kychongdev/kaze/internal/compose"
 	"github.com/kychongdev/kaze/internal/docker"
 	"github.com/kychongdev/kaze/internal/hub"
 	"github.com/kychongdev/kaze/internal/metrics"
@@ -71,6 +72,8 @@ func (a *App) Serve(ctx context.Context) error {
 	}
 
 	previews := preview.New(a.pool, agents, a.cfg.PreviewDomain, a.logger)
+	dockerService := docker.New(agents)
+	projects := compose.New(a.pool, a.sealer, agents, dockerService, a.fleet, a.logger)
 
 	handler, err := api.New(
 		ctx,
@@ -87,10 +90,11 @@ func (a *App) Serve(ctx context.Context) error {
 			Access:   a.access,
 			Audit:    a.audit,
 			Fleet:    a.fleet,
-			Docker:   docker.New(agents),
+			Docker:   dockerService,
 			Hub:      agents,
 			Terminal: shells,
 			Previews: previews,
+			Compose:  projects,
 			Metrics:  hostMetrics,
 			UI:       a.dashboard(ctx),
 			Logger:   a.logger,

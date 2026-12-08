@@ -32,6 +32,7 @@ import (
 	"github.com/kychongdev/kaze/internal/agent"
 	"github.com/kychongdev/kaze/internal/api/openapi"
 	"github.com/kychongdev/kaze/internal/audit"
+	"github.com/kychongdev/kaze/internal/compose"
 	"github.com/kychongdev/kaze/internal/docker"
 	"github.com/kychongdev/kaze/internal/fleet"
 	"github.com/kychongdev/kaze/internal/hub"
@@ -252,6 +253,7 @@ func newHarness(t *testing.T, options ...harnessOption) *harness {
 	require.NoError(t, err)
 
 	previews := preview.New(pool, agents, previewDomain, logger)
+	projects := compose.New(pool, sealer, agents, dockerService, fleetService, logger)
 
 	server, err := New(
 		t.Context(),
@@ -267,6 +269,7 @@ func newHarness(t *testing.T, options ...harnessOption) *harness {
 			Terminal: terminal.New(pool, agents),
 			Previews: previews,
 			Metrics:  hostMetrics,
+			Compose:  projects,
 			Logger:   logger,
 		},
 		WithClock(clock.Now),
@@ -367,6 +370,8 @@ func (h *harness) enrollServer(serverName string) agent.Config {
 		Credential: enrollment.Credential,
 		DockerHost: dockerDaemon.Host(),
 		ShellUser:  self.Username,
+		// Compose files go to the test's own directory.
+		ProjectsDir: path.Join(h.t.TempDir(), "projects"),
 	}
 }
 

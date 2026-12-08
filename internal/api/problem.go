@@ -3,10 +3,12 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 
 	"github.com/kychongdev/kaze/internal/access"
+	"github.com/kychongdev/kaze/internal/compose"
 	"github.com/kychongdev/kaze/internal/docker"
 	"github.com/kychongdev/kaze/internal/fleet"
 	"github.com/kychongdev/kaze/internal/hub"
@@ -14,6 +16,7 @@ import (
 	"github.com/kychongdev/kaze/internal/metrics"
 	"github.com/kychongdev/kaze/internal/preview"
 	"github.com/kychongdev/kaze/internal/terminal"
+	"github.com/kychongdev/kaze/internal/tunnel"
 )
 
 // problemError is an error a handler returns to produce a specific RFC 9457
@@ -83,12 +86,18 @@ var knownProblems = []struct {
 	{err: fleet.ErrEnrollmentTokenInvalid, status: http.StatusUnauthorized, detail: "This enrollment token is not valid or has expired."},
 	{err: fleet.ErrAgentCredentialInvalid, status: http.StatusUnauthorized, detail: detailBadAgentCredential},
 	{err: docker.ErrOffline, status: http.StatusServiceUnavailable, detail: "The server is offline."},
-	{err: hub.ErrNoAgent, status: http.StatusConflict, detail: "This server is reached without an agent, so it has no host terminal."},
 	{err: metrics.ErrBadRange, status: http.StatusBadRequest, detail: "The time range must end after it starts and be at most 400 days long."},
 	{err: preview.ErrDisabled, status: http.StatusConflict, detail: "Previews are not set up on this Kaze: KAZE_PREVIEW_DOMAIN is not set."},
 	{err: preview.ErrNotFound, status: http.StatusNotFound, detail: detailNoPreview},
 	{err: preview.ErrInvalidPort, status: http.StatusBadRequest, detail: "The port must be between 1 and 65535."},
 	{err: preview.ErrInvalidContainer, status: http.StatusBadRequest, detail: "This container's name cannot be used for a preview."},
+	{err: compose.ErrNotFound, status: http.StatusNotFound, detail: "No such Compose project or version on this server."},
+	{err: compose.ErrNotManaged, status: http.StatusConflict, detail: "Kaze does not have this project's file: it was started by hand. Import its file first."},
+	{err: compose.ErrAlreadyManaged, status: http.StatusConflict, detail: "Kaze already has this project's file."},
+	{err: compose.ErrInvalidName, status: http.StatusBadRequest, detail: "A project name is lower-case letters, digits, dashes and underscores, starting with a letter or a digit, at most 63 characters."},
+	{err: compose.ErrBusy, status: http.StatusConflict, detail: "Another action is running for this project. Try again when it is done."},
+	{err: compose.ErrConnectionLost, status: http.StatusBadGateway, detail: "The connection to the server's agent was lost before the command ended. It may still be running on the server."},
+	{err: hub.ErrNoAgent, status: http.StatusConflict, detail: "This server is reached without an agent, so it cannot run Compose projects or open a host terminal."},
 	{err: terminal.ErrInvalidSize, status: http.StatusBadRequest, detail: "The terminal size is out of range."},
 }
 
@@ -111,6 +120,19 @@ func problemFor(err error) (status int, detail string, isKnown bool) {
 
 	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 		return http.StatusRequestEntityTooLarge, "The request body is too large.", true
+	}
+
+	if fileErr, ok := errors.AsType[*compose.FileError](err); ok {
+		return http.StatusBadRequest, fileErr.Reason, true
+	}
+
+	if failed, ok := errors.AsType[*compose.CommandError](err); ok {
+		return http.StatusBadGateway, fmt.Sprintf("docker compose failed with exit code %d. Its output says why.", failed.ExitCode), true
+	}
+
+	// An agent says in words why it will not do something.
+	if refused, ok := errors.AsType[*tunnel.RefusedError](err); ok {
+		return http.StatusConflict, refused.Reason, true
 	}
 
 	if dockerErr, ok := errors.AsType[*docker.Error](err); ok {

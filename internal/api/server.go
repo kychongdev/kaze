@@ -30,6 +30,7 @@ import (
 	"github.com/kychongdev/kaze/internal/access"
 	"github.com/kychongdev/kaze/internal/api/openapi"
 	"github.com/kychongdev/kaze/internal/audit"
+	"github.com/kychongdev/kaze/internal/compose"
 	"github.com/kychongdev/kaze/internal/docker"
 	"github.com/kychongdev/kaze/internal/fleet"
 	"github.com/kychongdev/kaze/internal/hub"
@@ -106,6 +107,8 @@ type Deps struct {
 	Terminal *terminal.Service
 	// Metrics holds the host metrics of the servers.
 	Metrics *metrics.Service
+	// Compose stores and deploys the Compose projects of the servers.
+	Compose *compose.Service
 	// Previews stores the open previews. Their traffic does not come
 	// through this package: see preview.Service.ServeHTTP.
 	Previews *preview.Service
@@ -142,6 +145,7 @@ type Server struct {
 	terminal *terminal.Service
 	previews *preview.Service
 	metrics  *metrics.Service
+	compose  *compose.Service
 	// terminalIdle closes a terminal that got no input for this long.
 	terminalIdle time.Duration
 	ui           fs.FS
@@ -193,6 +197,7 @@ func New(ctx context.Context, cfg Config, deps Deps, opts ...Option) (*Server, e
 		hub:            deps.Hub,
 		terminal:       deps.Terminal,
 		previews:       deps.Previews,
+		compose:        deps.Compose,
 		metrics:        deps.Metrics,
 		terminalIdle:   cmp.Or(cfg.TerminalIdle, defaultTerminalIdle),
 		ui:             deps.UI,

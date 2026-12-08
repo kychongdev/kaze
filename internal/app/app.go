@@ -32,6 +32,7 @@ type App struct {
 	access   *access.Service
 	audit    *audit.Log
 	fleet    *fleet.Service
+	sealer   *secret.Sealer
 }
 
 // New connects to the database and builds the services. It does not change
@@ -69,6 +70,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 		access:   access.New(pool),
 		audit:    auditLog,
 		fleet:    fleet.New(pool, sealer),
+		sealer:   sealer,
 	}, nil
 }
 

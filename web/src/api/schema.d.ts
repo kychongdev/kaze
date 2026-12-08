@@ -1357,10 +1357,317 @@ export interface paths {
         patch: operations["updateRegistry"];
         trace?: never;
     };
+    "/servers/{id}/compose": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The Compose projects of a server, including ones started by hand.
+         * @description A project Kaze has the file of is `managed`. A project that runs on the
+         *     server but was started by hand is not, and only becomes managed once its
+         *     file is imported. When the server is offline the managed projects are
+         *     listed with `containers_known` false.
+         */
+        get: operations["listComposeProjects"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/servers/{id}/compose/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                /** @description A Compose project name. */
+                name: components["parameters"]["ProjectName"];
+            };
+            cookie?: never;
+        };
+        /** One project and its containers. */
+        get: operations["getComposeProject"];
+        /**
+         * Save the files as a new version and deploy it (server-sent events).
+         * @description Creates the project when Kaze does not manage it yet. A project that was
+         *     started by hand must be imported first.
+         *
+         *     The agent writes the files to the project's directory on the server and
+         *     runs `docker compose up --detach --remove-orphans`. Each `output` message
+         *     carries a `ComposeOutput`; the stream ends with a `done` message carrying
+         *     the new `ComposeVersion`, or an `error` message carrying a `Problem`. The
+         *     deploy runs to its end even when the client goes away.
+         *
+         *     Files with a `build` section are refused: Kaze does not build images. The
+         *     registry logins of the server's group are used to pull images.
+         */
+        put: operations["deployComposeProject"];
+        post?: never;
+        /**
+         * Take a project down and delete it (server-sent events).
+         * @description Runs `docker compose down --remove-orphans`, removes the files Kaze wrote
+         *     on the server and deletes the stored versions. When taking it down fails,
+         *     nothing is deleted. Messages are those of `deployComposeProject`; `done`
+         *     carries an empty object.
+         */
+        delete: operations["deleteComposeProject"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/servers/{id}/compose/{name}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                /** @description A Compose project name. */
+                name: components["parameters"]["ProjectName"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The stored versions of a managed project, newest first.
+         * @description The newest 20 versions are kept.
+         */
+        get: operations["listComposeVersions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/servers/{id}/compose/{name}/versions/{version}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                /** @description A Compose project name. */
+                name: components["parameters"]["ProjectName"];
+                /** @description A version number, or 0 for the current version. */
+                version: number;
+            };
+            cookie?: never;
+        };
+        /**
+         * The files of one version.
+         * @description The `.env` file often holds secrets, which is why this needs its own permission.
+         */
+        get: operations["getComposeVersion"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/servers/{id}/compose/{name}/rollback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                /** @description A Compose project name. */
+                name: components["parameters"]["ProjectName"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Deploy an earlier version again, as a new version (server-sent events).
+         * @description Messages are those of `deployComposeProject`.
+         */
+        post: operations["rollbackComposeProject"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/servers/{id}/compose/{name}/pull": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                /** @description A Compose project name. */
+                name: components["parameters"]["ProjectName"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Pull the images of the current version (server-sent events).
+         * @description Runs `docker compose pull`. The containers keep running on the old images
+         *     until the project is deployed again. Messages are those of
+         *     `deployComposeProject`; `done` carries an empty object.
+         */
+        post: operations["pullComposeProject"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/servers/{id}/compose/{name}/restart": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                /** @description A Compose project name. */
+                name: components["parameters"]["ProjectName"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restart the containers of a project (server-sent events).
+         * @description Runs `docker compose restart`. Messages are those of `pullComposeProject`.
+         */
+        post: operations["restartComposeProject"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/servers/{id}/compose/{name}/down": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                /** @description A Compose project name. */
+                name: components["parameters"]["ProjectName"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Stop and remove a project's containers and networks (server-sent events).
+         * @description Runs `docker compose down --remove-orphans`. Kaze keeps the project:
+         *     deploying it brings it back. Removing the volumes as well also needs
+         *     `compose.remove`. Messages are those of `pullComposeProject`.
+         */
+        post: operations["downComposeProject"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/servers/{id}/compose/{name}/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                /** @description A Compose project name. */
+                name: components["parameters"]["ProjectName"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Give Kaze the files of a project that was started by hand.
+         * @description The project becomes managed. Nothing is deployed: it keeps running as it
+         *     is. Its next deploy runs in Kaze's project directory on the server, so
+         *     relative paths in the file point there from then on.
+         */
+        post: operations["importComposeProject"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        ComposeFiles: {
+            /** @description The Compose file, at most 1 MiB. */
+            compose: string;
+            /** @description The `.env` file Compose reads variables from. Empty or left out means none. */
+            env?: string;
+        };
+        ComposeVersion: {
+            version: number;
+            /**
+             * @description How the version came to be.
+             * @enum {string}
+             */
+            source: "deploy" | "rollback" | "import";
+            /** @description The version a rollback copied. */
+            restored_from?: number;
+            /** Format: uuid */
+            created_by?: string;
+            created_by_email?: string;
+            /** Format: date-time */
+            created_at: string;
+            /**
+             * Format: date-time
+             * @description When the deploy of this version ended. Missing for an import and for a deploy that did not end.
+             */
+            deployed_at?: string;
+            /** @description The exit code of `docker compose up`; 0 is success. */
+            exit_code?: number;
+        };
+        ComposeVersionFiles: {
+            version: components["schemas"]["ComposeVersion"];
+            compose: string;
+            /** @description Empty when the version has no `.env` file. */
+            env: string;
+        };
+        ComposeProject: {
+            name: string;
+            /** @description Whether Kaze has the project's file. False for a project started by hand. */
+            managed: boolean;
+            current?: components["schemas"]["ComposeVersion"];
+            /** @description Where Compose ran for the project, as its containers say. */
+            working_dir?: string;
+            /** @description False when the server could not be asked, such as when it is offline. */
+            containers_known: boolean;
+            /** @description How many of the project's containers run. */
+            running: number;
+            /** @description How many containers the project has, stopped ones included. */
+            total: number;
+            services: string[];
+        };
+        ComposeProjectDetail: components["schemas"]["ComposeProject"] & {
+            containers: components["schemas"]["Container"][];
+        };
+        ComposeOutput: {
+            /**
+             * @description Compose prints its progress on stderr.
+             * @enum {string}
+             */
+            stream: "stdout" | "stderr";
+            text: string;
+        };
+        ComposeRollbackRequest: {
+            /** @description The version to deploy again. */
+            version: number;
+        };
         Problem: {
             type?: string;
             title: string;
@@ -2076,6 +2383,8 @@ export interface components {
         Id: string;
         SetupToken: string;
         RegistryId: string;
+        /** @description A Compose project name. */
+        ProjectName: string;
         /** @description A container ID or name. */
         ContainerId: string;
         /** @description An image ID, with or without the `sha256:` prefix. */
@@ -4135,6 +4444,256 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Registry"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listComposeProjects: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The projects, ordered by name. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComposeProject"][];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getComposeProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                /** @description A Compose project name. */
+                name: components["parameters"]["ProjectName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The project. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComposeProjectDetail"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    deployComposeProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                /** @description A Compose project name. */
+                name: components["parameters"]["ProjectName"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ComposeFiles"];
+            };
+        };
+        responses: {
+            200: components["responses"]["EventStream"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    deleteComposeProject: {
+        parameters: {
+            query?: {
+                /** @description Also remove the project's volumes, with their data. */
+                volumes?: boolean;
+                /**
+                 * @description Only delete what Kaze stored and leave the server alone, for a server
+                 *     that is gone for good or cannot run Compose any more.
+                 */
+                forget?: boolean;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                /** @description A Compose project name. */
+                name: components["parameters"]["ProjectName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["EventStream"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    listComposeVersions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                /** @description A Compose project name. */
+                name: components["parameters"]["ProjectName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The versions. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComposeVersion"][];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getComposeVersion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                /** @description A Compose project name. */
+                name: components["parameters"]["ProjectName"];
+                /** @description A version number, or 0 for the current version. */
+                version: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The version and its files. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComposeVersionFiles"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    rollbackComposeProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                /** @description A Compose project name. */
+                name: components["parameters"]["ProjectName"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ComposeRollbackRequest"];
+            };
+        };
+        responses: {
+            200: components["responses"]["EventStream"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    pullComposeProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                /** @description A Compose project name. */
+                name: components["parameters"]["ProjectName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["EventStream"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    restartComposeProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                /** @description A Compose project name. */
+                name: components["parameters"]["ProjectName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["EventStream"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    downComposeProject: {
+        parameters: {
+            query?: {
+                /** @description Also remove the project's volumes, with their data. */
+                volumes?: boolean;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                /** @description A Compose project name. */
+                name: components["parameters"]["ProjectName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["EventStream"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    importComposeProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                /** @description A Compose project name. */
+                name: components["parameters"]["ProjectName"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ComposeFiles"];
+            };
+        };
+        responses: {
+            /** @description The first version of the project. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComposeVersion"];
                 };
             };
             default: components["responses"]["Problem"];

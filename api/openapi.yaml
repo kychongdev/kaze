@@ -32,6 +32,7 @@ tags:
   - name: registries
   - name: agents
   - name: metrics
+  - name: compose
 
 paths:
   /auth/login:
@@ -1853,6 +1854,276 @@ paths:
         default:
           $ref: "#/components/responses/Problem"
 
+  /servers/{id}/compose:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [compose]
+      operationId: listComposeProjects
+      summary: The Compose projects of a server, including ones started by hand.
+      description: |
+        A project Kaze has the file of is `managed`. A project that runs on the
+        server but was started by hand is not, and only becomes managed once its
+        file is imported. When the server is offline the managed projects are
+        listed with `containers_known` false.
+      x-kaze-access: permission:compose.view
+      responses:
+        "200":
+          description: The projects, ordered by name.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ComposeProject"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /servers/{id}/compose/{name}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - $ref: "#/components/parameters/ProjectName"
+    get:
+      tags: [compose]
+      operationId: getComposeProject
+      summary: One project and its containers.
+      x-kaze-access: permission:compose.view
+      responses:
+        "200":
+          description: The project.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ComposeProjectDetail"
+        default:
+          $ref: "#/components/responses/Problem"
+    put:
+      tags: [compose]
+      operationId: deployComposeProject
+      summary: Save the files as a new version and deploy it (server-sent events).
+      description: |
+        Creates the project when Kaze does not manage it yet. A project that was
+        started by hand must be imported first.
+
+        The agent writes the files to the project's directory on the server and
+        runs `docker compose up --detach --remove-orphans`. Each `output` message
+        carries a `ComposeOutput`; the stream ends with a `done` message carrying
+        the new `ComposeVersion`, or an `error` message carrying a `Problem`. The
+        deploy runs to its end even when the client goes away.
+
+        Files with a `build` section are refused: Kaze does not build images. The
+        registry logins of the server's group are used to pull images.
+      x-kaze-access: permission:compose.deploy
+      x-kaze-audit: compose.deploy
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ComposeFiles"
+      responses:
+        "200":
+          $ref: "#/components/responses/EventStream"
+        default:
+          $ref: "#/components/responses/Problem"
+    delete:
+      tags: [compose]
+      operationId: deleteComposeProject
+      summary: Take a project down and delete it (server-sent events).
+      description: |
+        Runs `docker compose down --remove-orphans`, removes the files Kaze wrote
+        on the server and deletes the stored versions. When taking it down fails,
+        nothing is deleted. Messages are those of `deployComposeProject`; `done`
+        carries an empty object.
+      x-kaze-access: permission:compose.remove
+      x-kaze-audit: compose.delete
+      parameters:
+        - name: volumes
+          in: query
+          description: Also remove the project's volumes, with their data.
+          schema:
+            type: boolean
+            default: false
+        - name: forget
+          in: query
+          description: |
+            Only delete what Kaze stored and leave the server alone, for a server
+            that is gone for good or cannot run Compose any more.
+          schema:
+            type: boolean
+            default: false
+      responses:
+        "200":
+          $ref: "#/components/responses/EventStream"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /servers/{id}/compose/{name}/versions:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - $ref: "#/components/parameters/ProjectName"
+    get:
+      tags: [compose]
+      operationId: listComposeVersions
+      summary: The stored versions of a managed project, newest first.
+      description: The newest 20 versions are kept.
+      x-kaze-access: permission:compose.view
+      responses:
+        "200":
+          description: The versions.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ComposeVersion"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /servers/{id}/compose/{name}/versions/{version}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - $ref: "#/components/parameters/ProjectName"
+      - name: version
+        in: path
+        required: true
+        description: A version number, or 0 for the current version.
+        schema:
+          type: integer
+          minimum: 0
+    get:
+      tags: [compose]
+      operationId: getComposeVersion
+      summary: The files of one version.
+      description: The `.env` file often holds secrets, which is why this needs its own permission.
+      x-kaze-access: permission:compose.view_file
+      responses:
+        "200":
+          description: The version and its files.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ComposeVersionFiles"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /servers/{id}/compose/{name}/rollback:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - $ref: "#/components/parameters/ProjectName"
+    post:
+      tags: [compose]
+      operationId: rollbackComposeProject
+      summary: Deploy an earlier version again, as a new version (server-sent events).
+      description: Messages are those of `deployComposeProject`.
+      x-kaze-access: permission:compose.deploy
+      x-kaze-audit: compose.rollback
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ComposeRollbackRequest"
+      responses:
+        "200":
+          $ref: "#/components/responses/EventStream"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /servers/{id}/compose/{name}/pull:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - $ref: "#/components/parameters/ProjectName"
+    post:
+      tags: [compose]
+      operationId: pullComposeProject
+      summary: Pull the images of the current version (server-sent events).
+      description: |
+        Runs `docker compose pull`. The containers keep running on the old images
+        until the project is deployed again. Messages are those of
+        `deployComposeProject`; `done` carries an empty object.
+      x-kaze-access: permission:compose.deploy
+      x-kaze-audit: compose.pull
+      responses:
+        "200":
+          $ref: "#/components/responses/EventStream"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /servers/{id}/compose/{name}/restart:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - $ref: "#/components/parameters/ProjectName"
+    post:
+      tags: [compose]
+      operationId: restartComposeProject
+      summary: Restart the containers of a project (server-sent events).
+      description: Runs `docker compose restart`. Messages are those of `pullComposeProject`.
+      x-kaze-access: permission:compose.deploy
+      x-kaze-audit: compose.restart
+      responses:
+        "200":
+          $ref: "#/components/responses/EventStream"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /servers/{id}/compose/{name}/down:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - $ref: "#/components/parameters/ProjectName"
+    post:
+      tags: [compose]
+      operationId: downComposeProject
+      summary: Stop and remove a project's containers and networks (server-sent events).
+      description: |
+        Runs `docker compose down --remove-orphans`. Kaze keeps the project:
+        deploying it brings it back. Removing the volumes as well also needs
+        `compose.remove`. Messages are those of `pullComposeProject`.
+      x-kaze-access: permission:compose.deploy
+      x-kaze-audit: compose.down
+      parameters:
+        - name: volumes
+          in: query
+          description: Also remove the project's volumes, with their data.
+          schema:
+            type: boolean
+            default: false
+      responses:
+        "200":
+          $ref: "#/components/responses/EventStream"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /servers/{id}/compose/{name}/import:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - $ref: "#/components/parameters/ProjectName"
+    post:
+      tags: [compose]
+      operationId: importComposeProject
+      summary: Give Kaze the files of a project that was started by hand.
+      description: |
+        The project becomes managed. Nothing is deployed: it keeps running as it
+        is. Its next deploy runs in Kaze's project directory on the server, so
+        relative paths in the file point there from then on.
+      x-kaze-access: permission:compose.deploy
+      x-kaze-audit: compose.import
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ComposeFiles"
+      responses:
+        "201":
+          description: The first version of the project.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ComposeVersion"
+        default:
+          $ref: "#/components/responses/Problem"
+
 components:
   parameters:
     Id:
@@ -1877,6 +2148,14 @@ components:
       schema:
         type: string
         format: uuid
+    ProjectName:
+      name: name
+      in: path
+      required: true
+      description: A Compose project name.
+      schema:
+        type: string
+        pattern: "^[a-z0-9][a-z0-9_-]{0,62}$"
     ContainerId:
       name: cid
       in: path
@@ -1942,6 +2221,119 @@ components:
             type: string
 
   schemas:
+    ComposeFiles:
+      type: object
+      required: [compose]
+      properties:
+        compose:
+          type: string
+          description: The Compose file, at most 1 MiB.
+          maxLength: 1048576
+        env:
+          type: string
+          description: The `.env` file Compose reads variables from. Empty or left out means none.
+          maxLength: 1048576
+
+    ComposeVersion:
+      type: object
+      required: [version, source, created_at]
+      properties:
+        version:
+          type: integer
+        source:
+          type: string
+          enum: [deploy, rollback, import]
+          description: How the version came to be.
+        restored_from:
+          type: integer
+          description: The version a rollback copied.
+        created_by:
+          type: string
+          format: uuid
+        created_by_email:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        deployed_at:
+          type: string
+          format: date-time
+          description: When the deploy of this version ended. Missing for an import and for a deploy that did not end.
+        exit_code:
+          type: integer
+          description: The exit code of `docker compose up`; 0 is success.
+
+    ComposeVersionFiles:
+      type: object
+      required: [version, compose, env]
+      properties:
+        version:
+          $ref: "#/components/schemas/ComposeVersion"
+        compose:
+          type: string
+        env:
+          type: string
+          description: Empty when the version has no `.env` file.
+
+    ComposeProject:
+      type: object
+      required: [name, managed, containers_known, running, total, services]
+      properties:
+        name:
+          type: string
+        managed:
+          type: boolean
+          description: Whether Kaze has the project's file. False for a project started by hand.
+        current:
+          $ref: "#/components/schemas/ComposeVersion"
+        working_dir:
+          type: string
+          description: Where Compose ran for the project, as its containers say.
+        containers_known:
+          type: boolean
+          description: False when the server could not be asked, such as when it is offline.
+        running:
+          type: integer
+          description: How many of the project's containers run.
+        total:
+          type: integer
+          description: How many containers the project has, stopped ones included.
+        services:
+          type: array
+          items:
+            type: string
+
+    ComposeProjectDetail:
+      allOf:
+        - $ref: "#/components/schemas/ComposeProject"
+        - type: object
+          required: [containers]
+          properties:
+            containers:
+              type: array
+              items:
+                $ref: "#/components/schemas/Container"
+
+    ComposeOutput:
+      type: object
+      required: [stream, text]
+      properties:
+        stream:
+          type: string
+          enum: [stdout, stderr]
+          description: Compose prints its progress on stderr.
+        text:
+          type: string
+
+    ComposeRollbackRequest:
+      type: object
+      required: [version]
+      properties:
+        version:
+          type: integer
+          minimum: 1
+          description: The version to deploy again.
+
     Problem:
       type: object
       required: [title, status]
