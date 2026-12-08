@@ -12,8 +12,8 @@ import (
 )
 
 const createServer = `-- name: CreateServer :one
-INSERT INTO servers (id, group_id, name, hostname, os, arch, kernel, docker_version, is_kaze_host)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+INSERT INTO servers (id, group_id, name, hostname, os, arch, kernel, agent_version, docker_version, is_kaze_host)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 RETURNING id, group_id, name, hostname, os, arch, kernel, agent_version, docker_version, is_kaze_host, last_seen_at, created_at, updated_at
 `
 
@@ -25,6 +25,7 @@ type CreateServerParams struct {
 	Os            string
 	Arch          string
 	Kernel        string
+	AgentVersion  string
 	DockerVersion string
 	IsKazeHost    bool
 }
@@ -38,6 +39,7 @@ func (q *Queries) CreateServer(ctx context.Context, arg CreateServerParams) (Ser
 		arg.Os,
 		arg.Arch,
 		arg.Kernel,
+		arg.AgentVersion,
 		arg.DockerVersion,
 		arg.IsKazeHost,
 	)

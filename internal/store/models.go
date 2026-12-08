@@ -12,6 +12,14 @@ import (
 	"github.com/google/uuid"
 )
 
+type AgentCredential struct {
+	ServerID  uuid.UUID
+	TokenHash []byte
+	RotatedAt *time.Time
+	RevokedAt *time.Time
+	CreatedAt time.Time
+}
+
 type AppState struct {
 	Key   string
 	Value string
@@ -29,6 +37,19 @@ type AuditLog struct {
 	Target    string
 	Detail    json.RawMessage
 	Result    string
+}
+
+type EnrollmentToken struct {
+	ID         uuid.UUID
+	TokenHash  []byte
+	GroupID    uuid.UUID
+	ServerName string
+	ServerID   *uuid.UUID
+	IsKazeHost bool
+	CreatedBy  *uuid.UUID
+	ExpiresAt  time.Time
+	UsedAt     *time.Time
+	CreatedAt  time.Time
 }
 
 type Registry struct {

@@ -1,6 +1,6 @@
 -- name: CreateServer :one
-INSERT INTO servers (id, group_id, name, hostname, os, arch, kernel, docker_version, is_kaze_host)
-VALUES (@id, @group_id, @name, @hostname, @os, @arch, @kernel, @docker_version, @is_kaze_host)
+INSERT INTO servers (id, group_id, name, hostname, os, arch, kernel, agent_version, docker_version, is_kaze_host)
+VALUES (@id, @group_id, @name, @hostname, @os, @arch, @kernel, @agent_version, @docker_version, @is_kaze_host)
 RETURNING *;
 
 -- name: GetServer :one
