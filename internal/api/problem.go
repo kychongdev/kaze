@@ -31,6 +31,10 @@ const (
 	detailNoServer = "No such server."
 )
 
+// detailBadAgentCredential is what an agent is told when its credential is
+// unknown or was taken away. Which of the two it is, is not said.
+const detailBadAgentCredential = "The agent credential is not valid. Enroll the server again." // #nosec G101 -- a message, not a credential
+
 func newProblem(status int, detail string) *problemError {
 	return &problemError{status: status, detail: detail}
 }
@@ -72,6 +76,8 @@ var knownProblems = []struct {
 	{err: fleet.ErrRegistryExists, status: http.StatusConflict, detail: "This group already has a login for that registry."},
 	{err: fleet.ErrInvalidHost, status: http.StatusBadRequest, detail: "The registry host must be a host name, such as ghcr.io."},
 	{err: fleet.ErrInvalidCredentials, status: http.StatusBadRequest, detail: "The registry username or password is not valid."},
+	{err: fleet.ErrEnrollmentTokenInvalid, status: http.StatusUnauthorized, detail: "This enrollment token is not valid or has expired."},
+	{err: fleet.ErrAgentCredentialInvalid, status: http.StatusUnauthorized, detail: detailBadAgentCredential},
 	{err: docker.ErrOffline, status: http.StatusServiceUnavailable, detail: "The server is offline."},
 }
 

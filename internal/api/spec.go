@@ -37,6 +37,9 @@ const (
 	accessSuperadmin
 	// accessPermission needs a user holding the operation's permission.
 	accessPermission
+	// accessAgent needs the credential of a server's agent. No user can
+	// call such an operation, not even a superadmin.
+	accessAgent
 )
 
 // operation is what the OpenAPI spec declares about one endpoint.
@@ -103,6 +106,8 @@ func readOperation(method, path string, declared *openapi3.Operation) (operation
 		op.access = accessAuthenticated
 	case rule == "superadmin":
 		op.access = accessSuperadmin
+	case rule == "agent":
+		op.access = accessAgent
 	case strings.HasPrefix(rule, permissionPrefix):
 		name := strings.TrimPrefix(rule, permissionPrefix)
 		if !access.Valid(name) {
@@ -113,7 +118,7 @@ func readOperation(method, path string, declared *openapi3.Operation) (operation
 		op.permission = access.Permission(name)
 	default:
 		return operation{}, fmt.Errorf(
-			"%w: %s must set %s to public, authenticated, superadmin or permission:<name>",
+			"%w: %s must set %s to public, authenticated, superadmin, agent or permission:<name>",
 			errSpec, where, extAccess,
 		)
 	}

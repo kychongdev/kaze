@@ -98,7 +98,7 @@ const (
 
 var catalog = []Info{
 	{Name: ServerView, Area: areaServers, Description: "See the server, its status and Docker information"},
-	{Name: ServerEnroll, Area: areaServers, Description: "Create enrollment tokens for the group"},
+	{Name: ServerEnroll, Area: areaServers, Description: "Create enrollment tokens for the group; replace a server's agent credential"},
 	{Name: ServerEdit, Area: areaServers, Description: "Rename a server"},
 	{Name: ServerRemove, Area: areaServers, Description: "Remove a server and revoke its agent"},
 	{Name: ServerUpgradeAgent, Area: areaServers, Description: "Trigger an agent upgrade"},

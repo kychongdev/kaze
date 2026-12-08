@@ -30,6 +30,7 @@ import (
 	"github.com/kychongdev/kaze/internal/audit"
 	"github.com/kychongdev/kaze/internal/docker"
 	"github.com/kychongdev/kaze/internal/fleet"
+	"github.com/kychongdev/kaze/internal/hub"
 	"github.com/kychongdev/kaze/internal/identity"
 )
 
@@ -87,6 +88,9 @@ type Deps struct {
 	Fleet *fleet.Service
 	// Docker runs the Docker operations on those servers.
 	Docker *docker.Service
+	// Hub holds the tunnels of the connected agents. Docker must reach
+	// servers through it for a connected agent to be of any use.
+	Hub    *hub.Hub
 	Logger *slog.Logger
 }
 
@@ -113,6 +117,7 @@ type Server struct {
 	audit    *audit.Log
 	fleet    *fleet.Service
 	docker   *docker.Service
+	hub      *hub.Hub
 	logger   *slog.Logger
 	sessions *scs.SessionManager
 	// sessionStore is kept so Close can stop its cleanup goroutine.
@@ -158,6 +163,7 @@ func New(ctx context.Context, cfg Config, deps Deps, opts ...Option) (*Server, e
 		audit:          deps.Audit,
 		fleet:          deps.Fleet,
 		docker:         deps.Docker,
+		hub:            deps.Hub,
 		logger:         deps.Logger,
 		now:            time.Now,
 		specRouter:     specRouter,

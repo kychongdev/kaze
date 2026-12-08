@@ -12,6 +12,7 @@ import (
 
 	"github.com/kychongdev/kaze/internal/api"
 	"github.com/kychongdev/kaze/internal/docker"
+	"github.com/kychongdev/kaze/internal/hub"
 	"github.com/kychongdev/kaze/internal/store"
 )
 
@@ -19,8 +20,9 @@ import (
 // up by a client that sends or reads very slowly.
 //
 // writeTimeout covers the slowest normal request (a login runs argon2).
-// The event streams and the container terminal clear the read and write
-// deadlines of their own connection, because they stay open far longer.
+// The event streams, the container terminal and the agent tunnels clear
+// the read and write deadlines of their own connection, because they stay
+// open far longer.
 const (
 	readHeaderTimeout = 10 * time.Second
 	readTimeout       = 30 * time.Second
@@ -38,11 +40,11 @@ func (a *App) Serve(ctx context.Context) error {
 		return err
 	}
 
-	connector, closeConnector, err := a.dockerConnector(ctx)
+	agents, closeLocal, err := a.newHub(ctx)
 	if err != nil {
 		return err
 	}
-	defer closeConnector()
+	defer closeLocal()
 
 	handler, err := api.New(
 		ctx,
@@ -58,7 +60,8 @@ func (a *App) Serve(ctx context.Context) error {
 			Access:   a.access,
 			Audit:    a.audit,
 			Fleet:    a.fleet,
-			Docker:   docker.New(connector),
+			Docker:   docker.New(agents),
+			Hub:      agents,
 			Logger:   a.logger,
 		},
 	)
@@ -84,7 +87,7 @@ func (a *App) Serve(ctx context.Context) error {
 		ErrorLog:          slog.NewLogLogger(a.logger.Handler(), slog.LevelWarn),
 	}
 
-	return a.run(ctx, server, listener)
+	return a.run(ctx, server, listener, agents)
 }
 
 // prepare gets the database ready for a server: schema, starter roles and
@@ -111,7 +114,7 @@ func (a *App) prepare(ctx context.Context) error {
 }
 
 // run serves until ctx is cancelled or the server fails, then shuts down.
-func (a *App) run(ctx context.Context, server *http.Server, listener net.Listener) error {
+func (a *App) run(ctx context.Context, server *http.Server, listener net.Listener, agents *hub.Hub) error {
 	// background is cancelled when run returns, whatever the reason, so the
 	// audit maintenance loop never outlives the server.
 	background, stopBackground := context.WithCancel(ctx)
@@ -143,6 +146,11 @@ func (a *App) run(ctx context.Context, server *http.Server, listener net.Listene
 	// context that keeps its values but not its cancellation.
 	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
 	defer cancel()
+
+	// Agent tunnels are connections the HTTP server no longer tracks, so
+	// Shutdown would not end them. Closing the hub does, and from then on
+	// an agent that reconnects is turned away.
+	agents.Close()
 
 	if err := server.Shutdown(shutdownCtx); err != nil {
 		failure = errors.Join(failure, fmt.Errorf("shutting down http server: %w", err))

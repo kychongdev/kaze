@@ -6,17 +6,31 @@ import (
 	"github.com/kychongdev/kaze/internal/api/openapi"
 	"github.com/kychongdev/kaze/internal/docker"
 	"github.com/kychongdev/kaze/internal/fleet"
+	"github.com/kychongdev/kaze/internal/hub"
 )
 
 // This file turns servers, registries and Docker objects into the JSON
 // shapes of api/openapi.yaml, and request bodies into what package docker
 // takes. Lists are always non-nil, so they are sent as [] and never as null.
 
-func toAPIServer(server fleet.Server) openapi.Server {
+// toAPIServer adds what only the hub knows, whether the server can be
+// reached right now, to what is stored about it.
+func (s *Server) toAPIServer(server fleet.Server) openapi.Server {
+	status := openapi.Offline
+
+	switch s.hub.Status(server.ID) {
+	case hub.StatusOnline:
+		status = openapi.Online
+	case hub.StatusOutdated:
+		status = openapi.AgentOutdated
+	case hub.StatusOffline, hub.StatusUnknown:
+	}
+
 	return openapi.Server{
 		Id:            server.ID,
 		GroupId:       server.GroupID,
 		Name:          server.Name,
+		Status:        status,
 		Hostname:      server.Hostname,
 		Os:            server.OS,
 		Arch:          server.Arch,

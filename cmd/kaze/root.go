@@ -25,7 +25,13 @@ Settings come from KAZE_* environment variables. To start from nothing:
   kaze genkey                 make a value for KAZE_SECRET_KEY
   kaze migrate                create the database tables
   kaze user create ...        make the first superadmin
-  kaze server                 run the dashboard and API`,
+  kaze server                 run the dashboard and API
+
+To add a server:
+
+  kaze token create ...       on the Kaze machine: make an enrollment token
+  kaze agent enroll ...       on the new server: join with that token
+  kaze agent install          on the new server: run the agent as a service`,
 		Version: info.version,
 		// A command that only groups others must still be runnable, or
 		// cobra skips the argument check and `kaze typo` prints help and
@@ -42,6 +48,8 @@ Settings come from KAZE_* environment variables. To start from nothing:
 		newServerCommand(),
 		newMigrateCommand(),
 		newUserCommand(),
+		newTokenCommand(),
+		newAgentCommand(info),
 		newGenkeyCommand(),
 		newVersionCommand(info),
 	)

@@ -37,7 +37,7 @@ func TestNewRootCommand(t *testing.T) {
 		{
 			name:        "no arguments prints help",
 			args:        nil,
-			expectedOut: []string{"genkey", "migrate", "server", "user", "version", "KAZE_"},
+			expectedOut: []string{"agent", "genkey", "migrate", "server", "token", "user", "version", "KAZE_"},
 		},
 		{
 			name:        "version flag",

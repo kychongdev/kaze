@@ -40,6 +40,7 @@ var credentialOperations = map[string]bool{
 	"GetSetup":       true,
 	"CompleteSetup":  true,
 	"ChangePassword": true,
+	"EnrollAgent":    true,
 }
 
 // trackRequest is the outermost middleware. It works out the caller's
@@ -330,6 +331,12 @@ func (s *Server) authorize(next http.Handler) http.Handler {
 			return
 		}
 
+		if state.op.access == accessAgent {
+			s.authorizeAgent(w, r, next)
+
+			return
+		}
+
 		user, isLoggedIn := currentUser(ctx)
 		if !isLoggedIn {
 			s.writeProblem(w, r, http.StatusUnauthorized, "Log in first.")
@@ -359,6 +366,51 @@ func (s *Server) authorize(next http.Handler) http.Handler {
 			s.writeProblem(w, r, http.StatusForbidden, "You are not allowed to do this.")
 		}
 	})
+}
+
+// maxCredentialBytes is far more than an agent credential needs. Anything
+// longer is refused before it is hashed.
+const maxCredentialBytes = 256
+
+// authorizeAgent lets the request through when it carries the credential
+// of a server's agent, and makes that server the one the operation is for.
+//
+// A refusal is not written to the audit log: anyone on the internet can
+// send a wrong credential, and the request log already has it.
+func (s *Server) authorizeAgent(w http.ResponseWriter, r *http.Request, next http.Handler) {
+	ctx := r.Context()
+
+	credential, hasCredential := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !hasCredential || credential == "" || len(credential) > maxCredentialBytes {
+		s.refuseAgent(w, r)
+
+		return
+	}
+
+	server, err := s.fleet.AuthenticateAgent(ctx, credential)
+	if errors.Is(err, fleet.ErrAgentCredentialInvalid) {
+		s.refuseAgent(w, r)
+
+		return
+	}
+
+	if err != nil {
+		s.logger.ErrorContext(ctx, "checking agent credential", "error", err)
+		s.writeProblem(w, r, http.StatusInternalServerError, "")
+
+		return
+	}
+
+	state := stateFrom(ctx)
+	state.server = &server
+	state.groupID = &server.GroupID
+
+	next.ServeHTTP(w, r)
+}
+
+func (s *Server) refuseAgent(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("WWW-Authenticate", "Bearer")
+	s.writeProblem(w, r, http.StatusUnauthorized, detailBadAgentCredential)
 }
 
 // decide works out whether the user may call the operation. For operations
@@ -480,7 +532,9 @@ func (s *Server) isAllowed(ctx context.Context, user identity.User, op *operatio
 		}
 
 		return scope.Any(), nil
-	case accessUnknown:
+	case accessAgent, accessUnknown:
+		// Agent operations never reach this check; if one does, no user
+		// may pass.
 		return false, nil
 	default:
 		// A new access kind that this switch does not know must not let

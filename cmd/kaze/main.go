@@ -1,4 +1,5 @@
-// Command kaze is the Kaze server and its admin tools in one binary.
+// Command kaze is the Kaze server, its admin tools and the agent that runs
+// on managed servers, in one binary.
 //
 // Run `kaze --help` for the list of commands. Settings come from KAZE_*
 // environment variables; see .env.example.

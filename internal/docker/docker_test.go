@@ -447,16 +447,6 @@ func TestClassify(t *testing.T) {
 	assert.EqualError(t, unexpected, "listing containers: boom")
 }
 
-func TestOffline(t *testing.T) {
-	t.Parallel()
-
-	service := New(Offline{})
-
-	_, err := service.ListContainers(t.Context(), uuid.New(), true)
-
-	require.ErrorIs(t, err, ErrOffline)
-}
-
 func TestDirect_ServesOneServer(t *testing.T) {
 	t.Parallel()
 

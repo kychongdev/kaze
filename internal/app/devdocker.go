@@ -9,6 +9,7 @@ import (
 	"github.com/kychongdev/kaze/internal/access"
 	"github.com/kychongdev/kaze/internal/docker"
 	"github.com/kychongdev/kaze/internal/fleet"
+	"github.com/kychongdev/kaze/internal/hub"
 )
 
 // Names of the group and the server that stand for this machine's Docker
@@ -18,16 +19,16 @@ const (
 	devServerName = "local"
 )
 
-// dockerConnector returns how Kaze reaches the Docker daemons of its
-// servers, and a function that releases it.
+// newHub returns the hub that holds the tunnels of the connected agents,
+// and a function that releases what it uses besides them.
 //
-// Servers cannot connect to Kaze yet, so normally every server is offline.
-// With KAZE_DEV_DOCKER_HOST set, the daemon at that address is served as a
-// server named "local", which is created when it does not exist.
-func (a *App) dockerConnector(ctx context.Context) (connector docker.Connector, closeConnector func(), err error) {
+// Servers are reached through their agents. With KAZE_DEV_DOCKER_HOST set,
+// the daemon at that address is reached directly as well, as a server named
+// "local", which is created when it does not exist.
+func (a *App) newHub(ctx context.Context) (agents *hub.Hub, closeLocal func(), err error) {
 	host := a.cfg.DevDockerHost
 	if host == "" {
-		return docker.Offline{}, func() {}, nil
+		return hub.New(a.logger), func() {}, nil
 	}
 
 	server, err := a.ensureDevServer(ctx)
@@ -50,13 +51,13 @@ func (a *App) dockerConnector(ctx context.Context) (connector docker.Connector, 
 
 	a.recordDevFacts(ctx, docker.New(direct), server)
 
-	closeConnector = func() {
+	closeLocal = func() {
 		if err := direct.Close(); err != nil {
 			a.logger.WarnContext(ctx, "closing development docker connection", slog.Any("error", err))
 		}
 	}
 
-	return direct, closeConnector, nil
+	return hub.New(a.logger, hub.WithLocal(server.ID, direct)), closeLocal, nil
 }
 
 // ensureDevServer returns the server that stands for the local Docker

@@ -11,6 +11,7 @@ info:
     - `authenticated`: any logged-in user.
     - `superadmin`: superadmins only.
     - `permission:<name>`: users holding that permission (superadmins always pass).
+    - `agent`: the agent of a server, which sends its credential as a bearer token.
 
     Every operation that changes something declares its audit log action with `x-kaze-audit`.
 servers:
@@ -29,6 +30,7 @@ tags:
   - name: volumes
   - name: networks
   - name: registries
+  - name: agents
 
 paths:
   /auth/login:
@@ -606,6 +608,116 @@ paths:
       responses:
         "204":
           description: Removed.
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /servers/{id}/rotate-credential:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [servers]
+      operationId: rotateAgentCredential
+      summary: Take away the agent's credential and get a token to enroll the server again.
+      description: |
+        The agent is disconnected at once and cannot connect again with its old
+        credential. The server stays offline until someone runs
+        `kaze agent enroll --force` on it with the returned token. Use this when
+        a credential may have leaked.
+      x-kaze-access: permission:server.enroll
+      x-kaze-audit: server.rotate_credential
+      responses:
+        "200":
+          description: The old credential no longer works. The token is shown only here.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EnrollmentToken"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /groups/{id}/enrollment-tokens:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [servers]
+      operationId: createEnrollmentToken
+      summary: Create a one-time token that adds a server to the group.
+      description: The token works once and for one hour. It is shown only here.
+      x-kaze-access: permission:server.enroll
+      x-kaze-audit: server.enrollment_token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateEnrollmentTokenRequest"
+      responses:
+        "201":
+          description: The token.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EnrollmentToken"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /agent/enroll:
+    post:
+      tags: [agents]
+      operationId: enrollAgent
+      summary: Called by `kaze agent enroll`. Trade an enrollment token for an agent credential.
+      description: |
+        Needs no login: the enrollment token is the proof. The credential in the
+        answer is shown only here; Kaze keeps a hash of it.
+      x-kaze-access: public
+      x-kaze-audit: server.enroll
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EnrollAgentRequest"
+      responses:
+        "201":
+          description: The server is enrolled.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentEnrollment"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /agent/connect:
+    get:
+      tags: [agents]
+      operationId: connectAgent
+      summary: Called by `kaze agent run`. Open the agent's tunnel (WebSocket).
+      description: |
+        The request must be a WebSocket upgrade with `Authorization: Bearer
+        <credential>`. Over the WebSocket both sides speak the tunnel protocol:
+        yamux streams in binary messages, each stream starting with one byte for
+        its type and a length-prefixed JSON header.
+
+        An agent whose `X-Kaze-Protocol` differs from the server's is answered
+        426, with the server's version in the `X-Kaze-Protocol` response header.
+        A server has one tunnel: a new connection replaces the old one.
+      x-kaze-access: agent
+      parameters:
+        - name: X-Kaze-Protocol
+          in: header
+          description: The tunnel protocol version the agent speaks.
+          schema:
+            type: integer
+            minimum: 1
+        - name: X-Kaze-Agent-Version
+          in: header
+          description: The version of the agent binary, for display.
+          schema:
+            type: string
+            maxLength: 64
+      responses:
+        "101":
+          description: Switching to the WebSocket protocol.
         default:
           $ref: "#/components/responses/Problem"
 
@@ -1967,7 +2079,7 @@ components:
 
     Server:
       type: object
-      required: [id, group_id, name, hostname, os, arch, kernel, agent_version, docker_version, is_kaze_host, created_at]
+      required: [id, group_id, name, status, hostname, os, arch, kernel, agent_version, docker_version, is_kaze_host, created_at]
       properties:
         id:
           type: string
@@ -1977,6 +2089,12 @@ components:
           format: uuid
         name:
           type: string
+        status:
+          type: string
+          enum: [online, offline, agent_outdated]
+          description: |
+            `online` while the server's agent is connected. `agent_outdated` when
+            its agent tried to connect but must be upgraded first.
         hostname:
           type: string
         os:
@@ -2007,6 +2125,77 @@ components:
           type: string
           minLength: 1
           maxLength: 64
+
+    CreateEnrollmentTokenRequest:
+      type: object
+      required: [server_name]
+      properties:
+        server_name:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: The name the new server gets.
+        kaze_host:
+          type: boolean
+          default: false
+          description: True when this is the server Kaze itself runs on.
+
+    EnrollmentToken:
+      type: object
+      required: [token, group_id, server_name, expires_at]
+      properties:
+        token:
+          type: string
+          description: Give this to `kaze agent enroll`. It works once.
+        group_id:
+          type: string
+          format: uuid
+        server_name:
+          type: string
+        server_id:
+          type: string
+          format: uuid
+          description: Set when the token is for a server that already exists.
+        expires_at:
+          type: string
+          format: date-time
+
+    EnrollAgentRequest:
+      type: object
+      required: [token]
+      properties:
+        token:
+          type: string
+          minLength: 20
+          maxLength: 100
+        hostname:
+          type: string
+          maxLength: 255
+        os:
+          type: string
+          maxLength: 255
+        arch:
+          type: string
+          maxLength: 64
+        kernel:
+          type: string
+          maxLength: 255
+        agent_version:
+          type: string
+          maxLength: 64
+
+    AgentEnrollment:
+      type: object
+      required: [server_id, server_name, credential]
+      properties:
+        server_id:
+          type: string
+          format: uuid
+        server_name:
+          type: string
+        credential:
+          type: string
+          description: What the agent sends as a bearer token when it connects.
 
     DiskUsage:
       type: object

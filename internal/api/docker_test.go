@@ -14,6 +14,7 @@ import (
 
 	"github.com/kychongdev/kaze/internal/access"
 	"github.com/kychongdev/kaze/internal/docker"
+	"github.com/kychongdev/kaze/internal/identity"
 )
 
 // TestLoadSpec_DockerOperations pins down who may call the operations that
@@ -66,6 +67,8 @@ func TestLoadSpec_DockerOperations(t *testing.T) {
 		{id: "UpdateRegistry", permission: access.RegistryManage, auditAction: "registry.update"},
 		{id: "DeleteRegistry", permission: access.RegistryManage, auditAction: "registry.delete"},
 		{id: "DeleteServer", permission: access.ServerRemove, auditAction: "server.remove"},
+		{id: "CreateEnrollmentToken", permission: access.ServerEnroll, auditAction: "server.enrollment_token"},
+		{id: "RotateAgentCredential", permission: access.ServerEnroll, auditAction: "server.rotate_credential"},
 		{id: "ListPublishedPorts", permission: access.ContainerView},
 	}
 
@@ -79,6 +82,49 @@ func TestLoadSpec_DockerOperations(t *testing.T) {
 			assert.Equal(t, test.auditAction, op.auditAction)
 		})
 	}
+}
+
+// TestLoadSpec_AgentOperations pins down the two operations a server's
+// agent calls. Neither is for users.
+func TestLoadSpec_AgentOperations(t *testing.T) {
+	t.Parallel()
+
+	_, operations, err := loadSpec(t.Context())
+	require.NoError(t, err)
+
+	// Enrolling needs no login, because the server that joins has none
+	// yet. Every server that joined is in the audit log.
+	enroll, isKnown := operations["EnrollAgent"]
+	require.True(t, isKnown)
+	assert.Equal(t, accessPublic, enroll.access)
+	assert.Equal(t, "server.enroll", enroll.auditAction)
+	assert.True(t, credentialOperations["EnrollAgent"], "guessing tokens must be slowed down like guessing passwords")
+
+	// The tunnel is opened with the agent's credential, never by a user.
+	connect, isKnown := operations["ConnectAgent"]
+	require.True(t, isKnown)
+	assert.Equal(t, accessAgent, connect.access)
+	assert.Empty(t, connect.permission)
+	assert.Equal(t, "/agent/connect", connect.route)
+}
+
+// No user gets through the user check of an agent operation, whatever
+// they are. The agent's credential is checked somewhere else.
+func TestIsAllowed_AgentOperationsAreNotForUsers(t *testing.T) {
+	t.Parallel()
+
+	server := &Server{}
+	op := &operation{id: "ConnectAgent", access: accessAgent}
+
+	for _, user := range []identity.User{{}, {IsSuperadmin: true}} {
+		isAllowed, err := server.isAllowed(t.Context(), user, op)
+		require.NoError(t, err)
+		assert.False(t, isAllowed)
+	}
+
+	isAllowed, err := server.isAllowed(t.Context(), identity.User{IsSuperadmin: true}, &operation{access: accessUnknown})
+	require.NoError(t, err)
+	assert.False(t, isAllowed)
 }
 
 func TestCheckUpgrade(t *testing.T) {

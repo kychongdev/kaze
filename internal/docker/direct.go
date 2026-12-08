@@ -19,15 +19,8 @@ type Direct struct {
 	serverID uuid.UUID
 }
 
-// Offline is a Connector that reaches no server at all. Kaze uses it until
-// servers can connect, so every Docker operation answers ErrOffline.
-type Offline struct{}
-
-// The compiler checks that both can be used as a Connector.
-var (
-	_ Connector = (*Direct)(nil)
-	_ Connector = Offline{}
-)
+// The compiler checks that Direct can be used as a Connector.
+var _ Connector = (*Direct)(nil)
 
 // NewDirect returns a connector that serves serverID from the daemon at
 // host, such as unix:///var/run/docker.sock. It does not connect yet.
@@ -56,9 +49,4 @@ func (d *Direct) Close() error {
 	}
 
 	return nil
-}
-
-// Client implements Connector.
-func (Offline) Client(context.Context, uuid.UUID) (*client.Client, error) {
-	return nil, ErrOffline
 }

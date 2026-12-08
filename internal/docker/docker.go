@@ -1,8 +1,8 @@
 // Package docker runs Docker operations on the servers Kaze manages.
 //
 // Every operation names a server by ID. A Connector turns that ID into a
-// Docker client, so the same code works whether the daemon is on this
-// machine (development) or behind an agent tunnel (phase 3).
+// Docker client, so the same code works whether the daemon is behind an
+// agent tunnel (package hub) or on this machine (development).
 //
 // The package trusts its caller: who may do what is decided in the HTTP
 // layer, before a method here is called.

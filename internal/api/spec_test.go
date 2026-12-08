@@ -36,7 +36,24 @@ func TestLoadSpec(t *testing.T) {
 		}
 	}
 
-	assert.ElementsMatch(t, []string{"Login", "LoginTotp", "Logout", "GetSetup", "CompleteSetup"}, public)
+	// EnrollAgent is called by a server that joins: its proof is the
+	// one-time enrollment token in the request.
+	assert.ElementsMatch(
+		t,
+		[]string{"Login", "LoginTotp", "Logout", "GetSetup", "CompleteSetup", "EnrollAgent"},
+		public,
+	)
+
+	// Only an agent's credential opens these. No user may call them.
+	agentOnly := []string{}
+
+	for id, op := range operations {
+		if op.access == accessAgent {
+			agentOnly = append(agentOnly, id)
+		}
+	}
+
+	assert.Equal(t, []string{"ConnectAgent"}, agentOnly)
 
 	// Managing users, roles and groups is for superadmins only.
 	superadminOnly := []string{
@@ -103,6 +120,13 @@ func TestReadOperation(t *testing.T) {
 			id:         "createThing",
 			extensions: map[string]any{extAccess: "superadmin", extAudit: "thing.create"},
 			expected:   operation{id: "createThing", route: "/things", access: accessSuperadmin, auditAction: "thing.create"},
+		},
+		{
+			name:       "agent read",
+			method:     http.MethodGet,
+			id:         "connectThing",
+			extensions: map[string]any{extAccess: "agent"},
+			expected:   operation{id: "connectThing", route: "/things", access: accessAgent},
 		},
 		{
 			name:       "missing operation id",

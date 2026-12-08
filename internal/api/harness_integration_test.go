@@ -27,10 +27,12 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/kychongdev/kaze/internal/access"
+	"github.com/kychongdev/kaze/internal/agent"
 	"github.com/kychongdev/kaze/internal/api/openapi"
 	"github.com/kychongdev/kaze/internal/audit"
 	"github.com/kychongdev/kaze/internal/docker"
 	"github.com/kychongdev/kaze/internal/fleet"
+	"github.com/kychongdev/kaze/internal/hub"
 	"github.com/kychongdev/kaze/internal/identity"
 	"github.com/kychongdev/kaze/internal/secret"
 	"github.com/kychongdev/kaze/internal/testdb"
@@ -135,28 +137,50 @@ func (c *fakeClock) Advance(d time.Duration) {
 
 // harness is a complete Kaze API on its own empty database. It has one
 // server, "local" in the group "Local", which is the test Docker daemon.
+//
+// The server is enrolled the real way and reached the real way: an agent
+// runs inside the test and connects to the API over a WebSocket, so every
+// Docker call of every test goes through the agent tunnel.
 type harness struct {
 	t         *testing.T
 	clock     *fakeClock
 	identity  *identity.Service
 	fleet     *fleet.Service
 	docker    *docker.Service
+	hub       *hub.Hub
+	logger    *slog.Logger
 	publicURL *url.URL
 	baseURL   string
-	group     access.Group
-	server    fleet.Server
+	// timedURL is a second address of the same API whose HTTP server has
+	// the timeouts given with withTimeouts. It is empty without them.
+	timedURL string
+	// agentURL is the address agents of this harness connect to: timedURL
+	// when there is one, so the tunnel has to outlive the timeouts too.
+	agentURL string
+	group    access.Group
+	server   fleet.Server
+	// agentConfig is the config file content of the local server's agent.
+	agentConfig agent.Config
+	// stopAgent stops the local server's agent and waits until it is gone.
+	// Calling it twice is fine.
+	stopAgent func()
 	// rawDocker is Docker's own client for the test daemon, for setting up
 	// and looking at things the API has no endpoint for.
 	rawDocker *dockerclient.Client
 }
 
-// harnessOption changes how the HTTP server of a harness is set up.
+// harnessOption changes how the timed HTTP server of a harness is set up.
 type harnessOption func(*httptest.Server)
 
-// withTimeouts gives the HTTP server the read and write timeouts the real
-// server has, only shorter, for tests that must outlive them. Like the real
-// server it keeps idle connections for longer than that: otherwise the
-// server would close a connection just as the test client reuses it.
+// withTimeouts adds a second HTTP server for the same API, with the read
+// and write timeouts the real server has, only shorter, for tests that
+// must outlive them. Like the real server it keeps idle connections for
+// longer than that: otherwise the server would close a connection just as
+// the test client reuses it.
+//
+// The timeouts are on a server of their own because ordinary requests of a
+// test must not depend on them: setting a password is slow on purpose, and
+// how slow depends on how busy the machine is.
 func withTimeouts(read, write time.Duration) harnessOption {
 	return func(server *httptest.Server) {
 		server.Config.ReadTimeout = read
@@ -188,22 +212,17 @@ func newHarness(t *testing.T, options ...harnessOption) *harness {
 	publicURL, err := url.Parse("http://localhost:8080")
 	require.NoError(t, err)
 
-	fleetService := fleet.New(pool, sealer)
+	fleetService := fleet.New(pool, sealer, fleet.WithClock(clock.Now))
 
 	group, err := accessService.CreateGroup(t.Context(), "Local", "The test Docker daemon.")
 	require.NoError(t, err)
 
-	local, err := fleetService.RegisterServer(t.Context(), fleet.RegisterParams{GroupID: group.ID, Name: "local"})
+	rawDocker, err := dockerclient.New(dockerclient.WithHost(dockerDaemon.Host()))
 	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, rawDocker.Close()) })
 
-	direct, err := docker.NewDirect(dockerDaemon.Host(), local.ID)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, direct.Close()) })
-
-	rawDocker, err := direct.Client(t.Context(), local.ID)
-	require.NoError(t, err)
-
-	dockerService := docker.New(direct)
+	agents := hub.New(logger)
+	dockerService := docker.New(agents)
 
 	server, err := New(
 		t.Context(),
@@ -215,6 +234,7 @@ func newHarness(t *testing.T, options ...harnessOption) *harness {
 			Audit:    auditLog,
 			Fleet:    fleetService,
 			Docker:   dockerService,
+			Hub:      agents,
 			Logger:   logger,
 		},
 		WithClock(clock.Now),
@@ -222,26 +242,140 @@ func newHarness(t *testing.T, options ...harnessOption) *harness {
 	require.NoError(t, err)
 	t.Cleanup(server.Close)
 
-	httpServer := httptest.NewUnstartedServer(server)
-	for _, option := range options {
-		option(httpServer)
-	}
-
-	httpServer.Start()
+	httpServer := httptest.NewServer(server)
 	t.Cleanup(httpServer.Close)
 
-	return &harness{
+	timedURL := ""
+	agentURL := httpServer.URL
+
+	if len(options) > 0 {
+		timedServer := httptest.NewUnstartedServer(server)
+		for _, option := range options {
+			option(timedServer)
+		}
+
+		timedServer.Start()
+		t.Cleanup(timedServer.Close)
+
+		timedURL = timedServer.URL
+		agentURL = timedServer.URL
+	}
+
+	// Runs before the HTTP server is closed: a tunnel is a connection the
+	// server would otherwise wait for.
+	t.Cleanup(agents.Close)
+
+	h := &harness{
 		t:         t,
 		clock:     clock,
 		identity:  identityService,
 		fleet:     fleetService,
 		docker:    dockerService,
+		hub:       agents,
+		logger:    logger,
 		publicURL: publicURL,
 		baseURL:   httpServer.URL,
+		timedURL:  timedURL,
+		agentURL:  agentURL,
 		group:     group,
-		server:    local,
 		rawDocker: rawDocker,
 	}
+
+	h.agentConfig = h.enrollServer("local")
+	h.stopAgent = h.startAgent(h.agentConfig)
+	h.awaitStatus(h.agentConfig.ServerID, hub.StatusOnline)
+
+	h.server, err = fleetService.GetServer(t.Context(), h.agentConfig.ServerID)
+	require.NoError(t, err)
+
+	return h
+}
+
+// Test agents retry quickly, so a reconnect does not slow a test down.
+const (
+	agentMinBackoff = 20 * time.Millisecond
+	agentMaxBackoff = 200 * time.Millisecond
+)
+
+// enrollServer adds a server to the harness's group and returns the config
+// its agent runs with. The server's Docker is the test daemon.
+//
+// It uses the enrollment token the way the enroll endpoint does, but does
+// not go through HTTP: that endpoint is rate limited like a login, and the
+// tests about rate limits count every request.
+func (h *harness) enrollServer(serverName string) agent.Config {
+	h.t.Helper()
+
+	token, err := h.fleet.NewEnrollmentToken(h.t.Context(), fleet.TokenParams{GroupID: h.group.ID, ServerName: serverName})
+	require.NoError(h.t, err)
+
+	enrollment, err := h.fleet.Enroll(h.t.Context(), fleet.EnrollParams{Token: token.Token, AgentVersion: "test"})
+	require.NoError(h.t, err)
+
+	return agent.Config{
+		ServerURL:  h.agentURL,
+		ServerID:   enrollment.Server.ID,
+		Credential: enrollment.Credential,
+		DockerHost: dockerDaemon.Host(),
+	}
+}
+
+// enrollWith runs the agent's side of an enrollment with the given token,
+// through the real endpoint, and returns what the agent wrote to its
+// config file.
+func (h *harness) enrollWith(token string, force bool) agent.Config {
+	h.t.Helper()
+
+	configPath := path.Join(h.t.TempDir(), "agent.json")
+
+	_, err := agent.Enroll(h.t.Context(), agent.EnrollParams{
+		ServerURL:  h.baseURL,
+		Token:      token,
+		ConfigPath: configPath,
+		DockerHost: dockerDaemon.Host(),
+		Force:      force,
+		Version:    "test",
+	})
+	require.NoError(h.t, err)
+
+	cfg, err := agent.LoadConfig(configPath)
+	require.NoError(h.t, err)
+
+	return cfg
+}
+
+// startAgent runs an agent inside the test until the returned function is
+// called or the test ends.
+func (h *harness) startAgent(cfg agent.Config) (stop func()) {
+	h.t.Helper()
+
+	runner, err := agent.New(cfg, "test", h.logger, agent.WithBackoff(agentMinBackoff, agentMaxBackoff))
+	require.NoError(h.t, err)
+
+	// The agent outlives the test's own context, which ends before the
+	// clean-up functions run: they still need the server to be reachable.
+	ctx, cancel := context.WithCancel(context.WithoutCancel(h.t.Context()))
+
+	var running sync.WaitGroup
+
+	running.Go(func() { _ = runner.Run(ctx) })
+
+	stop = func() {
+		cancel()
+		running.Wait()
+	}
+
+	h.t.Cleanup(stop)
+
+	return stop
+}
+
+// awaitStatus waits until the hub sees the server in the given state.
+func (h *harness) awaitStatus(serverID uuid.UUID, status hub.Status) {
+	h.t.Helper()
+
+	require.Eventually(h.t, func() bool { return h.hub.Status(serverID) == status }, waitFor, 10*time.Millisecond,
+		"server %s did not become %v", serverID, status)
 }
 
 // code returns a fresh TOTP code. It moves the clock one step first, so two
@@ -358,6 +492,13 @@ type client struct {
 	t       *testing.T
 	baseURL string
 	http    *http.Client
+}
+
+// at returns the same client, with the same login, for another address of
+// the API. Cookies are kept per host, not per port, so the login carries
+// over.
+func (c *client) at(baseURL string) *client {
+	return &client{t: c.t, baseURL: baseURL, http: c.http}
 }
 
 func (c *client) get(route string) *response {

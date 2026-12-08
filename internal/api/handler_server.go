@@ -31,7 +31,7 @@ func (s *Server) ListServers(
 
 	response := make(openapi.ListServers200JSONResponse, 0, len(servers))
 	for _, server := range servers {
-		response = append(response, toAPIServer(server))
+		response = append(response, s.toAPIServer(server))
 	}
 
 	return response, nil
@@ -42,7 +42,7 @@ func (s *Server) GetServer(
 	ctx context.Context,
 	_ openapi.GetServerRequestObject,
 ) (openapi.GetServerResponseObject, error) {
-	return openapi.GetServer200JSONResponse(toAPIServer(serverFrom(ctx))), nil
+	return openapi.GetServer200JSONResponse(s.toAPIServer(serverFrom(ctx))), nil
 }
 
 // UpdateServer renames a server.
@@ -60,11 +60,11 @@ func (s *Server) UpdateServer(
 		return nil, err
 	}
 
-	return openapi.UpdateServer200JSONResponse(toAPIServer(renamed)), nil
+	return openapi.UpdateServer200JSONResponse(s.toAPIServer(renamed)), nil
 }
 
-// DeleteServer removes a server from Kaze. Nothing on the server itself is
-// touched.
+// DeleteServer removes a server from Kaze and disconnects its agent, which
+// can then no longer log in. Nothing else on the server is touched.
 func (s *Server) DeleteServer(
 	ctx context.Context,
 	_ openapi.DeleteServerRequestObject,
@@ -77,6 +77,9 @@ func (s *Server) DeleteServer(
 	if err := s.fleet.DeleteServer(ctx, server.ID); err != nil {
 		return nil, err
 	}
+
+	// The credential is gone with the server, so its agent must go too.
+	s.hub.Disconnect(server.ID)
 
 	return openapi.DeleteServer204Response{}, nil
 }

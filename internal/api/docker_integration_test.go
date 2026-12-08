@@ -17,6 +17,7 @@ import (
 
 	"github.com/kychongdev/kaze/internal/api/openapi"
 	"github.com/kychongdev/kaze/internal/fleet"
+	"github.com/kychongdev/kaze/internal/hub"
 )
 
 func TestDocker_Servers(t *testing.T) {
@@ -33,7 +34,9 @@ func TestDocker_Servers(t *testing.T) {
 	assert.Equal(t, h.server.ID, servers[0].Id)
 	assert.Equal(t, "local", servers[0].Name)
 	assert.Equal(t, h.group.ID, servers[0].GroupId)
-	assert.Nil(t, servers[0].LastSeenAt)
+	assert.Equal(t, openapi.Online, servers[0].Status)
+	assert.Equal(t, "test", servers[0].AgentVersion)
+	assert.NotNil(t, servers[0].LastSeenAt)
 
 	var server openapi.Server
 
@@ -734,18 +737,17 @@ func TestDocker_Exec(t *testing.T) {
 	}, results, "%+v", entries)
 }
 
-// TestDocker_StreamsOutliveServerTimeouts runs the API with read and write
-// timeouts like the real server has, only much shorter. Streams and the
-// terminal stay open far longer than any normal request, so they must not
-// be cut off by them. The write timeout still has to leave room for the
-// slowest normal request, which is setting a password.
+// TestDocker_StreamsOutliveServerTimeouts reaches the API through an HTTP
+// server with read and write timeouts like the real server has, only much
+// shorter. Streams, the terminal and the agent's tunnel stay open far
+// longer than any normal request, so they must not be cut off by them.
 func TestDocker_StreamsOutliveServerTimeouts(t *testing.T) {
 	t.Parallel()
 
 	const (
 		readTimeout  = 500 * time.Millisecond
-		writeTimeout = 3 * time.Second
-		longEnough   = 4 * time.Second
+		writeTimeout = time.Second
+		longEnough   = 3 * time.Second
 	)
 
 	h := newHarness(t, withTimeouts(readTimeout, writeTimeout))
@@ -753,11 +755,15 @@ func TestDocker_StreamsOutliveServerTimeouts(t *testing.T) {
 	name := h.runContainer(admin, nil)
 	route := h.dockerRoute("/containers/" + name)
 
-	conn, _, err := admin.dialExec(route+"/exec", nil)
+	// From here on everything goes through the server with the timeouts.
+	// The agent of this harness has been connected through it all along.
+	timed := admin.at(h.timedURL)
+
+	conn, _, err := timed.dialExec(route+"/exec", nil)
 	require.NoError(t, err)
 
 	term := &terminal{t: t, conn: conn}
-	stats := admin.stream(http.MethodGet, route+"/stats", nil)
+	stats := timed.stream(http.MethodGet, route+"/stats", nil)
 	started := time.Now()
 
 	for time.Since(started) < longEnough {
@@ -775,7 +781,7 @@ func TestDocker_StreamsOutliveServerTimeouts(t *testing.T) {
 	assert.Equal(t, "exit", term.readExit().Type)
 
 	// A quiet stream is kept open by pings, and they get through as well.
-	logs := admin.stream(http.MethodGet, route+"/logs?follow=true", nil)
+	logs := timed.stream(http.MethodGet, route+"/logs?follow=true", nil)
 
 	select {
 	case <-logs.pings:
@@ -784,6 +790,10 @@ func TestDocker_StreamsOutliveServerTimeouts(t *testing.T) {
 	}
 
 	logs.close()
+
+	// The terminal above ran inside the agent's tunnel. It would have died
+	// with the tunnel, so the tunnel outlived the timeouts as well.
+	assert.Equal(t, hub.StatusOnline, h.hub.Status(h.server.ID))
 }
 
 // containerState returns Docker's state word for a container.

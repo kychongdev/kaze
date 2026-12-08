@@ -48,7 +48,7 @@ func (a *App) CreateUser(ctx context.Context, params CreateUserParams) (SetupInv
 		return SetupInvite{}, fmt.Errorf("creating user: %w", err)
 	}
 
-	a.recordCLI(ctx, actionUserCreate, user, map[string]any{
+	a.recordCLI(ctx, actionUserCreate, userTarget(user), map[string]any{
 		"email":         user.Email,
 		"is_superadmin": user.IsSuperadmin,
 	})
@@ -74,7 +74,7 @@ func (a *App) ResetUser(ctx context.Context, email string) (SetupInvite, error) 
 		return SetupInvite{}, fmt.Errorf("creating setup link: %w", err)
 	}
 
-	a.recordCLI(ctx, actionUserSetupLink, user, nil)
+	a.recordCLI(ctx, actionUserSetupLink, userTarget(user), nil)
 
 	return a.invite(user, link), nil
 }
@@ -90,7 +90,7 @@ func (a *App) invite(user identity.User, link identity.SetupLink) SetupInvite {
 // recordCLI writes an audit entry for something done on the command line.
 // There is no logged-in user there, so the entry has no actor and says
 // where it came from instead.
-func (a *App) recordCLI(ctx context.Context, action string, target identity.User, detail map[string]any) {
+func (a *App) recordCLI(ctx context.Context, action, target string, detail map[string]any) {
 	if detail == nil {
 		detail = map[string]any{}
 	}
@@ -99,8 +99,12 @@ func (a *App) recordCLI(ctx context.Context, action string, target identity.User
 
 	a.audit.Record(ctx, audit.Entry{
 		Action: action,
-		Target: "user:" + target.ID.String(),
+		Target: target,
 		Detail: detail,
 		Result: audit.ResultOK,
 	})
+}
+
+func userTarget(user identity.User) string {
+	return "user:" + user.ID.String()
 }
