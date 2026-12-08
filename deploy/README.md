@@ -29,8 +29,12 @@ secrets and registry passwords cannot be read.
 ## 2. Start
 
 ```bash
-docker compose up -d --build
+./update.sh
 ```
+
+It builds the image from this checkout and starts PostgreSQL, Kaze and
+Caddy. The build is named after the commit, which is the version agents are
+upgraded to.
 
 Kaze creates its database tables on the first start. `docker compose logs
 -f kaze` shows what it does.
@@ -107,9 +111,20 @@ release, or copied out of the image: `/usr/local/lib/kaze/agents` in it holds
 Docker and must be able to reach `https://<your domain>`. It needs no open
 port.
 
+## Updating Kaze
+
+```bash
+./update.sh
+```
+
+It pulls the newest code, builds it and restarts Kaze; the database and its
+data stay. Kaze applies new database migrations as it starts. Take a backup
+first, as in "Backups" below. `./update.sh --no-pull` rebuilds the
+code as it is checked out, for example after `git checkout v0.3.0`.
+
 ## Upgrading agents
 
-After Kaze itself is upgraded, a server whose agent is of another version
+After Kaze itself is updated, a server whose agent is of another version
 says so on its page, with an "Upgrade agent" button (permission
 `server.upgrade_agent`). The agent downloads the build for its platform from
 Kaze, checks it against the checksum Kaze sent over the tunnel, replaces
@@ -127,13 +142,6 @@ server:
 ```bash
 kaze agent enroll --force --server https://kaze.example.com --token <token>
 kaze agent install
-```
-
-## Updating Kaze
-
-```bash
-git pull
-docker compose up -d --build
 ```
 
 ## Backups

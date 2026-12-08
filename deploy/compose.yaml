@@ -25,6 +25,12 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile
+      # update.sh sets these from git. The version is what agents are
+      # upgraded to, so each build needs its own.
+      args:
+        VERSION: ${KAZE_VERSION:-dev}
+        COMMIT: ${KAZE_COMMIT:-unknown}
+        DATE: ${KAZE_DATE:-unknown}
     image: kaze:local
     restart: unless-stopped
     depends_on:
