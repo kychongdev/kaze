@@ -31,6 +31,17 @@ type AuditLog struct {
 	Result    string
 }
 
+type Registry struct {
+	ID          uuid.UUID
+	GroupID     uuid.UUID
+	Name        string
+	Host        string
+	Username    string
+	PasswordEnc []byte
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+}
+
 type Role struct {
 	ID          uuid.UUID
 	Name        string
@@ -51,6 +62,22 @@ type RoleAssignment struct {
 type RolePermission struct {
 	RoleID     uuid.UUID
 	Permission string
+}
+
+type Server struct {
+	ID            uuid.UUID
+	GroupID       uuid.UUID
+	Name          string
+	Hostname      string
+	Os            string
+	Arch          string
+	Kernel        string
+	AgentVersion  string
+	DockerVersion string
+	IsKazeHost    bool
+	LastSeenAt    *time.Time
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
 }
 
 type ServerGroup struct {

@@ -26,8 +26,14 @@ const (
 	connectTimeout        = 10 * time.Second
 )
 
-// uniqueViolation is the PostgreSQL error code for a failed unique constraint.
-const uniqueViolation = "23505"
+// PostgreSQL error codes for failed constraints.
+const (
+	uniqueViolation     = "23505"
+	foreignKeyViolation = "23503"
+	// restrictViolation is what a foreign key declared ON DELETE RESTRICT
+	// reports, instead of foreignKeyViolation.
+	restrictViolation = "23001"
+)
 
 // Open connects to the database and checks that it answers. maxConns caps the
 // number of connections the process may hold.
@@ -97,4 +103,12 @@ func IsUniqueViolation(err error) bool {
 	pgErr, ok := errors.AsType[*pgconn.PgError](err)
 
 	return ok && pgErr.Code == uniqueViolation
+}
+
+// IsForeignKeyViolation reports whether err is a failed foreign key: a row
+// that is still referenced was deleted, or a row points at one that is gone.
+func IsForeignKeyViolation(err error) bool {
+	pgErr, ok := errors.AsType[*pgconn.PgError](err)
+
+	return ok && (pgErr.Code == foreignKeyViolation || pgErr.Code == restrictViolation)
 }
