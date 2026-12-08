@@ -36,6 +36,7 @@ func setEnv(t *testing.T, overrides map[string]string) {
 		"KAZE_TRUSTED_PROXIES": "",
 		"KAZE_LOG_FORMAT":      "json",
 		"KAZE_LOG_LEVEL":       "info",
+		"KAZE_DEV_DOCKER_HOST": "",
 	}
 
 	maps.Copy(env, overrides)
@@ -204,4 +205,49 @@ func TestLoadDatabase_Invalid(t *testing.T) { //nolint:paralleltest // changes e
 	_, err := LoadDatabase()
 
 	require.ErrorIs(t, err, ErrInvalid)
+}
+
+func TestLoad_DevDockerHost(t *testing.T) { //nolint:paralleltest // changes environment variables
+	setEnv(t, map[string]string{})
+
+	cfg, err := Load()
+	require.NoError(t, err)
+	assert.Empty(t, cfg.DevDockerHost, "Kaze must not control a local Docker daemon unless asked to")
+
+	for _, host := range []string{"unix:///var/run/docker.sock", "tcp://127.0.0.1:2375"} {
+		setEnv(t, map[string]string{
+			"KAZE_PUBLIC_URL":      "http://localhost:8080",
+			"KAZE_DEV_DOCKER_HOST": host,
+		})
+
+		cfg, err = Load()
+		require.NoError(t, err, host)
+		assert.Equal(t, host, cfg.DevDockerHost)
+	}
+}
+
+// The development Docker connection hands the machine's Docker daemon to
+// everyone who can log in. It must be impossible to turn on for a Kaze that
+// is reachable under a real address.
+func TestLoad_DevDockerHost_Invalid(t *testing.T) { //nolint:paralleltest // changes environment variables
+	tests := []struct {
+		name      string
+		publicURL string
+		host      string
+	}{
+		{name: "behind a real domain", publicURL: "https://kaze.example.com", host: "unix:///var/run/docker.sock"},
+		{name: "https on this machine", publicURL: "https://localhost:8443", host: "unix:///var/run/docker.sock"},
+		{name: "not a docker address", publicURL: "http://localhost:8080", host: "/var/run/docker.sock"},
+		{name: "another scheme", publicURL: "http://localhost:8080", host: "ssh://root@10.0.0.5"},
+	}
+
+	for _, test := range tests { //nolint:paralleltest // changes environment variables
+		t.Run(test.name, func(t *testing.T) {
+			setEnv(t, map[string]string{"KAZE_PUBLIC_URL": test.publicURL, "KAZE_DEV_DOCKER_HOST": test.host})
+
+			_, err := Load()
+			require.ErrorIs(t, err, ErrInvalid)
+			assert.Contains(t, err.Error(), "KAZE_DEV_DOCKER_HOST")
+		})
+	}
 }

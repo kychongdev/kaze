@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kychongdev/kaze/internal/api"
+	"github.com/kychongdev/kaze/internal/docker"
 	"github.com/kychongdev/kaze/internal/store"
 )
 
@@ -18,8 +19,8 @@ import (
 // up by a client that sends or reads very slowly.
 //
 // writeTimeout covers the slowest normal request (a login runs argon2).
-// The terminal and log streams of later phases will need their own,
-// per-route deadlines.
+// The event streams and the container terminal clear the read and write
+// deadlines of their own connection, because they stay open far longer.
 const (
 	readHeaderTimeout = 10 * time.Second
 	readTimeout       = 30 * time.Second
@@ -37,6 +38,12 @@ func (a *App) Serve(ctx context.Context) error {
 		return err
 	}
 
+	connector, closeConnector, err := a.dockerConnector(ctx)
+	if err != nil {
+		return err
+	}
+	defer closeConnector()
+
 	handler, err := api.New(
 		ctx,
 		api.Config{
@@ -50,6 +57,8 @@ func (a *App) Serve(ctx context.Context) error {
 			Identity: a.identity,
 			Access:   a.access,
 			Audit:    a.audit,
+			Fleet:    a.fleet,
+			Docker:   docker.New(connector),
 			Logger:   a.logger,
 		},
 	)

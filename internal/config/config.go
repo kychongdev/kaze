@@ -60,6 +60,9 @@ type Config struct {
 	// TrustedProxies lists the reverse proxies in front of Kaze. The
 	// X-Forwarded-For header is believed only on connections from them.
 	TrustedProxies []netip.Prefix
+	// DevDockerHost, when set, makes Kaze manage the Docker daemon at this
+	// address as a server named "local", without an agent. Development only.
+	DevDockerHost string
 }
 
 // Database holds the PostgreSQL settings. `kaze migrate` needs only these.
@@ -93,6 +96,7 @@ type settings struct {
 	SetupLinkTTL   time.Duration `env:"KAZE_SETUP_LINK_TTL"  envDefault:"24h"`
 	AuditRetention time.Duration `env:"KAZE_AUDIT_RETENTION" envDefault:"8760h"`
 	TrustedProxies []string      `env:"KAZE_TRUSTED_PROXIES" envSeparator:","`
+	DevDockerHost  string        `env:"KAZE_DEV_DOCKER_HOST"`
 }
 
 // Load reads and checks every setting.
@@ -111,6 +115,7 @@ func Load() (Config, error) {
 		SessionMax:     raw.SessionMax,
 		SetupLinkTTL:   raw.SetupLinkTTL,
 		AuditRetention: raw.AuditRetention,
+		DevDockerHost:  strings.TrimSpace(raw.DevDockerHost),
 	}
 
 	var err error
@@ -172,6 +177,32 @@ func (c Config) validate() error {
 
 	if c.AuditRetention < minAuditRetention {
 		return invalid("KAZE_AUDIT_RETENTION must be at least 24h")
+	}
+
+	return c.validateDevDockerHost()
+}
+
+// validateDevDockerHost keeps the development Docker connection out of real
+// installs.
+//
+// security: whoever can log in to a Kaze with this setting controls the
+// Docker daemon of the machine Kaze runs on, which is as good as root. A
+// plain-http public URL is only accepted for this machine, so requiring it
+// here means the setting cannot be on behind a real domain.
+func (c Config) validateDevDockerHost() error {
+	if c.DevDockerHost == "" {
+		return nil
+	}
+
+	isSocket := strings.HasPrefix(c.DevDockerHost, "unix://")
+	isTCP := strings.HasPrefix(c.DevDockerHost, "tcp://")
+
+	if !isSocket && !isTCP {
+		return invalid("KAZE_DEV_DOCKER_HOST must start with unix:// or tcp://")
+	}
+
+	if c.PublicURL.Scheme != "http" {
+		return invalid("KAZE_DEV_DOCKER_HOST is for development: it needs KAZE_PUBLIC_URL to be http://localhost")
 	}
 
 	return nil

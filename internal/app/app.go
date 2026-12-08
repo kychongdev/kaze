@@ -16,6 +16,7 @@ import (
 	"github.com/kychongdev/kaze/internal/access"
 	"github.com/kychongdev/kaze/internal/audit"
 	"github.com/kychongdev/kaze/internal/config"
+	"github.com/kychongdev/kaze/internal/fleet"
 	"github.com/kychongdev/kaze/internal/identity"
 	"github.com/kychongdev/kaze/internal/secret"
 	"github.com/kychongdev/kaze/internal/store"
@@ -30,6 +31,7 @@ type App struct {
 	identity *identity.Service
 	access   *access.Service
 	audit    *audit.Log
+	fleet    *fleet.Service
 }
 
 // New connects to the database and builds the services. It does not change
@@ -66,6 +68,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 		identity: identityService,
 		access:   access.New(pool),
 		audit:    auditLog,
+		fleet:    fleet.New(pool, sealer),
 	}, nil
 }
 
