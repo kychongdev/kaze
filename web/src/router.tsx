@@ -24,6 +24,9 @@ import {
   ContainerPage,
   type ContainerTab,
 } from "@/pages/container"
+import { ComposeNewPage } from "@/pages/compose-new"
+import { ComposeProjectPage } from "@/pages/compose-project"
+import { ComposeProjectsPage } from "@/pages/compose-projects"
 import { GroupsPage } from "@/pages/groups"
 import { LoginPage } from "@/pages/login"
 import { PreviewsPage } from "@/pages/previews"
@@ -202,6 +205,43 @@ const serverMetricsRoute = createRoute({
   },
 })
 
+const composeProjectsRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/servers/$serverId/compose",
+  component: function ComposeProjectsRoute() {
+    const { serverId } = composeProjectsRoute.useParams()
+
+    return <ComposeProjectsPage key={serverId} serverId={serverId} />
+  },
+})
+
+// Not under /compose/, where "new" would hide a project of that name.
+const composeNewRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/servers/$serverId/new-compose-project",
+  component: function ComposeNewRoute() {
+    const { serverId } = composeNewRoute.useParams()
+
+    return <ComposeNewPage key={serverId} serverId={serverId} />
+  },
+})
+
+const composeProjectRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/servers/$serverId/compose/$name",
+  component: function ComposeProjectRoute() {
+    const { serverId, name } = composeProjectRoute.useParams()
+
+    return (
+      <ComposeProjectPage
+        key={`${serverId}/${name}`}
+        serverId={serverId}
+        name={name}
+      />
+    )
+  },
+})
+
 const containerRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/servers/$serverId/containers/$containerId",
@@ -337,6 +377,9 @@ const routeTree = rootRoute.addChildren([
     serverRoute,
     serverTerminalRoute,
     serverMetricsRoute,
+    composeProjectsRoute,
+    composeNewRoute,
+    composeProjectRoute,
     containerRoute,
     previewsRoute,
     auditRoute,

@@ -1,7 +1,11 @@
 import { useState } from "react"
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
-import { RiLineChartLine, RiTerminalBoxLine } from "@remixicon/react"
+import {
+  RiLineChartLine,
+  RiStackLine,
+  RiTerminalBoxLine,
+} from "@remixicon/react"
 
 import { can, isStatus, type Container, type Server } from "@/api/client"
 import { containersQuery, meQuery, serverQuery } from "@/api/queries"
@@ -105,6 +109,16 @@ export function ServerPage({ serverId }: { serverId: string }) {
               >
                 <RiLineChartLine data-icon="inline-start" />
                 Metrics
+              </Link>
+            ) : null}
+            {can(me, "compose.view", server.data.group_id) ? (
+              <Link
+                to="/servers/$serverId/compose"
+                params={{ serverId }}
+                className={buttonVariants({ variant: "outline" })}
+              >
+                <RiStackLine data-icon="inline-start" />
+                Compose
               </Link>
             ) : null}
             {server.data.status === "online" &&

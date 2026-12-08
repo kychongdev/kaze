@@ -72,3 +72,58 @@ export function AuditResult({ result }: { result: AuditEntry["result"] }) {
       return <Status tone="bad">Failed</Status>
   }
 }
+
+/**
+ * How much of a Compose project runs, counted from its containers. A
+ * project whose server could not be asked is "Unknown", not "Down".
+ */
+export function ComposeState({
+  running,
+  total,
+  isKnown,
+}: {
+  running: number
+  total: number
+  isKnown: boolean
+}) {
+  if (!isKnown) {
+    return <Status tone="idle">Unknown</Status>
+  }
+
+  if (total === 0) {
+    return <Status tone="idle">Down</Status>
+  }
+
+  if (running === total) {
+    return <Status tone="good">Running</Status>
+  }
+
+  if (running === 0) {
+    return <Status tone="idle">Stopped</Status>
+  }
+
+  return <Status tone="warn">{`${running} of ${total} running`}</Status>
+}
+
+/** How the deploy of a Compose version ended. */
+export function DeployResult({
+  exitCode,
+  source,
+}: {
+  exitCode?: number
+  source: string
+}) {
+  if (exitCode === undefined) {
+    return (
+      <Status tone="idle">
+        {source === "import" ? "Imported" : "Not finished"}
+      </Status>
+    )
+  }
+
+  return exitCode === 0 ? (
+    <Status tone="good">Deployed</Status>
+  ) : (
+    <Status tone="bad">{`Failed (exit ${exitCode})`}</Status>
+  )
+}
