@@ -1,0 +1,315 @@
+// Package hub keeps the live tunnel of every connected agent and reaches
+// the Docker daemon of a server through it.
+//
+// Which agents are connected is known only here, in memory. That is why
+// Kaze runs as a single instance: a second one would not know about the
+// agents connected to the first.
+package hub
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"sync"
+
+	"github.com/google/uuid"
+	"github.com/moby/moby/client"
+
+	"github.com/kychongdev/kaze/internal/docker"
+	"github.com/kychongdev/kaze/internal/tunnel"
+)
+
+// tunnelHost is the address the Docker client is given for a server behind
+// a tunnel. Nothing is ever dialled there: every connection is a tunnel
+// stream. The unix scheme keeps the client from using an HTTP proxy.
+const tunnelHost = "unix:///kaze/agent-tunnel"
+
+// Status says whether a server can be reached.
+type Status int
+
+// The states of a server. The zero value is not a valid state.
+const (
+	StatusUnknown Status = iota
+	// StatusOnline means the server's agent is connected.
+	StatusOnline
+	// StatusOffline means no agent is connected.
+	StatusOffline
+	// StatusOutdated means the agent tried to connect but speaks another
+	// protocol version, so it must be upgraded first.
+	StatusOutdated
+)
+
+// ErrShutdown is returned by Serve after Close.
+var ErrShutdown = errors.New("hub: shutting down")
+
+// Hub is the set of connected agents. Create one with New. It is safe for
+// use by several goroutines.
+type Hub struct {
+	logger *slog.Logger
+
+	// local serves one server without an agent, in development.
+	local   docker.Connector
+	localID uuid.UUID
+
+	mu       sync.Mutex
+	isClosed bool
+	// sessions holds the one live session of each connected server.
+	sessions map[uuid.UUID]*session
+	// outdated remembers servers whose agent was turned away for its
+	// protocol version, until an agent of theirs connects properly.
+	outdated map[uuid.UUID]bool
+	// serving counts the Serve calls that have not returned.
+	serving sync.WaitGroup
+}
+
+// session is one connected agent.
+type session struct {
+	tunnel *tunnel.Session
+	docker *client.Client
+}
+
+// The compiler checks that a Hub can be used as a docker.Connector.
+var _ docker.Connector = (*Hub)(nil)
+
+// Option changes how a Hub behaves.
+type Option func(*Hub)
+
+// WithLocal makes the hub reach one server through connector instead of an
+// agent. It exists for development, where Kaze controls the Docker daemon
+// of its own machine directly.
+func WithLocal(serverID uuid.UUID, connector docker.Connector) Option {
+	return func(h *Hub) {
+		h.local = connector
+		h.localID = serverID
+	}
+}
+
+// New returns a Hub with no agents connected.
+func New(logger *slog.Logger, opts ...Option) *Hub {
+	h := &Hub{
+		logger:   logger,
+		sessions: map[uuid.UUID]*session{},
+		outdated: map[uuid.UUID]bool{},
+	}
+
+	for _, opt := range opts {
+		opt(h)
+	}
+
+	return h
+}
+
+// Serve runs the tunnel of one server over conn and returns when it ends:
+// the agent went away, another connection of the same server took over,
+// Disconnect or Close was called, or ctx was cancelled. The hub owns conn
+// from here on and closes it.
+//
+// A server has one session. A new connection replaces the old one, so an
+// agent that reconnects after a network break is never locked out by its
+// own dead connection.
+//
+// onReady, if not nil, is called once the server can be reached. Its
+// context ends with the session, and Serve waits for it before returning.
+func (h *Hub) Serve(ctx context.Context, serverID uuid.UUID, conn io.ReadWriteCloser, onReady func(ctx context.Context)) error {
+	current, err := h.attach(serverID, conn)
+	if err != nil {
+		return err
+	}
+	defer h.serving.Done()
+
+	ctx, cancel := context.WithCancel(ctx)
+
+	var ready sync.WaitGroup
+
+	if onReady != nil {
+		ready.Go(func() { onReady(ctx) })
+	}
+
+	// Agents open no streams yet. Until they do (metrics, in a later
+	// phase) every stream an agent opens is turned down.
+	err = current.tunnel.Serve(ctx, func(_ context.Context, stream *tunnel.Incoming) {
+		_ = stream.Refuse("Kaze does not accept " + stream.Type.String() + " streams from agents.")
+	})
+
+	// The server counts as offline from this moment, not from when the
+	// last bit of clean-up is done.
+	h.detach(serverID, current)
+	cancel()
+	ready.Wait()
+
+	return err
+}
+
+// attach registers a new session for the server and ends the one it
+// replaces.
+func (h *Hub) attach(serverID uuid.UUID, conn io.ReadWriteCloser) (*session, error) {
+	tunnelSession, err := tunnel.NewServer(conn, h.logger)
+	if err != nil {
+		_ = conn.Close()
+
+		return nil, fmt.Errorf("serving agent of server %s: %w", serverID, err)
+	}
+
+	dockerClient, err := newDockerClient(tunnelSession)
+	if err != nil {
+		_ = tunnelSession.Close()
+
+		return nil, err
+	}
+
+	current := &session{tunnel: tunnelSession, docker: dockerClient}
+
+	h.mu.Lock()
+
+	if h.isClosed {
+		h.mu.Unlock()
+		current.close()
+
+		return nil, ErrShutdown
+	}
+
+	previous := h.sessions[serverID]
+	h.sessions[serverID] = current
+	delete(h.outdated, serverID)
+	h.serving.Add(1)
+	h.mu.Unlock()
+
+	if previous != nil {
+		h.logger.Info("agent session replaced by a new connection", slog.String("server_id", serverID.String()))
+		previous.close()
+	}
+
+	return current, nil
+}
+
+// detach forgets a session that has ended, unless a newer one has already
+// taken its place.
+func (h *Hub) detach(serverID uuid.UUID, ended *session) {
+	h.mu.Lock()
+
+	if h.sessions[serverID] == ended {
+		delete(h.sessions, serverID)
+	}
+
+	h.mu.Unlock()
+
+	ended.close()
+}
+
+// Client implements docker.Connector: it returns the Docker client that
+// talks to the server through its agent. It returns docker.ErrOffline when
+// no agent of the server is connected.
+func (h *Hub) Client(ctx context.Context, serverID uuid.UUID) (*client.Client, error) {
+	h.mu.Lock()
+	current := h.sessions[serverID]
+	h.mu.Unlock()
+
+	if current != nil {
+		return current.docker, nil
+	}
+
+	if h.local != nil && serverID == h.localID {
+		return h.local.Client(ctx, serverID)
+	}
+
+	return nil, docker.ErrOffline
+}
+
+// Status reports whether a server can be reached right now.
+func (h *Hub) Status(serverID uuid.UUID) Status {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	switch {
+	case h.sessions[serverID] != nil:
+		return StatusOnline
+	case h.local != nil && serverID == h.localID:
+		return StatusOnline
+	case h.outdated[serverID]:
+		return StatusOutdated
+	default:
+		return StatusOffline
+	}
+}
+
+// MarkOutdated records that the server's agent was turned away because it
+// speaks another protocol version.
+func (h *Hub) MarkOutdated(serverID uuid.UUID) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	if h.sessions[serverID] == nil {
+		h.outdated[serverID] = true
+	}
+}
+
+// Disconnect ends the session of a server, if it has one, and forgets what
+// the hub knew about it. It is called when a server is removed or its
+// credential is taken away.
+func (h *Hub) Disconnect(serverID uuid.UUID) {
+	h.mu.Lock()
+	current := h.sessions[serverID]
+	delete(h.sessions, serverID)
+	delete(h.outdated, serverID)
+	h.mu.Unlock()
+
+	if current != nil {
+		current.close()
+	}
+}
+
+// Close ends every session, refuses new ones and waits until all Serve
+// calls have returned.
+func (h *Hub) Close() {
+	h.mu.Lock()
+	h.isClosed = true
+
+	sessions := make([]*session, 0, len(h.sessions))
+	for _, current := range h.sessions {
+		sessions = append(sessions, current)
+	}
+
+	h.mu.Unlock()
+
+	for _, current := range sessions {
+		current.close()
+	}
+
+	h.serving.Wait()
+}
+
+func (s *session) close() {
+	// Closing the tunnel ends every stream, so the Docker client's
+	// connections are gone as well; closing it only frees its bookkeeping.
+	_ = s.tunnel.Close()
+	_ = s.docker.Close()
+}
+
+// newDockerClient returns a Docker client whose every connection is a
+// docker stream of the tunnel. The agent on the other end pipes each stream
+// to the Docker socket of its server.
+func newDockerClient(session *tunnel.Session) (*client.Client, error) {
+	dial := func(ctx context.Context, _, _ string) (net.Conn, error) {
+		conn, err := session.Open(ctx, tunnel.StreamDocker, nil)
+		if err != nil {
+			// The Docker client recognises a failed dial by this shape and
+			// reports "the daemon did not answer" instead of an internal
+			// error.
+			return nil, &net.OpError{Op: "dial", Net: "unix", Err: err}
+		}
+
+		return conn, nil
+	}
+
+	// The order matters: WithHost installs its own dialer, which
+	// WithDialContext then replaces.
+	dockerClient, err := client.New(client.WithHost(tunnelHost), client.WithDialContext(dial))
+	if err != nil {
+		return nil, fmt.Errorf("creating docker client for tunnel: %w", err)
+	}
+
+	return dockerClient, nil
+}
