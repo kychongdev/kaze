@@ -35,10 +35,10 @@ the `kaze` binary.
 
 ## Where things are
 
-- `src/pages` — one file per screen.
-- `src/features` — the larger parts of a screen: the log viewer, the
+- `src/pages`: one file per screen.
+- `src/features`: the larger parts of a screen: the log viewer, the
   terminal, the "add server" dialog.
-- `src/components` — shared pieces; `src/components/ui` holds the shadcn
+- `src/components`: shared pieces; `src/components/ui` holds the shadcn
   components (`npx shadcn@latest add <name>`).
-- `src/api` — the API client. `schema.d.ts` is generated: never edit it.
-- `src/router.tsx` — every address of the dashboard.
+- `src/api`: the API client. `schema.d.ts` is generated: never edit it.
+- `src/router.tsx`: every address of the dashboard.
