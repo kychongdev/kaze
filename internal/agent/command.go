@@ -90,9 +90,13 @@ func (l *projectLocks) unlock(project string) {
 // file can still start any container, bind mounts of / included, which is
 // why Kaze lets only users with compose.deploy send one.
 //
-// A command that started runs to its end even when Kaze goes away in the
-// middle: stopping `docker compose up` halfway would leave the project
-// half changed. Only stopping the agent interrupts it.
+// A command that started runs to its end whatever happens to Kaze: when
+// Kaze stops listening, and also when the whole connection is lost.
+// Stopping `docker compose up` halfway would leave the project half
+// changed. Only stopping the agent interrupts it. So the command does not
+// run on ctx, which ends with the connection, and this function does not
+// wait for it once the connection is gone: the agent could not connect
+// again until it returned.
 func (a *Agent) serveCommand(ctx context.Context, stream *tunnel.Incoming) {
 	var header tunnel.CommandHeader
 	if err := json.Unmarshal(stream.Header, &header); err != nil {
@@ -113,7 +117,15 @@ func (a *Agent) serveCommand(ctx context.Context, stream *tunnel.Incoming) {
 
 		return
 	}
-	defer a.projectLocks.unlock(header.Project)
+
+	// The lock is handed to the command once it starts.
+	isStarted := false
+
+	defer func() {
+		if !isStarted {
+			a.projectLocks.unlock(header.Project)
+		}
+	}()
 
 	if err := a.probeCompose(ctx); err != nil {
 		a.logger.WarnContext(ctx, "docker compose is not usable", slog.Any("error", err))
@@ -132,33 +144,62 @@ func (a *Agent) serveCommand(ctx context.Context, stream *tunnel.Incoming) {
 
 	output := &outputWriter{conn: kaze}
 
-	code := a.runCommand(ctx, header, kaze, output)
+	// Nothing has changed on the server yet: a connection lost while the
+	// files arrive ends the command before it starts.
+	files, err := readCommandFiles(kaze, header.Files)
+	if err != nil {
+		a.logger.WarnContext(ctx, "the files of a command did not arrive",
+			slog.String("project", header.Project), slog.Any("error", err))
+		output.stderr("kaze-agent: the files did not arrive. The agent's log says why.\n")
+		_ = output.exit(-1)
 
-	if err := output.exit(code); err != nil {
-		a.logger.DebugContext(ctx, "kaze left before the command ended", slog.Any("error", err))
+		return
 	}
 
-	a.logger.InfoContext(ctx, "compose command finished",
-		slog.String("command", string(header.Name)),
-		slog.String("project", header.Project),
-		slog.Int("exit_code", int(code)),
-	)
+	lifetime := a.lifetime
+	if lifetime == nil {
+		// Only when a test calls this without Run.
+		lifetime = context.WithoutCancel(ctx)
+	}
+
+	done := make(chan struct{})
+	isStarted = true
+
+	a.commands.Go(func() {
+		defer close(done)
+		defer a.projectLocks.unlock(header.Project)
+
+		code := a.runCommand(lifetime, header, files, output)
+
+		if err := output.exit(code); err != nil {
+			a.logger.DebugContext(lifetime, "kaze left before the command ended", slog.Any("error", err))
+		}
+
+		a.logger.InfoContext(lifetime, "compose command finished",
+			slog.String("command", string(header.Name)),
+			slog.String("project", header.Project),
+			slog.Int("exit_code", int(code)),
+		)
+	})
+
+	select {
+	case <-done:
+	case <-ctx.Done():
+		a.logger.InfoContext(ctx, "the connection ended while a compose command runs; it goes on",
+			slog.String("command", string(header.Name)),
+			slog.String("project", header.Project),
+		)
+	}
 }
 
-// runCommand reads the files that follow the header, writes them and runs
-// the command. Its own failures are reported to Kaze as output and exit
-// code -1.
-func (a *Agent) runCommand(ctx context.Context, header tunnel.CommandHeader, kaze io.Reader, output *outputWriter) int32 {
+// runCommand writes the files and runs the command, until it ends or ctx
+// does. Its own failures are reported to Kaze as output and exit code -1.
+func (a *Agent) runCommand(ctx context.Context, header tunnel.CommandHeader, files map[string][]byte, output *outputWriter) int32 {
 	fail := func(message string, err error) int32 {
 		a.logger.WarnContext(ctx, message, slog.String("project", header.Project), slog.Any("error", err))
 		output.stderr("kaze-agent: " + message + ". The agent's log says why.\n")
 
 		return -1
-	}
-
-	files, err := readCommandFiles(kaze, header.Files)
-	if err != nil {
-		return fail("the files did not arrive", err)
 	}
 
 	projectDir := filepath.Join(a.projectsDir, header.Project)
@@ -175,7 +216,6 @@ func (a *Agent) runCommand(ctx context.Context, header tunnel.CommandHeader, kaz
 	}
 	defer cleanup()
 
-	// The command outlives Kaze, not the agent.
 	runCtx, cancel := context.WithTimeout(ctx, commandLimit)
 	defer cancel()
 

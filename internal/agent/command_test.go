@@ -356,6 +356,123 @@ func TestAgent_Command_KeepsRunningWhenKazeLeaves(t *testing.T) {
 	}, waitFor, 20*time.Millisecond)
 }
 
+func TestAgent_Command_KeepsRunningWhenTheConnectionIsLost(t *testing.T) {
+	t.Parallel()
+
+	// The stand-in says when it was interrupted, which must not happen.
+	cli := writeScript(t, `#!/bin/sh
+if [ "$1 $2" = "compose version" ]; then echo v2; exit 0; fi
+trap 'touch interrupted; exit 130' INT TERM
+touch started
+while [ ! -f go ]; do sleep 0.05; done
+touch finished
+`)
+
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+
+	projectsDir := filepath.Join(base, "projects")
+	kaze := newFakeKaze(t)
+
+	startAgentWith(t, kaze, fakeDaemon(t, ""), []Option{WithDockerCLI(cli)}, func(cfg *Config) {
+		cfg.ProjectsDir = projectsDir
+	})
+
+	session := kaze.nextSession()
+	dir := filepath.Join(projectsDir, "shop")
+
+	exists := func(name string) bool {
+		_, err := os.Stat(filepath.Join(dir, name))
+
+		return err == nil
+	}
+
+	openCommand(t, session,
+		tunnel.CommandHeader{Name: tunnel.CommandComposeUp, Project: "shop", Files: composeFiles(false)},
+		"services: {}")
+
+	require.Eventually(t, func() bool { return exists("started") }, waitFor, 10*time.Millisecond)
+
+	// The connection is lost in the middle of `up`: a network break, or
+	// Kaze restarts.
+	require.NoError(t, session.Close())
+
+	// The agent connects again at once. It does not wait for the command.
+	reconnected := kaze.nextSession()
+
+	// And the command goes on: stopping it halfway would leave the project
+	// half changed.
+	time.Sleep(300 * time.Millisecond)
+	require.False(t, exists("interrupted"), "the command was interrupted when the connection was lost")
+	require.False(t, exists("finished"))
+
+	// The project is still taken, also for the new connection.
+	_, err = reconnected.Open(t.Context(), tunnel.StreamCommand, tunnel.CommandHeader{
+		Name: tunnel.CommandComposeDown, Project: "shop",
+	})
+
+	_, isRefused := errors.AsType[*tunnel.RefusedError](err)
+	require.True(t, isRefused, "got %v", err)
+
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "go"), nil, 0o600))
+	require.Eventually(t, func() bool { return exists("finished") }, waitFor, 10*time.Millisecond)
+	assert.False(t, exists("interrupted"))
+
+	// Once it has ended the project is free again.
+	require.Eventually(t, func() bool {
+		conn, err := reconnected.Open(t.Context(), tunnel.StreamCommand, tunnel.CommandHeader{
+			Name: tunnel.CommandComposeDown, Project: "shop",
+		})
+		if err != nil {
+			return false
+		}
+
+		_ = conn.Close()
+
+		return true
+	}, waitFor, 20*time.Millisecond)
+}
+
+func TestAgent_Command_StoppingTheAgentInterruptsIt(t *testing.T) {
+	t.Parallel()
+
+	cli := writeScript(t, `#!/bin/sh
+if [ "$1 $2" = "compose version" ]; then echo v2; exit 0; fi
+trap 'touch interrupted; exit 130' INT TERM
+touch started
+while :; do sleep 0.05; done
+`)
+
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+
+	projectsDir := filepath.Join(base, "projects")
+	kaze := newFakeKaze(t)
+
+	_, stop := startAgentWith(t, kaze, fakeDaemon(t, ""), []Option{WithDockerCLI(cli)}, func(cfg *Config) {
+		cfg.ProjectsDir = projectsDir
+	})
+
+	dir := filepath.Join(projectsDir, "shop")
+
+	openCommand(t, kaze.nextSession(),
+		tunnel.CommandHeader{Name: tunnel.CommandComposeUp, Project: "shop", Files: composeFiles(false)},
+		"services: {}")
+
+	require.Eventually(t, func() bool {
+		_, err := os.Stat(filepath.Join(dir, "started"))
+
+		return err == nil
+	}, waitFor, 10*time.Millisecond)
+
+	// Stopping the agent is the one thing that ends a command early, and
+	// the agent waits until it is gone.
+	require.NoError(t, stop())
+
+	_, err = os.Stat(filepath.Join(dir, "interrupted"))
+	require.NoError(t, err, "the command was not told to stop")
+}
+
 func TestAgent_Command_Refusals(t *testing.T) {
 	t.Parallel()
 

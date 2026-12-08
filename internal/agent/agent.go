@@ -68,6 +68,12 @@ type Agent struct {
 	// dockerCLI is the docker command line tool Compose commands run.
 	dockerCLI    string
 	projectLocks projectLocks
+	// lifetime is the context of Run. A Compose command runs on it, not on
+	// the context of the connection it was asked through: it must outlive
+	// a lost connection and end only with the agent.
+	lifetime context.Context //nolint:containedctx // set once by Run; see above
+	// commands counts the Compose commands that are running.
+	commands sync.WaitGroup
 }
 
 // Option changes how an Agent behaves.
@@ -159,6 +165,11 @@ func New(cfg Config, version string, logger *slog.Logger, opts ...Option) (*Agen
 func (a *Agent) Run(ctx context.Context) error {
 	defer a.httpClient.CloseIdleConnections()
 	defer func() { _ = a.docker.Close() }()
+
+	a.lifetime = ctx
+	// When the agent stops, running commands are interrupted through
+	// lifetime and get their grace period to end.
+	defer a.commands.Wait()
 
 	a.logger.InfoContext(ctx, "agent started",
 		slog.String("server", a.cfg.ServerURL),
