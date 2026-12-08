@@ -56,6 +56,12 @@ type Agent struct {
 
 	minBackoff time.Duration
 	maxBackoff time.Duration
+
+	// samples holds what was measured and not yet sent to Kaze.
+	samples        *sampleBuffer
+	sampleInterval time.Duration
+	// measureHook replaces measuring the real machine, in tests.
+	measureHook func(ctx context.Context) (tunnel.MetricsSample, error)
 }
 
 // Option changes how an Agent behaves.
@@ -67,6 +73,14 @@ func WithBackoff(shortest, longest time.Duration) Option {
 	return func(a *Agent) {
 		a.minBackoff = shortest
 		a.maxBackoff = longest
+	}
+}
+
+// WithSampleInterval sets how often the agent measures its server. Tests
+// use it so that they need not wait 5 seconds for a sample.
+func WithSampleInterval(interval time.Duration) Option {
+	return func(a *Agent) {
+		a.sampleInterval = interval
 	}
 }
 
@@ -109,11 +123,15 @@ func New(cfg Config, version string, logger *slog.Logger, opts ...Option) (*Agen
 		dockerAddress: address,
 		minBackoff:    defaultMinBackoff,
 		maxBackoff:    defaultMaxBackoff,
+
+		sampleInterval: defaultSampleInterval,
 	}
 
 	for _, opt := range opts {
 		opt(a)
 	}
+
+	a.samples = newSampleBuffer(int(bufferedTime / a.sampleInterval))
 
 	return a, nil
 }
@@ -130,6 +148,19 @@ func (a *Agent) Run(ctx context.Context) error {
 		slog.String("server_id", a.cfg.ServerID.String()),
 		slog.String("version", a.version),
 	)
+
+	// The server is measured whether Kaze is reachable or not: what is
+	// measured while it is not is sent once it is.
+	var sampling sync.WaitGroup
+
+	samplerCtx, stopSampler := context.WithCancel(ctx)
+
+	sampling.Go(func() { a.runSampler(samplerCtx) })
+
+	defer func() {
+		stopSampler()
+		sampling.Wait()
+	}()
 
 	failures := 0
 
@@ -211,7 +242,16 @@ func (a *Agent) connect(ctx context.Context) (wasConnected bool, err error) {
 
 	a.logger.InfoContext(ctx, "connected to kaze")
 
-	return true, session.Serve(ctx, a.handleStream)
+	// Serve closes the session when it returns, which ends the sender.
+	var sender sync.WaitGroup
+
+	sender.Go(func() { a.sendMetrics(ctx, session) })
+
+	err = session.Serve(ctx, a.handleStream)
+
+	sender.Wait()
+
+	return true, err
 }
 
 // dial makes the WebSocket connection to Kaze.
@@ -260,8 +300,10 @@ func (a *Agent) handleStream(ctx context.Context, stream *tunnel.Incoming) {
 		a.serveTerminal(ctx, stream)
 	case tunnel.StreamTCP:
 		a.serveTCP(ctx, stream)
-	case tunnel.StreamCommand, tunnel.StreamMetrics:
+	case tunnel.StreamCommand:
 		a.refuse(ctx, stream, "This agent does not serve "+stream.Type.String()+" streams yet. Upgrade the agent.")
+	case tunnel.StreamMetrics:
+		a.refuse(ctx, stream, "The agent opens metrics streams itself; Kaze does not.")
 	default:
 		a.refuse(ctx, stream, "This agent does not know this kind of stream. Upgrade the agent.")
 	}
