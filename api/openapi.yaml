@@ -2395,6 +2395,12 @@ components:
         last_seen_at:
           type: string
           format: date-time
+        clock_ahead_seconds:
+          type: integer
+          description: |
+            Set when the server's clock is so far from Kaze's that its
+            metrics are not used: how many seconds it is ahead, negative
+            when it is behind. Left out when the clock is fine.
         created_at:
           type: string
           format: date-time

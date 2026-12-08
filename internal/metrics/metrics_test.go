@@ -281,3 +281,75 @@ func TestHistory_RefusesBadRanges(t *testing.T) {
 		assert.ErrorIs(t, err, ErrBadRange)
 	}
 }
+
+func TestAdd_DropsSamplesThatComeTooFast(t *testing.T) {
+	t.Parallel()
+
+	service := newMemoryService(testNow)
+	serverID := uuid.New()
+	start := testNow.Add(-time.Minute)
+
+	// An agent that was broken into sends a thousand samples a second.
+	for step := range 1000 {
+		service.add(serverID, sampleAt(start.Add(time.Duration(step)*time.Millisecond), 1))
+	}
+
+	// And then one at an honest pace.
+	service.add(serverID, sampleAt(start.Add(5*time.Second), 2))
+
+	recent, _, stop := service.Watch(serverID)
+	stop()
+
+	require.Len(t, recent, 2, "the first of the burst and the honest one")
+
+	service.queueMu.Lock()
+	defer service.queueMu.Unlock()
+
+	assert.Len(t, service.queue, 2, "what is dropped is not written either")
+}
+
+func TestClockAhead(t *testing.T) {
+	t.Parallel()
+
+	service := newMemoryService(testNow)
+	serverID := uuid.New()
+
+	_, isOff := service.ClockAhead(serverID)
+	assert.False(t, isOff, "nothing is known about a server that sent nothing")
+
+	conn, done := ingest(t, service, serverID)
+	send(t, conn, sampleAt(testNow.Add(10*time.Minute), 1))
+	require.NoError(t, finish(t, conn, done))
+
+	ahead, isOff := service.ClockAhead(serverID)
+	require.True(t, isOff)
+	assert.Equal(t, 10*time.Minute, ahead)
+
+	// A sample that is taken means the clock was set right.
+	service.add(serverID, sampleAt(testNow, 2))
+
+	_, isOff = service.ClockAhead(serverID)
+	assert.False(t, isOff)
+
+	// A removed server is forgotten.
+	service.noteClock(serverID, -time.Hour, testNow)
+	service.Forget(serverID)
+
+	_, isOff = service.ClockAhead(serverID)
+	assert.False(t, isOff)
+}
+
+func TestClockAhead_IsForgottenAfterAWhile(t *testing.T) {
+	t.Parallel()
+
+	now := testNow
+	service := New(nil, testRetention, slog.New(slog.DiscardHandler), WithClock(func() time.Time { return now }))
+	serverID := uuid.New()
+
+	service.noteClock(serverID, -time.Hour, now)
+
+	now = now.Add(clockNoteAge + time.Second)
+
+	_, isOff := service.ClockAhead(serverID)
+	assert.False(t, isOff, "an agent that went away says nothing about its clock any more")
+}

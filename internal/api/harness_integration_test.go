@@ -235,7 +235,14 @@ func newHarness(t *testing.T, options ...harnessOption) *harness {
 	// The metrics service runs on the real clock, like the agents that send
 	// it samples. Its background work does not run: tests write and roll
 	// up when they need to.
-	hostMetrics := metrics.New(pool, metrics.Retention{Raw: 24 * time.Hour, Minutes: 14 * 24 * time.Hour, Hours: 365 * 24 * time.Hour}, logger)
+	// Test agents measure far more often than real ones, so the least time
+	// between two samples is lowered with them.
+	hostMetrics := metrics.New(
+		pool,
+		metrics.Retention{Raw: 24 * time.Hour, Minutes: 14 * 24 * time.Hour, Hours: 365 * 24 * time.Hour},
+		logger,
+		metrics.WithMinGap(agentSampleInterval/2),
+	)
 	require.NoError(t, hostMetrics.Maintain(t.Context(), time.Now()))
 
 	agents := hub.New(logger, hub.WithMetrics(hostMetrics.Ingest))

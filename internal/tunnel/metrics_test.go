@@ -92,6 +92,11 @@ func TestMetricsSample_Validate(t *testing.T) {
 		{name: "disk without a mount", change: func(s *MetricsSample) { s.Disks[0].Mount = "" }},
 		{name: "same mount twice", change: func(s *MetricsSample) { s.Disks = append(s.Disks, s.Disks[0]) }},
 		{name: "long interface name", change: func(s *MetricsSample) { s.Nets[0].Iface = strings.Repeat("e", MaxIfaceBytes+1) }},
+		// PostgreSQL refuses a NUL byte in text, and one refused row would
+		// fail the whole batch it is written with.
+		{name: "nul byte in a mount", change: func(s *MetricsSample) { s.Disks[0].Mount = "/da\x00ta" }},
+		{name: "newline in a mount", change: func(s *MetricsSample) { s.Disks[0].Mount = "/data\n" }},
+		{name: "nul byte in an interface", change: func(s *MetricsSample) { s.Nets[0].Iface = "eth\x000" }},
 		{name: "same interface twice", change: func(s *MetricsSample) { s.Nets = append(s.Nets, s.Nets[0]) }},
 		{name: "too many disks", change: func(s *MetricsSample) {
 			s.Disks = make([]DiskSample, MaxSampleDisks+1)

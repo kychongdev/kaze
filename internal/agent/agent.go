@@ -62,6 +62,12 @@ type Agent struct {
 	sampleInterval time.Duration
 	// measureHook replaces measuring the real machine, in tests.
 	measureHook func(ctx context.Context) (tunnel.MetricsSample, error)
+
+	// projectsDir holds the files of Compose projects.
+	projectsDir string
+	// dockerCLI is the docker command line tool Compose commands run.
+	dockerCLI    string
+	projectLocks projectLocks
 }
 
 // Option changes how an Agent behaves.
@@ -81,6 +87,14 @@ func WithBackoff(shortest, longest time.Duration) Option {
 func WithSampleInterval(interval time.Duration) Option {
 	return func(a *Agent) {
 		a.sampleInterval = interval
+	}
+}
+
+// WithDockerCLI sets the docker command line tool the agent runs for
+// Compose commands. Tests use it to put a stand-in in its place.
+func WithDockerCLI(path string) Option {
+	return func(a *Agent) {
+		a.dockerCLI = path
 	}
 }
 
@@ -125,6 +139,9 @@ func New(cfg Config, version string, logger *slog.Logger, opts ...Option) (*Agen
 		maxBackoff:    defaultMaxBackoff,
 
 		sampleInterval: defaultSampleInterval,
+
+		projectsDir: cfg.projectsDir(),
+		dockerCLI:   defaultDockerCLI,
 	}
 
 	for _, opt := range opts {
@@ -301,7 +318,7 @@ func (a *Agent) handleStream(ctx context.Context, stream *tunnel.Incoming) {
 	case tunnel.StreamTCP:
 		a.serveTCP(ctx, stream)
 	case tunnel.StreamCommand:
-		a.refuse(ctx, stream, "This agent does not serve "+stream.Type.String()+" streams yet. Upgrade the agent.")
+		a.serveCommand(ctx, stream)
 	case tunnel.StreamMetrics:
 		a.refuse(ctx, stream, "The agent opens metrics streams itself; Kaze does not.")
 	default:

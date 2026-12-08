@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -147,8 +149,16 @@ func isStorable(values ...uint64) bool {
 	return true
 }
 
+// isName accepts text a database column can hold and a person can read:
+// valid UTF-8 without control characters. A NUL byte is valid UTF-8, yet
+// PostgreSQL refuses it, and one such name would fail the whole batch it
+// is written with.
 func isName(name string, maxBytes int) bool {
-	return name != "" && len(name) <= maxBytes && utf8.ValidString(name)
+	if name == "" || len(name) > maxBytes || !utf8.ValidString(name) {
+		return false
+	}
+
+	return !strings.ContainsFunc(name, unicode.IsControl)
 }
 
 // WriteSample sends one sample as one line, in one Write.

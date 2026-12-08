@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"net"
 	"sync"
+	"sync/atomic"
 
 	"github.com/google/uuid"
 	"github.com/moby/moby/client"
@@ -72,6 +73,8 @@ type Hub struct {
 type session struct {
 	tunnel *tunnel.Session
 	docker *client.Client
+	// hasMetrics is true while a metrics stream of this agent is served.
+	hasMetrics atomic.Bool
 }
 
 // The compiler checks that a Hub can be used as a docker.Connector.
@@ -89,6 +92,10 @@ func WithLocal(serverID uuid.UUID, connector docker.Connector) Option {
 		h.localID = serverID
 	}
 }
+
+// ReasonOneMetricsStream is what an agent is told that opens a second
+// metrics stream while its first is still open.
+const ReasonOneMetricsStream = "This agent already has a metrics stream open."
 
 // MetricsFunc reads the samples an agent sends on its metrics stream until
 // the stream ends. A nil return means the agent ended it.
@@ -144,7 +151,7 @@ func (h *Hub) Serve(ctx context.Context, serverID uuid.UUID, conn io.ReadWriteCl
 	}
 
 	err = current.tunnel.Serve(ctx, func(streamCtx context.Context, stream *tunnel.Incoming) {
-		h.serveAgentStream(streamCtx, serverID, stream)
+		h.serveAgentStream(streamCtx, serverID, current, stream)
 	})
 
 	// The server counts as offline from this moment, not from when the
@@ -158,12 +165,22 @@ func (h *Hub) Serve(ctx context.Context, serverID uuid.UUID, conn io.ReadWriteCl
 
 // serveAgentStream serves a stream the agent opened. Agents open only
 // metrics streams.
-func (h *Hub) serveAgentStream(ctx context.Context, serverID uuid.UUID, stream *tunnel.Incoming) {
+func (h *Hub) serveAgentStream(ctx context.Context, serverID uuid.UUID, current *session, stream *tunnel.Incoming) {
 	if stream.Type != tunnel.StreamMetrics || h.metrics == nil {
 		_ = stream.Refuse("Kaze does not accept " + stream.Type.String() + " streams from agents.")
 
 		return
 	}
+
+	// An agent needs one metrics stream. More of them are an agent that is
+	// broken or was broken into, and each would cost memory here.
+	if !current.hasMetrics.CompareAndSwap(false, true) {
+		_ = stream.Refuse(ReasonOneMetricsStream)
+
+		return
+	}
+
+	defer current.hasMetrics.Store(false)
 
 	conn, err := stream.Accept()
 	if err != nil {

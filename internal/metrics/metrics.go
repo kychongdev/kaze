@@ -20,10 +20,12 @@ import (
 	"log/slog"
 	"net"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/kychongdev/kaze/internal/store"
@@ -62,6 +64,16 @@ const (
 	// time: as far as late samples can come from, and a little more.
 	minuteRollupWindow = maxSampleAge + 5*time.Minute
 
+	// defaultMinGap is the least time between two samples of one server
+	// that are kept. Agents measure every 5 seconds; whatever comes faster
+	// is an agent that is broken or was broken into, and would fill the
+	// database and push the samples of other servers out of the queue.
+	defaultMinGap = time.Second
+
+	// clockNoteAge is how long a server is said to have a wrong clock after
+	// its last sample that showed it.
+	clockNoteAge = time.Minute
+
 	// subscriberBuffer is how many samples a slow live viewer may fall
 	// behind before it misses some.
 	subscriberBuffer = 16
@@ -92,6 +104,10 @@ type Service struct {
 	recent map[uuid.UUID][]Sample
 	// watchers holds the live viewers of each server.
 	watchers map[uuid.UUID]map[*watcher]struct{}
+	// clocks holds the servers whose samples were skipped for their time.
+	clocks map[uuid.UUID]clockNote
+	// minGap is the least time between two kept samples of one server.
+	minGap time.Duration
 
 	queueMu sync.Mutex
 	// queue holds the samples not written yet, oldest first.
@@ -109,6 +125,13 @@ type watcher struct {
 	samples chan Sample
 }
 
+// clockNote says how far a server's clock was from Kaze's, and when that
+// was seen.
+type clockNote struct {
+	ahead  time.Duration
+	seenAt time.Time
+}
+
 // Option changes how a Service behaves.
 type Option func(*Service)
 
@@ -116,6 +139,14 @@ type Option func(*Service)
 func WithClock(now func() time.Time) Option {
 	return func(s *Service) {
 		s.now = now
+	}
+}
+
+// WithMinGap sets the least time between two kept samples of one server.
+// Tests use it with agents that measure many times a second.
+func WithMinGap(gap time.Duration) Option {
+	return func(s *Service) {
+		s.minGap = gap
 	}
 }
 
@@ -129,6 +160,8 @@ func New(pool *pgxpool.Pool, retention Retention, logger *slog.Logger, opts ...O
 		now:       time.Now,
 		recent:    map[uuid.UUID][]Sample{},
 		watchers:  map[uuid.UUID]map[*watcher]struct{}{},
+		clocks:    map[uuid.UUID]clockNote{},
+		minGap:    defaultMinGap,
 		isFull:    make(chan struct{}, 1),
 	}
 
@@ -173,6 +206,8 @@ func (s *Service) Ingest(ctx context.Context, serverID uuid.UUID, stream net.Con
 				hasWarnedOfClock = true
 			}
 
+			s.noteClock(serverID, sample.At.Sub(now), now)
+
 			continue
 		}
 
@@ -180,17 +215,47 @@ func (s *Service) Ingest(ctx context.Context, serverID uuid.UUID, stream net.Con
 	}
 }
 
+// noteClock remembers that a server's clock is off, for ClockAhead.
+func (s *Service) noteClock(serverID uuid.UUID, ahead time.Duration, now time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.clocks[serverID] = clockNote{ahead: ahead, seenAt: now}
+}
+
+// ClockAhead reports how far a server's clock is ahead of Kaze's (negative
+// when it is behind), when its newest samples were skipped for that. Such a
+// server has no metrics until its clock is set right.
+func (s *Service) ClockAhead(serverID uuid.UUID) (time.Duration, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	note, hasNote := s.clocks[serverID]
+	if !hasNote || s.now().Sub(note.seenAt) > clockNoteAge {
+		return 0, false
+	}
+
+	return note.ahead, true
+}
+
 // add keeps a sample in memory, passes it to the live viewers and queues it
 // for writing. A sample not newer than the last one is one the agent sent
-// again, and is dropped.
+// again, and one that follows the last too closely is from an agent that
+// sends too much; both are dropped.
 func (s *Service) add(serverID uuid.UUID, sample Sample) {
 	s.mu.Lock()
 
-	recent := s.recent[serverID]
-	if len(recent) > 0 && !sample.At.After(recent[len(recent)-1].At) {
-		s.mu.Unlock()
+	// A sample that is taken means the clock is fine again.
+	delete(s.clocks, serverID)
 
-		return
+	recent := s.recent[serverID]
+	if len(recent) > 0 {
+		gap := sample.At.Sub(recent[len(recent)-1].At)
+		if gap <= 0 || gap < s.minGap {
+			s.mu.Unlock()
+
+			return
+		}
 	}
 
 	recent = append(recent, sample)
@@ -266,6 +331,7 @@ func (s *Service) Forget(serverID uuid.UUID) {
 	defer s.mu.Unlock()
 
 	delete(s.recent, serverID)
+	delete(s.clocks, serverID)
 }
 
 // Run does the background work until ctx is cancelled: it writes queued
@@ -351,7 +417,7 @@ func (s *Service) Flush(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, writeTimeout)
 	defer cancel()
 
-	err := s.write(ctx, batch)
+	err := s.writeWhatCanBeWritten(ctx, batch)
 	if err == nil {
 		return nil
 	}
@@ -366,6 +432,49 @@ func (s *Service) Flush(ctx context.Context) error {
 	s.queueMu.Unlock()
 
 	return err
+}
+
+// writeWhatCanBeWritten stores a batch. When the database refuses the data
+// itself, the batch is halved until the sample at fault is found; that one
+// is dropped and the rest is written. Without this a single sample the
+// database cannot hold would fail every write that includes it, for every
+// server, until it fell out of the queue.
+//
+// Any other failure (the database is away) is returned with nothing
+// dropped, so the caller tries the whole batch again.
+func (s *Service) writeWhatCanBeWritten(ctx context.Context, batch []queued) error {
+	err := s.write(ctx, batch)
+	if err == nil || !isRefusedData(err) {
+		return err
+	}
+
+	if len(batch) == 1 {
+		s.logger.WarnContext(ctx, "dropped a sample the database refuses",
+			slog.String("server_id", batch[0].serverID.String()), slog.Any("error", err))
+
+		return nil
+	}
+
+	half := len(batch) / 2
+
+	if err := s.writeWhatCanBeWritten(ctx, batch[:half]); err != nil {
+		return err
+	}
+
+	return s.writeWhatCanBeWritten(ctx, batch[half:])
+}
+
+// isRefusedData reports whether the database turned the rows themselves
+// down: a value it cannot store or a rule of the table. Trying again
+// cannot help then.
+func isRefusedData(err error) bool {
+	refused, isPostgres := errors.AsType[*pgconn.PgError](err)
+	if !isPostgres {
+		return false
+	}
+
+	// Classes 22 (data exception) and 23 (integrity constraint violation).
+	return strings.HasPrefix(refused.Code, "22") || strings.HasPrefix(refused.Code, "23")
 }
 
 // write stores a batch in one transaction: all of it or none.

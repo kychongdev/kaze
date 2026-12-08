@@ -188,6 +188,19 @@ func startAgent(
 ) (logs *syncBuffer, stop func() error) {
 	t.Helper()
 
+	return startAgentWith(t, kaze, dockerHost, nil, changes...)
+}
+
+// startAgentWith is startAgent with options for the agent.
+func startAgentWith(
+	t *testing.T,
+	kaze *fakeKaze,
+	dockerHost string,
+	opts []Option,
+	changes ...func(*Config),
+) (logs *syncBuffer, stop func() error) {
+	t.Helper()
+
 	logs = &syncBuffer{}
 
 	cfg := Config{ServerURL: kaze.server.URL, ServerID: uuid.New(), Credential: testCredential, DockerHost: dockerHost}
@@ -199,7 +212,7 @@ func startAgent(
 		cfg,
 		testVersion,
 		slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
-		WithBackoff(testMinBackoff, testMaxBackoff),
+		append([]Option{WithBackoff(testMinBackoff, testMaxBackoff)}, opts...)...,
 	)
 	require.NoError(t, err)
 
@@ -383,7 +396,6 @@ func TestAgent_RefusesStreamsItDoesNotServe(t *testing.T) {
 		kind     tunnel.StreamType
 		expected string
 	}{
-		{kind: tunnel.StreamCommand, expected: "does not serve command streams yet"},
 		{kind: tunnel.StreamMetrics, expected: "opens metrics streams itself"},
 		{kind: tunnel.StreamType(77), expected: "does not know this kind of stream"},
 	}

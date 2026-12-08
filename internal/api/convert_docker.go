@@ -2,6 +2,7 @@ package api
 
 import (
 	"math"
+	"time"
 
 	"github.com/kychongdev/kaze/internal/api/openapi"
 	"github.com/kychongdev/kaze/internal/docker"
@@ -26,20 +27,29 @@ func (s *Server) toAPIServer(server fleet.Server) openapi.Server {
 	case hub.StatusOffline, hub.StatusUnknown:
 	}
 
+	// A server whose clock is off sends samples Kaze cannot use. Saying so
+	// here is what keeps "no metrics" from being a riddle.
+	var clockAhead *int
+
+	if ahead, isOff := s.metrics.ClockAhead(server.ID); isOff {
+		clockAhead = new(int(ahead.Round(time.Second).Seconds()))
+	}
+
 	return openapi.Server{
-		Id:            server.ID,
-		GroupId:       server.GroupID,
-		Name:          server.Name,
-		Status:        status,
-		Hostname:      server.Hostname,
-		Os:            server.OS,
-		Arch:          server.Arch,
-		Kernel:        server.Kernel,
-		AgentVersion:  server.AgentVersion,
-		DockerVersion: server.DockerVersion,
-		IsKazeHost:    server.IsKazeHost,
-		LastSeenAt:    server.LastSeenAt,
-		CreatedAt:     server.CreatedAt,
+		ClockAheadSeconds: clockAhead,
+		Id:                server.ID,
+		GroupId:           server.GroupID,
+		Name:              server.Name,
+		Status:            status,
+		Hostname:          server.Hostname,
+		Os:                server.OS,
+		Arch:              server.Arch,
+		Kernel:            server.Kernel,
+		AgentVersion:      server.AgentVersion,
+		DockerVersion:     server.DockerVersion,
+		IsKazeHost:        server.IsKazeHost,
+		LastSeenAt:        server.LastSeenAt,
+		CreatedAt:         server.CreatedAt,
 	}
 }
 

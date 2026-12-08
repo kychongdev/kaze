@@ -274,3 +274,36 @@ func TestAgent_StopsSendingWhenKazeTakesNoMetrics(t *testing.T) {
 	assert.Equal(t, int64(1), opened.Load())
 	assert.False(t, session.IsClosed())
 }
+
+func TestAgent_ReconnectsAtOnceWhileWaitingToRetryMetrics(t *testing.T) {
+	t.Parallel()
+
+	kaze := newFakeKaze(t)
+	logs := runMetricsAgent(t, kaze, &fakeMeasure{start: time.Now().UTC()})
+
+	session := kaze.nextSession()
+
+	// Kaze takes the metrics stream and ends it at once, as it does when a
+	// sample is not one. The agent then waits half a minute before it
+	// opens the stream again.
+	go func() {
+		_ = session.Serve(t.Context(), func(_ context.Context, stream *tunnel.Incoming) {
+			if conn, err := stream.Accept(); err == nil {
+				_ = conn.Close()
+			}
+		})
+	}()
+
+	require.Eventually(t, func() bool {
+		return strings.Contains(logs.String(), "the metrics stream broke")
+	}, waitFor, testSampleInterval)
+
+	// The connection is lost during that wait. The wait must not hold the
+	// agent back from connecting again.
+	lost := time.Now()
+
+	require.NoError(t, session.Close())
+	kaze.nextSession()
+
+	assert.Less(t, time.Since(lost), metricsRetry/3, "the agent waited out its metrics retry before reconnecting")
+}

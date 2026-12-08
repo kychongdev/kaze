@@ -51,8 +51,14 @@ func (s *Service) Maintain(ctx context.Context, now time.Time) error {
 	now = now.UTC()
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 
-	for table := range s.partitioned() {
+	for table, keep := range s.partitioned() {
 		for _, day := range []time.Time{today.AddDate(0, 0, -1), today, today.AddDate(0, 0, 1)} {
+			// A day that is already past its retention would be dropped
+			// again right below, every hour.
+			if isExpired(day, now, keep) {
+				continue
+			}
+
 			if err := s.createPartition(ctx, table, day); err != nil {
 				return err
 			}
@@ -64,6 +70,11 @@ func (s *Service) Maintain(ctx context.Context, now time.Time) error {
 	}
 
 	return s.deleteExpiredHours(ctx, now.Add(-s.retention.Hours))
+}
+
+// isExpired reports whether the whole of a day is past its retention.
+func isExpired(day, now time.Time, keep time.Duration) bool {
+	return !day.AddDate(0, 0, 1).After(now.Add(-keep))
 }
 
 func (s *Service) createPartition(ctx context.Context, table string, day time.Time) error {
@@ -115,7 +126,7 @@ func (s *Service) dropExpiredPartitions(ctx context.Context, now time.Time) erro
 			continue
 		}
 
-		if day.AddDate(0, 0, 1).After(now.Add(-keep)) {
+		if !isExpired(day, now, keep) {
 			continue
 		}
 

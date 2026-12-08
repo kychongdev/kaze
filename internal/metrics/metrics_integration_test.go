@@ -302,3 +302,56 @@ func TestRun_WritesWhatIsQueuedWhenItStops(t *testing.T) {
 
 	assert.Equal(t, 1, f.count(t, "metric_host"))
 }
+
+func TestFlush_DropsOnlyTheSampleTheDatabaseRefuses(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	other := createServer(t, f.pool)
+
+	// A name with a NUL byte cannot be stored. The protocol refuses it
+	// now; this is the second lock on the same door, for whatever else the
+	// database may refuse one day.
+	bad := sampleAt(testNow.Add(-20*time.Second), 10)
+	bad.Disks = []tunnel.DiskSample{{Mount: "/da\x00ta", Used: 1, Total: 2}}
+
+	f.service.add(f.server, sampleAt(testNow.Add(-30*time.Second), 1))
+	f.service.add(f.server, bad)
+	f.service.add(f.server, sampleAt(testNow.Add(-10*time.Second), 3))
+	f.service.add(other, sampleAt(testNow.Add(-5*time.Second), 4))
+
+	require.NoError(t, f.service.Flush(t.Context()))
+
+	assert.Equal(t, 3, f.count(t, "metric_host"), "every sample but the refused one")
+	assert.Equal(t, 3, f.count(t, "metric_disk"))
+
+	f.service.queueMu.Lock()
+	defer f.service.queueMu.Unlock()
+
+	assert.Empty(t, f.service.queue, "the refused sample is not tried again")
+}
+
+func TestMaintain_MakesNoPartitionThatIsAlreadyExpired(t *testing.T) {
+	t.Parallel()
+
+	pool := database.NewPool(t)
+	// Raw samples kept for an hour only: yesterday is long past that.
+	short := Retention{Raw: time.Hour, Minutes: 14 * 24 * time.Hour, Hours: 365 * 24 * time.Hour}
+	service := New(pool, short, slog.New(slog.DiscardHandler), WithClock(func() time.Time { return testNow }))
+
+	count := func(pattern string) int {
+		var partitions int
+
+		require.NoError(t, pool.QueryRow(t.Context(),
+			`SELECT count(*) FROM pg_class WHERE relkind = 'r' AND relname LIKE $1`, pattern).Scan(&partitions))
+
+		return partitions
+	}
+
+	for range 2 {
+		require.NoError(t, service.Maintain(t.Context(), testNow))
+
+		assert.Equal(t, 2, count(`metric\_host\_p%`), "today and tomorrow")
+		assert.Equal(t, 3, count(`metric\_host\_1m\_p%`), "minutes are kept longer: yesterday too")
+	}
+}

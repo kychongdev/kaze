@@ -593,6 +593,47 @@ func TestHub_HandsMetricsStreamsOver(t *testing.T) {
 	assert.True(t, isRefused, "got %v", err)
 }
 
+func TestHub_OneMetricsStreamPerAgent(t *testing.T) {
+	t.Parallel()
+
+	release := make(chan struct{})
+	agents := newHub(t, WithMetrics(func(context.Context, uuid.UUID, net.Conn) error {
+		<-release
+
+		return nil
+	}))
+	serverID := uuid.New()
+
+	agent, _ := connect(t.Context(), t, agents, serverID, nil)
+	awaitStatus(t, agents, serverID, StatusOnline)
+
+	first, err := agent.session.Open(t.Context(), tunnel.StreamMetrics, nil)
+	require.NoError(t, err)
+
+	// security: an agent that was broken into must not be able to make
+	// Kaze serve any number of streams.
+	for range 3 {
+		_, err = agent.session.Open(t.Context(), tunnel.StreamMetrics, nil)
+
+		refused, isRefused := errors.AsType[*tunnel.RefusedError](err)
+		require.True(t, isRefused, "got %v", err)
+		assert.Equal(t, ReasonOneMetricsStream, refused.Reason)
+	}
+
+	// Once the first has ended, the agent may open one again.
+	close(release)
+	require.NoError(t, first.Close())
+
+	require.Eventually(t, func() bool {
+		stream, err := agent.session.Open(t.Context(), tunnel.StreamMetrics, nil)
+		if err != nil {
+			return false
+		}
+
+		return stream.Close() == nil
+	}, waitFor, 5*time.Millisecond)
+}
+
 func TestHub_DockerCallFailsCleanlyWhenTheAgentRefuses(t *testing.T) {
 	t.Parallel()
 

@@ -109,7 +109,7 @@ func writeFrame(w io.Writer, kind FrameKind, payload []byte) error {
 
 	// One write, so a frame is never split by another writer.
 	if _, err := w.Write(message); err != nil {
-		return fmt.Errorf("writing terminal frame: %w", err)
+		return fmt.Errorf("writing frame: %w", err)
 	}
 
 	return nil
@@ -121,33 +121,12 @@ func writeFrame(w io.Writer, kind FrameKind, payload []byte) error {
 // It returns io.EOF when the stream ended between two frames, and an error
 // wrapping errProtocol for a frame that is not part of the protocol.
 func ReadFrame(r io.Reader, buffer []byte) (Frame, error) {
-	var fixed [typeBytes + lengthBytes]byte
-
-	if _, err := io.ReadFull(r, fixed[:]); err != nil {
-		// ReadFull returns io.EOF itself, unwrapped, only when nothing was
-		// read: the stream ended between two frames.
-		if err == io.EOF {
-			return Frame{}, io.EOF
-		}
-
-		return Frame{}, fmt.Errorf("reading terminal frame: %w", err)
+	raw, payload, err := readRawFrame(r, buffer)
+	if err != nil {
+		return Frame{}, err
 	}
 
-	kind := FrameKind(fixed[0])
-
-	length := binary.BigEndian.Uint32(fixed[typeBytes:])
-	if length > maxFramePayload {
-		return Frame{}, fmt.Errorf("%w: terminal frame is too large", errProtocol)
-	}
-
-	if uint32(cap(buffer)) < length { // #nosec G115 -- a capacity is never negative
-		buffer = make([]byte, length)
-	}
-
-	payload := buffer[:length]
-	if _, err := io.ReadFull(r, payload); err != nil {
-		return Frame{}, fmt.Errorf("reading terminal frame: %w", err)
-	}
+	kind := FrameKind(raw)
 
 	switch kind {
 	case FrameData:
@@ -174,6 +153,39 @@ func ReadFrame(r io.Reader, buffer []byte) (Frame, error) {
 
 		return Frame{Kind: FrameExit, Code: int32(binary.BigEndian.Uint32(payload))}, nil // #nosec G115 -- the bits WriteExit sent
 	default:
-		return Frame{}, fmt.Errorf("%w: unknown terminal frame %d", errProtocol, fixed[0])
+		return Frame{}, fmt.Errorf("%w: unknown terminal frame %d", errProtocol, raw)
 	}
+}
+
+// readRawFrame reads one frame of kind, length and payload, the format of
+// terminal and command streams. buffer is used for the payload when it is
+// large enough.
+func readRawFrame(r io.Reader, buffer []byte) (kind byte, payload []byte, err error) {
+	var fixed [typeBytes + lengthBytes]byte
+
+	if _, err := io.ReadFull(r, fixed[:]); err != nil {
+		// ReadFull returns io.EOF itself, unwrapped, only when nothing was
+		// read: the stream ended between two frames.
+		if err == io.EOF {
+			return 0, nil, io.EOF
+		}
+
+		return 0, nil, fmt.Errorf("reading frame: %w", err)
+	}
+
+	length := binary.BigEndian.Uint32(fixed[typeBytes:])
+	if length > maxFramePayload {
+		return 0, nil, fmt.Errorf("%w: frame is too large", errProtocol)
+	}
+
+	if uint32(cap(buffer)) < length { // #nosec G115 -- a capacity is never negative
+		buffer = make([]byte, length)
+	}
+
+	payload = buffer[:length]
+	if _, err := io.ReadFull(r, payload); err != nil {
+		return 0, nil, fmt.Errorf("reading frame: %w", err)
+	}
+
+	return fixed[0], payload, nil
 }

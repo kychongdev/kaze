@@ -82,6 +82,9 @@ type Config struct {
 	// NoTerminal turns the host terminal off on this server. Kaze cannot
 	// change it: only whoever can edit this file can.
 	NoTerminal bool `json:"no_terminal,omitempty"`
+	// ProjectsDir is where the files of Compose projects are written.
+	// Empty means DefaultProjectsDir.
+	ProjectsDir string `json:"projects_dir,omitempty"`
 }
 
 // LoadConfig reads the config file. It returns ErrNotEnrolled when the
@@ -185,7 +188,20 @@ func (c Config) validate() error {
 		return fmt.Errorf("%w: shell_user must be the name of an account on this server", ErrInvalidConfig)
 	}
 
+	if !filepath.IsAbs(c.projectsDir()) {
+		return fmt.Errorf("%w: projects_dir must be an absolute path", ErrInvalidConfig)
+	}
+
 	return nil
+}
+
+// projectsDir returns where the files of Compose projects are written.
+func (c Config) projectsDir() string {
+	if c.ProjectsDir == "" {
+		return DefaultProjectsDir
+	}
+
+	return filepath.Clean(c.ProjectsDir)
 }
 
 // shellUser returns the account the host terminal runs as.

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"math"
 	"net"
@@ -398,7 +399,7 @@ func (a *Agent) sendMetrics(ctx context.Context, session *tunnel.Session) {
 
 			a.logger.WarnContext(ctx, "cannot open the metrics stream", slog.Any("error", err))
 		default:
-			err = a.pushSamples(ctx, stream)
+			err = a.pushSamples(ctx, session, stream)
 			_ = stream.Close()
 
 			if ctx.Err() != nil || session.IsClosed() {
@@ -410,8 +411,14 @@ func (a *Agent) sendMetrics(ctx context.Context, session *tunnel.Session) {
 
 		timer := time.NewTimer(metricsRetry)
 
+		// The session ending must end the wait too: the agent connects
+		// again only after this function has returned.
 		select {
 		case <-ctx.Done():
+			timer.Stop()
+
+			return
+		case <-session.Done():
 			timer.Stop()
 
 			return
@@ -420,13 +427,34 @@ func (a *Agent) sendMetrics(ctx context.Context, session *tunnel.Session) {
 	}
 }
 
+// errStreamEnded is why pushSamples returns when Kaze closed the stream.
+var errStreamEnded = errors.New("kaze ended the metrics stream")
+
 // pushSamples writes what the buffer holds to the stream, and every sample
-// added later, until a write fails or ctx ends.
-func (a *Agent) pushSamples(ctx context.Context, stream net.Conn) error {
+// added later, until a write fails, the session closes or ctx ends.
+func (a *Agent) pushSamples(ctx context.Context, session *tunnel.Session, stream net.Conn) error {
 	stop := context.AfterFunc(ctx, func() { _ = stream.Close() })
 	defer stop()
 
+	// Kaze sends nothing on this stream, so the only thing a read can
+	// bring is its end. Without it the agent would not notice that Kaze
+	// ended the stream: writing to a stream the other side has closed
+	// still works, and every later sample would go nowhere.
+	ended := make(chan struct{})
+
+	go func() {
+		defer close(ended)
+
+		_, _ = io.Copy(io.Discard, stream)
+	}()
+
 	for {
+		select {
+		case <-ended:
+			return errStreamEnded
+		default:
+		}
+
 		for _, sample := range a.samples.pending() {
 			if err := tunnel.WriteSample(stream, &sample); err != nil {
 				return err
@@ -438,6 +466,10 @@ func (a *Agent) pushSamples(ctx context.Context, stream net.Conn) error {
 		select {
 		case <-ctx.Done():
 			return fmt.Errorf("sending metrics: %w", context.Cause(ctx))
+		case <-session.Done():
+			return fmt.Errorf("sending metrics: %w", tunnel.ErrClosed)
+		case <-ended:
+			return errStreamEnded
 		case <-a.samples.ready:
 		}
 	}
