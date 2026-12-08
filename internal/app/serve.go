@@ -14,6 +14,7 @@ import (
 	"github.com/kychongdev/kaze/internal/api"
 	"github.com/kychongdev/kaze/internal/docker"
 	"github.com/kychongdev/kaze/internal/hub"
+	"github.com/kychongdev/kaze/internal/metrics"
 	"github.com/kychongdev/kaze/internal/preview"
 	"github.com/kychongdev/kaze/internal/store"
 	"github.com/kychongdev/kaze/internal/terminal"
@@ -44,7 +45,13 @@ func (a *App) Serve(ctx context.Context) error {
 		return err
 	}
 
-	agents, closeLocal, err := a.newHub(ctx)
+	hostMetrics := metrics.New(a.pool, metrics.Retention(a.cfg.Metrics), a.logger)
+
+	if err := hostMetrics.Maintain(ctx, time.Now()); err != nil {
+		return fmt.Errorf("preparing metrics tables: %w", err)
+	}
+
+	agents, closeLocal, err := a.newHub(ctx, hub.WithMetrics(hostMetrics.Ingest))
 	if err != nil {
 		return err
 	}
@@ -84,6 +91,7 @@ func (a *App) Serve(ctx context.Context) error {
 			Hub:      agents,
 			Terminal: shells,
 			Previews: previews,
+			Metrics:  hostMetrics,
 			UI:       a.dashboard(ctx),
 			Logger:   a.logger,
 		},
@@ -114,7 +122,7 @@ func (a *App) Serve(ctx context.Context) error {
 		ErrorLog:          slog.NewLogLogger(a.logger.Handler(), slog.LevelWarn),
 	}
 
-	return a.run(ctx, server, listener, agents)
+	return a.run(ctx, server, listener, agents, hostMetrics)
 }
 
 // dashboard returns the files of the dashboard that was built into this
@@ -155,15 +163,23 @@ func (a *App) prepare(ctx context.Context) error {
 }
 
 // run serves until ctx is cancelled or the server fails, then shuts down.
-func (a *App) run(ctx context.Context, server *http.Server, listener net.Listener, agents *hub.Hub) error {
+func (a *App) run(
+	ctx context.Context,
+	server *http.Server,
+	listener net.Listener,
+	agents *hub.Hub,
+	hostMetrics *metrics.Service,
+) error {
 	// background is cancelled when run returns, whatever the reason, so the
-	// audit maintenance loop never outlives the server.
+	// maintenance loops never outlive the server. It ends after the agents
+	// are gone, so the metrics service writes their last samples.
 	background, stopBackground := context.WithCancel(ctx)
 	defer stopBackground()
 
 	var workers sync.WaitGroup
 
 	workers.Go(func() { a.audit.Run(background) })
+	workers.Go(func() { hostMetrics.Run(background) })
 
 	serveErr := make(chan error, 1)
 

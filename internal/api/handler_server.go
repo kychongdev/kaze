@@ -80,6 +80,7 @@ func (s *Server) DeleteServer(
 
 	// The credential is gone with the server, so its agent must go too.
 	s.hub.Disconnect(server.ID)
+	s.metrics.Forget(server.ID)
 
 	return openapi.DeleteServer204Response{}, nil
 }

@@ -31,6 +31,7 @@ tags:
   - name: networks
   - name: registries
   - name: agents
+  - name: metrics
 
 paths:
   /auth/login:
@@ -542,6 +543,26 @@ paths:
                 type: array
                 items:
                   $ref: "#/components/schemas/AuditEntry"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /metrics/overview:
+    get:
+      tags: [metrics]
+      operationId: getMetricsOverview
+      summary: The newest sample of every server where the current user holds `metrics.view`.
+      description: |
+        Servers without a sample from the last 10 minutes are left out:
+        offline servers, servers whose agent is too old to send samples,
+        and the development server, which has no agent.
+      x-kaze-access: permission:metrics.view
+      responses:
+        "200":
+          description: The newest samples.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MetricsOverview"
         default:
           $ref: "#/components/responses/Problem"
 
@@ -1324,6 +1345,60 @@ paths:
       responses:
         "101":
           description: Switching to the WebSocket protocol.
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /servers/{id}/metrics:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [metrics]
+      operationId: getServerMetrics
+      summary: The server's CPU, memory, disk and network use over a time range.
+      description: |
+        The range is `from` up to `to`, at most 400 days; without them it is
+        the last hour. Kaze picks the resolution from the range: every
+        5-second sample for up to 2 hours of the last day, the average and
+        maximum of each minute for up to 3 days of the last two weeks, and
+        of each hour beyond that. `resolution` in the answer says which.
+      x-kaze-access: permission:metrics.view
+      parameters:
+        - name: from
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          schema:
+            type: string
+            format: date-time
+      responses:
+        "200":
+          description: The metrics, oldest first.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MetricsHistory"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /servers/{id}/metrics/live:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [metrics]
+      operationId: streamServerMetrics
+      summary: The server's samples as they arrive, every 5 seconds (server-sent events).
+      description: |
+        Each `sample` message carries a `MetricsSample`. The stream starts
+        with the samples of the last 10 minutes that Kaze holds, oldest
+        first, then sends each new one. It stays open while the server is
+        offline; samples come again when its agent is back.
+      x-kaze-access: permission:metrics.view
+      responses:
+        "200":
+          $ref: "#/components/responses/EventStream"
         default:
           $ref: "#/components/responses/Problem"
 
@@ -2719,6 +2794,220 @@ components:
           type: integer
           format: int64
         processes:
+          type: integer
+          format: int64
+
+    MetricsSample:
+      type: object
+      description: What an agent measured on its server at one moment.
+      required: [at, cpu_percent, load1, load5, load15, mem_used, mem_total, swap_used, swap_total, disks, nets]
+      properties:
+        at:
+          type: string
+          format: date-time
+        cpu_percent:
+          type: number
+          description: The share of all CPUs that was busy; 100 means every core.
+        load1:
+          type: number
+        load5:
+          type: number
+        load15:
+          type: number
+        mem_used:
+          type: integer
+          format: int64
+          description: Bytes held by programs. Caches the kernel can give back do not count.
+        mem_total:
+          type: integer
+          format: int64
+        swap_used:
+          type: integer
+          format: int64
+        swap_total:
+          type: integer
+          format: int64
+        disks:
+          type: array
+          items:
+            $ref: "#/components/schemas/DiskUse"
+        nets:
+          type: array
+          items:
+            $ref: "#/components/schemas/NetRate"
+
+    DiskUse:
+      type: object
+      required: [mount, used, total]
+      properties:
+        mount:
+          type: string
+        used:
+          type: integer
+          format: int64
+        total:
+          type: integer
+          format: int64
+
+    NetRate:
+      type: object
+      description: Bytes per second since the sample before.
+      required: [iface, rx_bps, tx_bps]
+      properties:
+        iface:
+          type: string
+        rx_bps:
+          type: integer
+          format: int64
+        tx_bps:
+          type: integer
+          format: int64
+
+    MetricsOverview:
+      type: object
+      required: [servers]
+      properties:
+        servers:
+          type: array
+          items:
+            $ref: "#/components/schemas/ServerSample"
+
+    ServerSample:
+      type: object
+      required: [server_id, sample]
+      properties:
+        server_id:
+          type: string
+          format: uuid
+        sample:
+          $ref: "#/components/schemas/MetricsSample"
+
+    MetricsHistory:
+      type: object
+      description: |
+        A server's metrics over a time range. A point's `at` is the time of
+        the sample, or the start of its minute or hour. Plain values are
+        averages over the point's period and `_max` values the largest one;
+        for raw samples they are the same.
+      required: [resolution, from, to, host, disks, nets]
+      properties:
+        resolution:
+          type: string
+          enum: [raw, minute, hour]
+        from:
+          type: string
+          format: date-time
+        to:
+          type: string
+          format: date-time
+        host:
+          type: array
+          items:
+            $ref: "#/components/schemas/HostPoint"
+        disks:
+          type: array
+          items:
+            $ref: "#/components/schemas/DiskSeries"
+        nets:
+          type: array
+          items:
+            $ref: "#/components/schemas/NetSeries"
+
+    DiskSeries:
+      type: object
+      required: [mount, points]
+      properties:
+        mount:
+          type: string
+        points:
+          type: array
+          items:
+            $ref: "#/components/schemas/DiskPoint"
+
+    NetSeries:
+      type: object
+      required: [iface, points]
+      properties:
+        iface:
+          type: string
+        points:
+          type: array
+          items:
+            $ref: "#/components/schemas/NetPoint"
+
+    HostPoint:
+      type: object
+      required:
+        [at, cpu_percent, cpu_percent_max, load1, load1_max, load5, load15, mem_used, mem_used_max, mem_total, swap_used, swap_used_max, swap_total]
+      properties:
+        at:
+          type: string
+          format: date-time
+        cpu_percent:
+          type: number
+        cpu_percent_max:
+          type: number
+        load1:
+          type: number
+        load1_max:
+          type: number
+        load5:
+          type: number
+        load15:
+          type: number
+        mem_used:
+          type: integer
+          format: int64
+        mem_used_max:
+          type: integer
+          format: int64
+        mem_total:
+          type: integer
+          format: int64
+        swap_used:
+          type: integer
+          format: int64
+        swap_used_max:
+          type: integer
+          format: int64
+        swap_total:
+          type: integer
+          format: int64
+
+    DiskPoint:
+      type: object
+      required: [at, used, used_max, total]
+      properties:
+        at:
+          type: string
+          format: date-time
+        used:
+          type: integer
+          format: int64
+        used_max:
+          type: integer
+          format: int64
+        total:
+          type: integer
+          format: int64
+
+    NetPoint:
+      type: object
+      required: [at, rx_bps, rx_bps_max, tx_bps, tx_bps_max]
+      properties:
+        at:
+          type: string
+          format: date-time
+        rx_bps:
+          type: integer
+          format: int64
+        rx_bps_max:
+          type: integer
+          format: int64
+        tx_bps:
+          type: integer
+          format: int64
+        tx_bps_max:
           type: integer
           format: int64
 

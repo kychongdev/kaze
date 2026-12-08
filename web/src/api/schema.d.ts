@@ -289,6 +289,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/metrics/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The newest sample of every server where the current user holds `metrics.view`.
+         * @description Servers without a sample from the last 10 minutes are left out:
+         *     offline servers, servers whose agent is too old to send samples,
+         *     and the development server, which has no agent.
+         */
+        get: operations["getMetricsOverview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/previews": {
         parameters: {
             query?: never;
@@ -957,6 +979,57 @@ export interface paths {
          *     typed and shown is not.
          */
         get: operations["openTerminal"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/servers/{id}/metrics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The server's CPU, memory, disk and network use over a time range.
+         * @description The range is `from` up to `to`, at most 400 days; without them it is
+         *     the last hour. Kaze picks the resolution from the range: every
+         *     5-second sample for up to 2 hours of the last day, the average and
+         *     maximum of each minute for up to 3 days of the last two weeks, and
+         *     of each hour beyond that. `resolution` in the answer says which.
+         */
+        get: operations["getServerMetrics"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/servers/{id}/metrics/live": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The server's samples as they arrive, every 5 seconds (server-sent events).
+         * @description Each `sample` message carries a `MetricsSample`. The stream starts
+         *     with the samples of the last 10 minutes that Kaze holds, oldest
+         *     first, then sends each new one. It stays open while the server is
+         *     offline; samples come again when its agent is back.
+         */
+        get: operations["streamServerMetrics"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1702,6 +1775,121 @@ export interface components {
             block_write: number;
             /** Format: int64 */
             processes: number;
+        };
+        /** @description What an agent measured on its server at one moment. */
+        MetricsSample: {
+            /** Format: date-time */
+            at: string;
+            /** @description The share of all CPUs that was busy; 100 means every core. */
+            cpu_percent: number;
+            load1: number;
+            load5: number;
+            load15: number;
+            /**
+             * Format: int64
+             * @description Bytes held by programs. Caches the kernel can give back do not count.
+             */
+            mem_used: number;
+            /** Format: int64 */
+            mem_total: number;
+            /** Format: int64 */
+            swap_used: number;
+            /** Format: int64 */
+            swap_total: number;
+            disks: components["schemas"]["DiskUse"][];
+            nets: components["schemas"]["NetRate"][];
+        };
+        DiskUse: {
+            mount: string;
+            /** Format: int64 */
+            used: number;
+            /** Format: int64 */
+            total: number;
+        };
+        /** @description Bytes per second since the sample before. */
+        NetRate: {
+            iface: string;
+            /** Format: int64 */
+            rx_bps: number;
+            /** Format: int64 */
+            tx_bps: number;
+        };
+        MetricsOverview: {
+            servers: components["schemas"]["ServerSample"][];
+        };
+        ServerSample: {
+            /** Format: uuid */
+            server_id: string;
+            sample: components["schemas"]["MetricsSample"];
+        };
+        /**
+         * @description A server's metrics over a time range. A point's `at` is the time of
+         *     the sample, or the start of its minute or hour. Plain values are
+         *     averages over the point's period and `_max` values the largest one;
+         *     for raw samples they are the same.
+         */
+        MetricsHistory: {
+            /** @enum {string} */
+            resolution: "raw" | "minute" | "hour";
+            /** Format: date-time */
+            from: string;
+            /** Format: date-time */
+            to: string;
+            host: components["schemas"]["HostPoint"][];
+            disks: components["schemas"]["DiskSeries"][];
+            nets: components["schemas"]["NetSeries"][];
+        };
+        DiskSeries: {
+            mount: string;
+            points: components["schemas"]["DiskPoint"][];
+        };
+        NetSeries: {
+            iface: string;
+            points: components["schemas"]["NetPoint"][];
+        };
+        HostPoint: {
+            /** Format: date-time */
+            at: string;
+            cpu_percent: number;
+            cpu_percent_max: number;
+            load1: number;
+            load1_max: number;
+            load5: number;
+            load15: number;
+            /** Format: int64 */
+            mem_used: number;
+            /** Format: int64 */
+            mem_used_max: number;
+            /** Format: int64 */
+            mem_total: number;
+            /** Format: int64 */
+            swap_used: number;
+            /** Format: int64 */
+            swap_used_max: number;
+            /** Format: int64 */
+            swap_total: number;
+        };
+        DiskPoint: {
+            /** Format: date-time */
+            at: string;
+            /** Format: int64 */
+            used: number;
+            /** Format: int64 */
+            used_max: number;
+            /** Format: int64 */
+            total: number;
+        };
+        NetPoint: {
+            /** Format: date-time */
+            at: string;
+            /** Format: int64 */
+            rx_bps: number;
+            /** Format: int64 */
+            rx_bps_max: number;
+            /** Format: int64 */
+            tx_bps: number;
+            /** Format: int64 */
+            tx_bps_max: number;
         };
         DockerEvent: {
             /** Format: date-time */
@@ -2533,6 +2721,27 @@ export interface operations {
             default: components["responses"]["Problem"];
         };
     };
+    getMetricsOverview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The newest samples. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MetricsOverview"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
     listPreviews: {
         parameters: {
             query?: never;
@@ -3328,6 +3537,47 @@ export interface operations {
                 };
                 content?: never;
             };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getServerMetrics: {
+        parameters: {
+            query?: {
+                from?: string;
+                to?: string;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The metrics, oldest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MetricsHistory"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    streamServerMetrics: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["EventStream"];
             default: components["responses"]["Problem"];
         };
     };

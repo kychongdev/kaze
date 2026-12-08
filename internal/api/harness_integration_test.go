@@ -36,6 +36,7 @@ import (
 	"github.com/kychongdev/kaze/internal/fleet"
 	"github.com/kychongdev/kaze/internal/hub"
 	"github.com/kychongdev/kaze/internal/identity"
+	"github.com/kychongdev/kaze/internal/metrics"
 	"github.com/kychongdev/kaze/internal/preview"
 	"github.com/kychongdev/kaze/internal/secret"
 	"github.com/kychongdev/kaze/internal/terminal"
@@ -157,6 +158,7 @@ type harness struct {
 	fleet     *fleet.Service
 	docker    *docker.Service
 	hub       *hub.Hub
+	metrics   *metrics.Service
 	logger    *slog.Logger
 	publicURL *url.URL
 	baseURL   string
@@ -230,7 +232,13 @@ func newHarness(t *testing.T, options ...harnessOption) *harness {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, rawDocker.Close()) })
 
-	agents := hub.New(logger)
+	// The metrics service runs on the real clock, like the agents that send
+	// it samples. Its background work does not run: tests write and roll
+	// up when they need to.
+	hostMetrics := metrics.New(pool, metrics.Retention{Raw: 24 * time.Hour, Minutes: 14 * 24 * time.Hour, Hours: 365 * 24 * time.Hour}, logger)
+	require.NoError(t, hostMetrics.Maintain(t.Context(), time.Now()))
+
+	agents := hub.New(logger, hub.WithMetrics(hostMetrics.Ingest))
 	dockerService := docker.New(agents)
 
 	previewDomain, err := url.Parse(testPreviewDomain)
@@ -251,6 +259,7 @@ func newHarness(t *testing.T, options ...harnessOption) *harness {
 			Hub:      agents,
 			Terminal: terminal.New(pool, agents),
 			Previews: previews,
+			Metrics:  hostMetrics,
 			Logger:   logger,
 		},
 		WithClock(clock.Now),
@@ -292,6 +301,7 @@ func newHarness(t *testing.T, options ...harnessOption) *harness {
 		fleet:     fleetService,
 		docker:    dockerService,
 		hub:       agents,
+		metrics:   hostMetrics,
 		logger:    logger,
 		publicURL: publicURL,
 		baseURL:   httpServer.URL,
@@ -319,6 +329,9 @@ const testPreviewDomain = "http://preview.test"
 const (
 	agentMinBackoff = 20 * time.Millisecond
 	agentMaxBackoff = 200 * time.Millisecond
+	// agentSampleInterval makes test agents measure their machine often,
+	// so a test does not wait 5 seconds for a sample.
+	agentSampleInterval = 200 * time.Millisecond
 )
 
 // enrollServer adds a server to the harness's group and returns the config
@@ -379,7 +392,10 @@ func (h *harness) enrollWith(token string, force bool) agent.Config {
 func (h *harness) startAgent(cfg agent.Config) (stop func()) {
 	h.t.Helper()
 
-	runner, err := agent.New(cfg, "test", h.logger, agent.WithBackoff(agentMinBackoff, agentMaxBackoff))
+	runner, err := agent.New(cfg, "test", h.logger,
+		agent.WithBackoff(agentMinBackoff, agentMaxBackoff),
+		agent.WithSampleInterval(agentSampleInterval),
+	)
 	require.NoError(h.t, err)
 
 	// The agent outlives the test's own context, which ends before the

@@ -25,10 +25,10 @@ const (
 // Servers are reached through their agents. With KAZE_DEV_DOCKER_HOST set,
 // the daemon at that address is reached directly as well, as a server named
 // "local", which is created when it does not exist.
-func (a *App) newHub(ctx context.Context) (agents *hub.Hub, closeLocal func(), err error) {
+func (a *App) newHub(ctx context.Context, opts ...hub.Option) (agents *hub.Hub, closeLocal func(), err error) {
 	host := a.cfg.DevDockerHost
 	if host == "" {
-		return hub.New(a.logger), func() {}, nil
+		return hub.New(a.logger, opts...), func() {}, nil
 	}
 
 	server, err := a.ensureDevServer(ctx)
@@ -57,7 +57,7 @@ func (a *App) newHub(ctx context.Context) (agents *hub.Hub, closeLocal func(), e
 		}
 	}
 
-	return hub.New(a.logger, hub.WithLocal(server.ID, direct)), closeLocal, nil
+	return hub.New(a.logger, append(opts, hub.WithLocal(server.ID, direct))...), closeLocal, nil
 }
 
 // ensureDevServer returns the server that stands for the local Docker

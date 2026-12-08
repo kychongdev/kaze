@@ -34,6 +34,7 @@ import (
 	"github.com/kychongdev/kaze/internal/fleet"
 	"github.com/kychongdev/kaze/internal/hub"
 	"github.com/kychongdev/kaze/internal/identity"
+	"github.com/kychongdev/kaze/internal/metrics"
 	"github.com/kychongdev/kaze/internal/preview"
 	"github.com/kychongdev/kaze/internal/terminal"
 )
@@ -103,6 +104,8 @@ type Deps struct {
 	Hub *hub.Hub
 	// Terminal opens host terminals and records terminal sessions.
 	Terminal *terminal.Service
+	// Metrics holds the host metrics of the servers.
+	Metrics *metrics.Service
 	// Previews stores the open previews. Their traffic does not come
 	// through this package: see preview.Service.ServeHTTP.
 	Previews *preview.Service
@@ -138,6 +141,7 @@ type Server struct {
 	hub      *hub.Hub
 	terminal *terminal.Service
 	previews *preview.Service
+	metrics  *metrics.Service
 	// terminalIdle closes a terminal that got no input for this long.
 	terminalIdle time.Duration
 	ui           fs.FS
@@ -189,6 +193,7 @@ func New(ctx context.Context, cfg Config, deps Deps, opts ...Option) (*Server, e
 		hub:            deps.Hub,
 		terminal:       deps.Terminal,
 		previews:       deps.Previews,
+		metrics:        deps.Metrics,
 		terminalIdle:   cmp.Or(cfg.TerminalIdle, defaultTerminalIdle),
 		ui:             deps.UI,
 		logger:         deps.Logger,

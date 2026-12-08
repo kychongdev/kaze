@@ -56,6 +56,11 @@ func (r streamResponse) VisitStreamContainerStatsResponse(w http.ResponseWriter)
 	return r.serve(w)
 }
 
+// VisitStreamServerMetricsResponse implements the generated response type.
+func (r streamResponse) VisitStreamServerMetricsResponse(w http.ResponseWriter) error {
+	return r.serve(w)
+}
+
 // VisitPullImageResponse implements the generated response type.
 func (r streamResponse) VisitPullImageResponse(w http.ResponseWriter) error {
 	return r.serve(w)
