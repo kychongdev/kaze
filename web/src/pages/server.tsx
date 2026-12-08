@@ -1,6 +1,7 @@
 import { useState } from "react"
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
+import { RiTerminalBoxLine } from "@remixicon/react"
 
 import { can, isStatus, type Container, type Server } from "@/api/client"
 import { containersQuery, meQuery, serverQuery } from "@/api/queries"
@@ -16,7 +17,7 @@ import {
   BreadcrumbPage,
   BreadcrumbSeparator,
 } from "@/components/ui/breadcrumb"
-import { Button } from "@/components/ui/button"
+import { Button, buttonVariants } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import {
   Empty,
@@ -41,6 +42,7 @@ import { usePageTitle } from "@/lib/use-page-title"
 
 /** One server: what it is, and the containers on it. */
 export function ServerPage({ serverId }: { serverId: string }) {
+  const { data: me } = useSuspenseQuery(meQuery)
   const server = useQuery(serverQuery(serverId))
 
   usePageTitle(server.data?.name ?? "Server")
@@ -91,7 +93,23 @@ export function ServerPage({ serverId }: { serverId: string }) {
       <PageHeader
         title={server.data.name}
         description={facts.length > 0 ? facts.join(" · ") : undefined}
-        actions={<ServerStatus status={server.data.status} />}
+        actions={
+          <>
+            <ServerStatus status={server.data.status} />
+            {server.data.status === "online" &&
+            can(me, "terminal.open", server.data.group_id) ? (
+              // It goes to a page, so it is a link that looks like a button.
+              <Link
+                to="/servers/$serverId/terminal"
+                params={{ serverId }}
+                className={buttonVariants({ variant: "outline" })}
+              >
+                <RiTerminalBoxLine data-icon="inline-start" />
+                Terminal
+              </Link>
+            ) : null}
+          </>
+        }
       />
       {server.data.status === "online" ? (
         <Containers server={server.data} />

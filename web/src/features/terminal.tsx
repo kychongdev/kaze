@@ -23,6 +23,18 @@ const THEME = {
   selectionBackground: "#3a4a1f",
 }
 
+/** What differs between a shell in a container and one on a server. */
+type Target = {
+  /** The API path of the WebSocket, without the size. */
+  path: string
+  /** What the terminal is called for screen readers. */
+  label: string
+  /** The line shown while the shell is open. */
+  connected: string
+  /** Why it most likely could not be opened. The browser is not told. */
+  unopened: string
+}
+
 /**
  * A shell inside a container. Keystrokes and output travel over one
  * WebSocket as raw bytes; the terminal's size is sent whenever it changes.
@@ -34,28 +46,57 @@ export function ContainerTerminal({
   serverId: string
   containerId: string
 }) {
+  return (
+    <Reopenable
+      target={{
+        path:
+          `/servers/${encodeURIComponent(serverId)}/docker/containers/` +
+          `${encodeURIComponent(containerId)}/exec`,
+        label: "Container terminal",
+        connected: "Connected to /bin/sh. Type exit to close the shell.",
+        unopened:
+          "The terminal could not be opened. The container may have stopped, or you may not be allowed to open one here.",
+      }}
+    />
+  )
+}
+
+/** A shell on the server itself, started by its agent. */
+export function HostTerminal({ serverId }: { serverId: string }) {
+  return (
+    <Reopenable
+      target={{
+        path: `/servers/${encodeURIComponent(serverId)}/terminal`,
+        label: "Server terminal",
+        connected: "Connected. Type exit to close the shell.",
+        unopened:
+          "The terminal could not be opened. The server may be offline, its agent may have the terminal turned off or be too old, or you may not be allowed to open one here.",
+      }}
+    />
+  )
+}
+
+function Reopenable({ target }: { target: Target }) {
   const [attempt, setAttempt] = useState(0)
 
   // A new attempt starts from a clean terminal, which a key does without an effect.
   return (
     <TerminalSession
       key={attempt}
-      serverId={serverId}
-      containerId={containerId}
+      target={target}
       onReconnect={() => setAttempt((count) => count + 1)}
     />
   )
 }
 
 function TerminalSession({
-  serverId,
-  containerId,
+  target,
   onReconnect,
 }: {
-  serverId: string
-  containerId: string
+  target: Target
   onReconnect: () => void
 }) {
+  const { path, unopened } = target
   const host = useRef<HTMLDivElement>(null)
   const [status, setStatus] = useState<Status>({ kind: "connecting" })
 
@@ -82,15 +123,16 @@ function TerminalSession({
 
     const scheme = window.location.protocol === "https:" ? "wss" : "ws"
     const socket = new WebSocket(
-      `${scheme}://${window.location.host}${API_BASE}` +
-        `/servers/${encodeURIComponent(serverId)}/docker/containers/` +
-        `${encodeURIComponent(containerId)}/exec?cols=${terminal.cols}&rows=${terminal.rows}`
+      `${scheme}://${window.location.host}${API_BASE}${path}` +
+        `?cols=${terminal.cols}&rows=${terminal.rows}`
     )
 
     socket.binaryType = "arraybuffer"
 
     const encoder = new TextEncoder()
-    let hasExited = false
+    // Set when the server said why it is closing, so the close that
+    // follows is not reported as a lost connection.
+    let hasEnded = false
     let wasOpen = false
 
     socket.onopen = () => {
@@ -109,21 +151,26 @@ function TerminalSession({
       // Text messages are about the session itself, not output.
       const message = JSON.parse(event.data) as { type?: string; code?: number }
       if (message.type === "exit") {
-        hasExited = true
+        hasEnded = true
         setStatus({ kind: "exited", code: message.code ?? 0 })
+      } else if (message.type === "idle") {
+        hasEnded = true
+        setStatus({
+          kind: "closed",
+          reason:
+            "Closed because nothing was typed for a long time. An open shell that nobody watches is a risk.",
+        })
       }
     }
 
     socket.onclose = () => {
-      if (hasExited) {
+      if (hasEnded) {
         return
       }
 
       setStatus({
         kind: "closed",
-        reason: wasOpen
-          ? "The connection was lost."
-          : "The terminal could not be opened. The container may have stopped, or you may not be allowed to open one here.",
+        reason: wasOpen ? "The connection was lost." : unopened,
       })
     }
 
@@ -150,7 +197,7 @@ function TerminalSession({
       socket.close()
       terminal.dispose()
     }
-  }, [serverId, containerId])
+  }, [path, unopened])
 
   const isOver = status.kind === "exited" || status.kind === "closed"
 
@@ -166,7 +213,7 @@ function TerminalSession({
               <Spinner /> Opening a shell
             </>
           ) : status.kind === "open" ? (
-            "Connected to /bin/sh. Type exit to close the shell."
+            target.connected
           ) : status.kind === "exited" ? (
             `The shell ended with exit code ${status.code}.`
           ) : (
@@ -184,7 +231,7 @@ function TerminalSession({
         className="terminal-frame h-[60svh] min-h-64 overflow-hidden p-2"
         style={{ backgroundColor: THEME.background }}
       >
-        <div ref={host} className="size-full" aria-label="Container terminal" />
+        <div ref={host} className="size-full" aria-label={target.label} />
       </div>
     </div>
   )

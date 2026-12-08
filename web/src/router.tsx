@@ -29,6 +29,7 @@ import { LoginPage } from "@/pages/login"
 import { RolePage } from "@/pages/role"
 import { RolesPage } from "@/pages/roles"
 import { ServerPage } from "@/pages/server"
+import { ServerTerminalPage } from "@/pages/server-terminal"
 import { ServersPage } from "@/pages/servers"
 import { UserPage } from "@/pages/user"
 import { UsersPage } from "@/pages/users"
@@ -166,6 +167,16 @@ const serverRoute = createRoute({
   },
 })
 
+const serverTerminalRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/servers/$serverId/terminal",
+  component: function ServerTerminalRoute() {
+    const { serverId } = serverTerminalRoute.useParams()
+
+    return <ServerTerminalPage key={serverId} serverId={serverId} />
+  },
+})
+
 const containerRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/servers/$serverId/containers/$containerId",
@@ -293,6 +304,7 @@ const routeTree = rootRoute.addChildren([
     indexRoute,
     serversRoute,
     serverRoute,
+    serverTerminalRoute,
     containerRoute,
     auditRoute,
     groupsRoute,
