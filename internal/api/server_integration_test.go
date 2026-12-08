@@ -621,3 +621,30 @@ func TestServer_LoginGuard(t *testing.T) {
 
 	visitor.post("/auth/login", loginBody(root.email, root.password)).expect(http.StatusOK)
 }
+
+// The test API is built without the dashboard. Addresses that are not the
+// API must say so, through the same middleware as everything else.
+func TestServer_NoDashboardInThisBuild(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness(t)
+	visitor := h.newClient()
+
+	for _, target := range []string{"/", "/servers", "/setup/some-token"} {
+		reply := visitor.send(http.MethodGet, h.baseURL+target, nil, nil)
+
+		require.Equal(t, http.StatusNotFound, reply.status, target)
+		assert.Contains(t, string(reply.body), "no dashboard", target)
+		assert.Equal(t, "DENY", reply.header.Get("X-Frame-Options"), target)
+		assert.Equal(t, "nosniff", reply.header.Get("X-Content-Type-Options"), target)
+	}
+
+	// A mistyped API address is still answered as the API answers.
+	reply := visitor.send(http.MethodGet, h.baseURL+"/api/v2/servers", nil, nil)
+	require.Equal(t, http.StatusNotFound, reply.status)
+	assert.Equal(t, "application/problem+json", reply.header.Get("Content-Type"))
+
+	// Nothing but reading is possible outside the API.
+	reply = visitor.send(http.MethodPost, h.baseURL+"/servers", nil, nil)
+	assert.Equal(t, http.StatusMethodNotAllowed, reply.status)
+}

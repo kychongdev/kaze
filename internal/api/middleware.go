@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/netip"
@@ -64,11 +65,22 @@ func (s *Server) trackRequest(next http.Handler) http.Handler {
 		}
 
 		route := unmatchedRoute
-		if state.op != nil {
+
+		switch {
+		case state.op != nil:
 			route = state.op.route
+		case state.label != "":
+			route = state.label
 		}
 
-		s.logger.InfoContext(ctx, "request",
+		// One page of the dashboard is a dozen file requests. They are
+		// only worth a log line when something is being looked into.
+		level := slog.LevelInfo
+		if route == routeDashboard && wrapped.Status() < http.StatusBadRequest {
+			level = slog.LevelDebug
+		}
+
+		s.logger.Log(ctx, level, "request",
 			"method", r.Method,
 			"route", route,
 			"status", wrapped.Status(),

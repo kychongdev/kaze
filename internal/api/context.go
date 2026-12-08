@@ -41,6 +41,9 @@ type requestState struct {
 	// request is the request as the handler sees it. Only the WebSocket
 	// endpoints need it, to take over the connection.
 	request *http.Request
+	// label names a request that is for no operation of the API, in the
+	// request log.
+	label string
 }
 
 func withRequestState(ctx context.Context, state *requestState) context.Context {

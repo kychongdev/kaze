@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"github.com/kychongdev/kaze/internal/docker"
 	"github.com/kychongdev/kaze/internal/hub"
 	"github.com/kychongdev/kaze/internal/store"
+	"github.com/kychongdev/kaze/web"
 )
 
 // HTTP server limits. Every one is set: a server without them can be tied
@@ -62,6 +64,7 @@ func (a *App) Serve(ctx context.Context) error {
 			Fleet:    a.fleet,
 			Docker:   docker.New(agents),
 			Hub:      agents,
+			UI:       a.dashboard(ctx),
 			Logger:   a.logger,
 		},
 	)
@@ -88,6 +91,20 @@ func (a *App) Serve(ctx context.Context) error {
 	}
 
 	return a.run(ctx, server, listener, agents)
+}
+
+// dashboard returns the files of the dashboard that was built into this
+// binary. A binary without one still serves the API, and says so, because
+// "nothing shows up" is otherwise hard to explain.
+func (a *App) dashboard(ctx context.Context) fs.FS {
+	files, hasUI := web.Dist()
+	if !hasUI {
+		a.logger.WarnContext(ctx, "this build has no dashboard: only the API is served")
+
+		return nil
+	}
+
+	return files
 }
 
 // prepare gets the database ready for a server: schema, starter roles and

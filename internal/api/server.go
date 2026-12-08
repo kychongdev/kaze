@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/netip"
@@ -90,7 +91,10 @@ type Deps struct {
 	Docker *docker.Service
 	// Hub holds the tunnels of the connected agents. Docker must reach
 	// servers through it for a connected agent to be of any use.
-	Hub    *hub.Hub
+	Hub *hub.Hub
+	// UI holds the files of the built dashboard, with index.html at the
+	// root. It is nil in a binary built without the dashboard.
+	UI     fs.FS
 	Logger *slog.Logger
 }
 
@@ -118,6 +122,7 @@ type Server struct {
 	fleet    *fleet.Service
 	docker   *docker.Service
 	hub      *hub.Hub
+	ui       fs.FS
 	logger   *slog.Logger
 	sessions *scs.SessionManager
 	// sessionStore is kept so Close can stop its cleanup goroutine.
@@ -164,6 +169,7 @@ func New(ctx context.Context, cfg Config, deps Deps, opts ...Option) (*Server, e
 		fleet:          deps.Fleet,
 		docker:         deps.Docker,
 		hub:            deps.Hub,
+		ui:             deps.UI,
 		logger:         deps.Logger,
 		now:            time.Now,
 		specRouter:     specRouter,
@@ -283,6 +289,10 @@ func (s *Server) routes() http.Handler {
 			},
 		})
 	})
+
+	// Everything that is not the API is the dashboard.
+	router.NotFound(s.serveUI)
+	router.MethodNotAllowed(s.serveUI)
 
 	return router
 }
