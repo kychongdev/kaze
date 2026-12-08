@@ -5,7 +5,7 @@ import {
   useQueryClient,
   useSuspenseQuery,
 } from "@tanstack/react-query"
-import { Link, useNavigate } from "@tanstack/react-router"
+import { Link, useBlocker, useNavigate } from "@tanstack/react-router"
 import {
   RiDeleteBinLine,
   RiDownloadCloud2Line,
@@ -85,6 +85,14 @@ import { usePageTitle } from "@/lib/use-page-title"
 
 type Run = ReturnType<typeof useComposeRun>
 
+/**
+ * Files someone is editing and has not deployed, with the version they
+ * started from. It is kept at the top of the page, so nothing below that
+ * comes and goes (the server dropping out for a moment, a failed refresh)
+ * can take it away.
+ */
+type Draft = { files: ComposeFiles; base?: number }
+
 /** One Compose project: what runs, its files, and its history. */
 export function ComposeProjectPage({
   serverId,
@@ -96,6 +104,7 @@ export function ComposeProjectPage({
   const server = useQuery(serverQuery(serverId))
   const project = useQuery(composeProjectQuery(serverId, name))
   const run = useComposeRun(serverId)
+  const [draft, setDraft] = useState<Draft | null>(null)
 
   usePageTitle(`${name} · Compose`)
 
@@ -106,6 +115,12 @@ export function ComposeProjectPage({
       page={name}
     />
   )
+
+  // A refresh that fails while the page already has its data changes
+  // nothing on screen: the next one will bring it up to date. Replacing the
+  // page with an error would hide a running deploy and what was typed.
+  const hasFailed =
+    (project.isError && !project.data) || (server.isError && !server.data)
 
   if (project.isPending || server.isPending) {
     return (
@@ -120,7 +135,7 @@ export function ComposeProjectPage({
     )
   }
 
-  if (project.isError || server.isError) {
+  if (hasFailed || !project.data || !server.data) {
     const error = project.error ?? server.error
 
     return (
@@ -149,7 +164,13 @@ export function ComposeProjectPage({
   return (
     <>
       {breadcrumb}
-      <Project server={server.data} project={project.data} run={run} />
+      <Project
+        server={server.data}
+        project={project.data}
+        run={run}
+        draft={draft}
+        onDraft={setDraft}
+      />
     </>
   )
 }
@@ -158,10 +179,14 @@ function Project({
   server,
   project,
   run,
+  draft,
+  onDraft,
 }: {
   server: Server
   project: ComposeProjectDetail
   run: Run
+  draft: Draft | null
+  onDraft: (draft: Draft | null) => void
 }) {
   const { data: me } = useSuspenseQuery(meQuery)
 
@@ -226,12 +251,18 @@ function Project({
 
         <Containers serverId={server.id} project={project} />
 
-        {project.managed && canDeploy && isOnline ? (
+        {/* Shown while the server is away too: what was typed stays, and
+            only deploying has to wait. */}
+        {project.managed && canDeploy ? (
           <EditAndDeploy
             serverId={server.id}
             name={project.name}
             run={run}
             canViewFiles={canViewFiles}
+            isOnline={isOnline}
+            currentVersion={project.current?.version}
+            draft={draft}
+            onDraft={onDraft}
           />
         ) : null}
 
@@ -535,27 +566,68 @@ function EditAndDeploy({
   name,
   run,
   canViewFiles,
+  isOnline,
+  currentVersion,
+  draft,
+  onDraft,
 }: {
   serverId: string
   name: string
   run: Run
   canViewFiles: boolean
+  isOnline: boolean
+  /** The project's current version, which follows other people's deploys. */
+  currentVersion?: number
+  draft: Draft | null
+  onDraft: (draft: Draft | null) => void
 }) {
   const current = useQuery({
     ...composeFilesQuery(serverId, name, 0),
+    // Asked for again whenever the current version changes, so files
+    // nobody is editing follow a colleague's deploy by themselves.
+    queryKey: [
+      ...composeFilesQuery(serverId, name, 0).queryKey,
+      currentVersion ?? 0,
+    ],
     enabled: canViewFiles,
   })
-  const [draft, setDraft] = useState<ComposeFiles | null>(null)
 
   const loaded: ComposeFiles | undefined = current.data
     ? { compose: current.data.compose, env: current.data.env }
     : undefined
-  const files = draft ?? loaded ?? { compose: "", env: "" }
+  const loadedVersion = current.data?.version.version
+  const files = draft?.files ?? loaded ?? { compose: "", env: "" }
   const isChanged =
     draft !== null &&
     (loaded === undefined ||
-      draft.compose !== loaded.compose ||
-      draft.env !== loaded.env)
+      draft.files.compose !== loaded.compose ||
+      draft.files.env !== loaded.env)
+
+  // Someone deployed since this text was started from an older version.
+  // Deploying it now would quietly undo their change.
+  const overtakenBy =
+    isChanged &&
+    draft.base !== undefined &&
+    currentVersion !== undefined &&
+    currentVersion !== draft.base
+      ? currentVersion
+      : undefined
+
+  // The files cannot be read although the account may read them. An empty
+  // editor here would invite a deploy that wipes the .env file.
+  const isUnreadable = canViewFiles && current.isError
+
+  // Leaving the page with text that was not deployed asks first, for a link
+  // inside Kaze and for closing the tab alike.
+  useBlocker({
+    shouldBlockFn: () =>
+      isChanged &&
+      !run.isRunning &&
+      !window.confirm(
+        "The files have changes that were not deployed. Leave and lose them?"
+      ),
+    enableBeforeUnload: () => isChanged,
+  })
 
   const deploy = async () => {
     const ended = await run.run(
@@ -564,9 +636,10 @@ function EditAndDeploy({
       { method: "PUT", body: files }
     )
 
-    // The deployed files are the current version now.
+    // The deployed files are the current version now. After a connection
+    // that broke off nobody knows, so the text stays.
     if (ended.status === "done") {
-      setDraft(null)
+      onDraft(null)
     }
   }
 
@@ -595,14 +668,27 @@ function EditAndDeploy({
             deploy here replaces them whole.
           </AlertDescription>
         </Alert>
-      ) : current.isError ? (
+      ) : null}
+      {overtakenBy !== undefined ? (
+        <Alert>
+          <AlertTitle>
+            Version {overtakenBy} was deployed while you were editing
+          </AlertTitle>
+          <AlertDescription>
+            Your text started from version {draft?.base}. Deploying it replaces
+            version {overtakenBy} with what is on this page, and whatever
+            changed in between is undone. To build on version {overtakenBy}{" "}
+            instead, undo your changes and edit again.
+          </AlertDescription>
+        </Alert>
+      ) : null}
+      {isUnreadable ? (
         <LoadError
           title="The current files could not be loaded"
           error={current.error}
           onRetry={() => void current.refetch()}
         />
-      ) : null}
-      {canViewFiles && current.isPending ? (
+      ) : canViewFiles && current.isPending && draft === null ? (
         <div role="status" className="flex flex-col gap-2">
           <span className="sr-only">Loading the files</span>
           <Skeleton className="h-64 w-full" />
@@ -610,33 +696,47 @@ function EditAndDeploy({
       ) : (
         <ComposeEditor
           files={files}
-          onChange={setDraft}
+          onChange={(next) =>
+            // The version the text started from is noted with the first
+            // key, and kept from then on.
+            onDraft({ files: next, base: draft?.base ?? loadedVersion })
+          }
           isDisabled={run.isRunning}
           idPrefix="project"
         />
       )}
-      <div className="flex flex-wrap items-center gap-3">
-        <Button
-          disabled={run.isRunning || files.compose.trim() === ""}
-          onClick={() => void deploy()}
-        >
-          {run.isRunning ? (
-            <Spinner data-icon="inline-start" />
-          ) : (
-            <RiUploadCloud2Line data-icon="inline-start" />
-          )}
-          Deploy
-        </Button>
-        {isChanged ? (
+      {isUnreadable ? null : (
+        <div className="flex flex-wrap items-center gap-3">
           <Button
-            variant="ghost"
-            disabled={run.isRunning}
-            onClick={() => setDraft(null)}
+            disabled={run.isRunning || !isOnline || files.compose.trim() === ""}
+            onClick={() => void deploy()}
           >
-            Undo changes
+            {run.isRunning ? (
+              <Spinner data-icon="inline-start" />
+            ) : (
+              <RiUploadCloud2Line data-icon="inline-start" />
+            )}
+            {overtakenBy === undefined
+              ? "Deploy"
+              : `Deploy over version ${overtakenBy}`}
           </Button>
-        ) : null}
-      </div>
+          {isChanged ? (
+            <Button
+              variant="ghost"
+              disabled={run.isRunning}
+              onClick={() => onDraft(null)}
+            >
+              Undo changes
+            </Button>
+          ) : null}
+          {!isOnline ? (
+            <p className="text-sm text-muted-foreground">
+              Deploying waits until the server is connected again. What you
+              typed stays here.
+            </p>
+          ) : null}
+        </div>
+      )}
     </section>
   )
 }

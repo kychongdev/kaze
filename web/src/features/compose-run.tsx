@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useRef, useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 
-import { messageOf, type ComposeVersion } from "@/api/client"
+import { ApiError, messageOf, type ComposeVersion } from "@/api/client"
 import { Spinner } from "@/components/ui/spinner"
 import { readEventStream, type StreamRequest } from "@/lib/event-stream"
+import { useMountEffect } from "@/lib/use-mount-effect"
 import { cn } from "@/lib/utils"
 
 type OutputLine = { id: number; text: string; isStderr: boolean }
@@ -13,6 +14,15 @@ export type RunState =
   | { status: "running"; label: string }
   | { status: "done"; label: string; version?: ComposeVersion }
   | { status: "failed"; label: string; message: string }
+  // The answer broke off. The action goes on at the server, so this is not
+  // a failure, and nobody here knows how it ended.
+  | { status: "lost"; label: string }
+
+/** This close to the bottom of the log counts as being at its end. */
+const AT_END_PX = 24
+
+/** The log keeps this many lines; a large pull prints far more. */
+const MAX_LINES = 5000
 
 /**
  * Runs one Compose action that answers with a stream (deploy, rollback,
@@ -31,7 +41,8 @@ export function useComposeRun(serverId: string) {
   const abort = useRef<AbortController | null>(null)
   const nextId = useRef(0)
 
-  useEffect(() => () => abort.current?.abort(), [])
+  // Leaving the page stops the reading. The action itself goes on.
+  useMountEffect(() => () => abort.current?.abort())
 
   const run = useCallback(
     async (
@@ -47,11 +58,26 @@ export function useComposeRun(serverId: string) {
       setLines([])
       setState({ status: "running", label })
 
-      let ended: RunState = {
-        status: "failed",
-        label,
-        message:
-          "The answer ended before the action did. Look at the project again in a moment.",
+      // Until a "done" or an "error" arrives, an answer that ends is one
+      // that broke off.
+      let ended: RunState = { status: "lost", label }
+
+      // A piece of output can end in the middle of a line. The rest of
+      // that line waits here, per stream, for the piece that finishes it.
+      const unfinished = { stdout: "", stderr: "" }
+
+      const addLines = (texts: string[], isStderr: boolean) => {
+        if (texts.length === 0) {
+          return
+        }
+
+        const added = texts.map((text) => ({
+          id: nextId.current++,
+          text,
+          isStderr,
+        }))
+
+        setLines((current) => [...current, ...added].slice(-MAX_LINES))
       }
 
       try {
@@ -59,17 +85,22 @@ export function useComposeRun(serverId: string) {
           path,
           controller.signal,
           ({ event, data }) => {
-            const payload: unknown = JSON.parse(data)
+            let payload: unknown
+
+            try {
+              payload = JSON.parse(data)
+            } catch {
+              // One message that cannot be read is skipped, not the run.
+              return
+            }
 
             if (event === "output") {
               const piece = payload as { stream: string; text: string }
-              const added = splitLines(piece.text).map((text) => ({
-                id: nextId.current++,
-                text,
-                isStderr: piece.stream === "stderr",
-              }))
+              const stream = piece.stream === "stderr" ? "stderr" : "stdout"
+              const { whole, rest } = takeLines(unfinished[stream] + piece.text)
 
-              setLines((current) => [...current, ...added])
+              unfinished[stream] = rest
+              addLines(whole, stream === "stderr")
             } else if (event === "done") {
               const version =
                 typeof payload === "object" &&
@@ -92,8 +123,17 @@ export function useComposeRun(serverId: string) {
           request
         )
       } catch (error) {
-        ended = { status: "failed", label, message: messageOf(error) }
+        // An answer from Kaze that says no is a failure with a reason. A
+        // connection that broke says nothing about the action.
+        ended =
+          error instanceof ApiError
+            ? { status: "failed", label, message: messageOf(error) }
+            : { status: "lost", label }
       }
+
+      // What was printed last may not have ended with a line break.
+      addLines(unfinished.stdout === "" ? [] : [unfinished.stdout], false)
+      addLines(unfinished.stderr === "" ? [] : [unfinished.stderr], true)
 
       if (controller.signal.aborted) {
         return ended
@@ -116,14 +156,16 @@ export function useComposeRun(serverId: string) {
   return { run, lines, state, isRunning: state.status === "running" }
 }
 
-/** Compose prints whole lines, but a piece may end in the middle of one. */
-function splitLines(text: string): string[] {
-  const lines = text.split("\n")
-  if (lines.at(-1) === "") {
-    lines.pop()
-  }
+/**
+ * Splits printed text into its finished lines and what is left of an
+ * unfinished one at the end. A carriage return ends a line too: progress
+ * that would overwrite itself in a terminal becomes lines here.
+ */
+export function takeLines(text: string): { whole: string[]; rest: string } {
+  const parts = text.split(/\r\n|\n|\r/)
+  const rest = parts.pop() ?? ""
 
-  return lines
+  return { whole: parts, rest }
 }
 
 /**
@@ -137,14 +179,30 @@ export function ComposeOutput({
   lines: OutputLine[]
   state: RunState
 }) {
-  const scroller = useRef<HTMLDivElement>(null)
+  // Whether the log is at its end. New lines keep it there; someone who
+  // scrolled up to read is left where they are.
+  const isAtEnd = useRef(true)
 
-  useEffect(() => {
-    const element = scroller.current
-    if (element) {
-      element.scrollTop = element.scrollHeight
+  // A run starts from a button that may be screens away, and that button
+  // is disabled while it runs. The status line of a new run is a new
+  // element (see its key), so this runs once per run: it brings the line
+  // into view and gives it the focus the button gave up.
+  const takeFocus = (node: HTMLParagraphElement | null) => {
+    if (node && state.status === "running") {
+      isAtEnd.current = true
+      node.scrollIntoView({ block: "nearest" })
+      node.focus({ preventScroll: true })
     }
-  }, [lines])
+  }
+
+  // The newest line is a new element each time one is printed, so this
+  // runs for every new line.
+  const keepAtEnd = (node: HTMLDivElement | null) => {
+    const log = node?.parentElement
+    if (log && isAtEnd.current) {
+      log.scrollTop = log.scrollHeight
+    }
+  }
 
   if (state.status === "idle") {
     return null
@@ -157,7 +215,10 @@ export function ComposeOutput({
   return (
     <div className="flex flex-col gap-2">
       <p
-        className="flex items-center gap-2 text-sm text-muted-foreground"
+        key={state.status === "running" ? "running" : "ended"}
+        ref={takeFocus}
+        tabIndex={-1}
+        className="flex scroll-mt-16 items-center gap-2 text-sm text-muted-foreground"
         role="status"
       >
         {state.status === "running" ? (
@@ -167,6 +228,8 @@ export function ComposeOutput({
           </>
         ) : state.status === "done" ? (
           `${state.label}: done.`
+        ) : state.status === "lost" ? (
+          `The connection to Kaze broke off. ${state.label} goes on at the server; the project's page shows how it ended.`
         ) : (
           <span className="text-destructive">
             {state.label} failed. {state.message}
@@ -176,7 +239,15 @@ export function ComposeOutput({
       {isLogShown ? (
         <div className="dark">
           <div
-            ref={scroller}
+            onScroll={(event) => {
+              const element = event.currentTarget
+
+              isAtEnd.current =
+                element.scrollHeight -
+                  element.scrollTop -
+                  element.clientHeight <
+                AT_END_PX
+            }}
             tabIndex={0}
             role="log"
             aria-label="Output of docker compose"
@@ -189,9 +260,10 @@ export function ComposeOutput({
                   : "docker compose printed nothing."}
               </p>
             ) : null}
-            {lines.map((line) => (
+            {lines.map((line, index) => (
               <div
                 key={line.id}
+                ref={index === lines.length - 1 ? keepAtEnd : undefined}
                 className={cn(
                   "break-all whitespace-pre-wrap",
                   // Compose prints its progress on stderr, so stderr is not

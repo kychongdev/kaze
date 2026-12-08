@@ -140,6 +140,8 @@ export function composeVersionsQuery(serverId: string, name: string) {
           params: { path: { id: serverId, name } },
         })
       ),
+    // Someone else may deploy while this page is open.
+    refetchInterval: 2 * REFRESH_MS,
   })
 }
 

@@ -37,7 +37,7 @@ export function ComposeEditor({
           placeholder={
             'services:\n  web:\n    image: nginx:1.29\n    ports:\n      - "8080:80"'
           }
-          className="min-h-64 font-mono text-xs/5 md:text-xs/5"
+          className="min-h-64 font-mono text-base/6 sm:text-xs/5 md:text-xs/5"
         />
         <FieldDescription>
           Images are pulled, never built: a service with a build section is
@@ -55,7 +55,7 @@ export function ComposeEditor({
           autoCapitalize="off"
           autoComplete="off"
           placeholder="TAG=1.29"
-          className="min-h-20 font-mono text-xs/5 md:text-xs/5"
+          className="min-h-20 font-mono text-base/6 sm:text-xs/5 md:text-xs/5"
         />
         <FieldDescription>
           Variables for the Compose file, such as ${"{TAG}"}. Kaze stores it

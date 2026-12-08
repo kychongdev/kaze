@@ -4,6 +4,7 @@ import { RiAddLine } from "@remixicon/react"
 
 import { can, type ComposeProject } from "@/api/client"
 import { composeProjectsQuery, meQuery, serverQuery } from "@/api/queries"
+import { NotAllowed } from "@/components/not-allowed"
 import { PageHeader } from "@/components/page-header"
 import { LoadError, LoadingRows } from "@/components/states"
 import { ComposeState } from "@/components/status"
@@ -32,10 +33,18 @@ import { usePageTitle } from "@/lib/use-page-title"
 export function ComposeProjectsPage({ serverId }: { serverId: string }) {
   const { data: me } = useSuspenseQuery(meQuery)
   const server = useQuery(serverQuery(serverId))
-  const projects = useQuery(composeProjectsQuery(serverId))
+  // Not asked for by an account that would only be refused.
+  const projects = useQuery({
+    ...composeProjectsQuery(serverId),
+    enabled:
+      server.data !== undefined &&
+      can(me, "compose.view", server.data.group_id),
+  })
 
   usePageTitle(server.data ? `Compose · ${server.data.name}` : "Compose")
 
+  const canView =
+    server.data === undefined || can(me, "compose.view", server.data.group_id)
   const canDeploy =
     server.data !== undefined && can(me, "compose.deploy", server.data.group_id)
   const isOnline = server.data?.status === "online"
@@ -64,7 +73,12 @@ export function ComposeProjectsPage({ serverId }: { serverId: string }) {
         actions={newProject}
       />
 
-      {projects.isError ? (
+      {!canView ? (
+        <NotAllowed>
+          Your account may not see the Compose projects of the servers in this
+          group. A Kaze administrator can give you a role that includes them.
+        </NotAllowed>
+      ) : projects.isError ? (
         <LoadError
           title="The projects could not be loaded"
           error={projects.error}
