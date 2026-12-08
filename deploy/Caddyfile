@@ -1,0 +1,9 @@
+# Caddy gets and renews the certificate for the dashboard's domain by itself
+# and passes everything on to Kaze. The domain comes from deploy/.env.
+{$KAZE_DOMAIN} {
+	reverse_proxy kaze:8080 {
+		# Logs, stats and pull progress are event streams: every message
+		# must go out at once, not when a buffer is full.
+		flush_interval -1
+	}
+}

@@ -1,0 +1,53 @@
+# Release builds: one static `kaze` binary for the Linux machines Kaze and
+# its agents run on. A release is made by pushing a tag such as v0.3.0; see
+# .github/workflows/release.yml.
+version: 2
+
+project_name: kaze
+
+before:
+  hooks:
+    - go mod verify
+
+builds:
+  - id: kaze
+    main: ./cmd/kaze
+    binary: kaze
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+    goarch:
+      - amd64
+      - arm64
+    flags:
+      - -trimpath
+    # The same three values the Makefile sets, see cmd/kaze/main.go.
+    ldflags:
+      - -s -w -X main.version={{ .Version }} -X main.commit={{ .ShortCommit }} -X main.date={{ .CommitDate }}
+    # Makes two builds of the same commit give the same bytes.
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+archives:
+  - id: kaze
+    formats:
+      - tar.gz
+    name_template: "kaze_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - LICENSE
+
+checksum:
+  name_template: checksums.txt
+
+changelog:
+  sort: asc
+  filters:
+    exclude:
+      - "^docs"
+      - "^test"
+      - "^ci"
+      - "^chore"
+
+release:
+  # A person looks at the release before it is public.
+  draft: true

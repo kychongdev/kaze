@@ -1,0 +1,75 @@
+# Reference deployment: PostgreSQL 19, Kaze and Caddy on one machine.
+# Read deploy/README.md first. Settings come from deploy/.env.
+name: kaze
+
+services:
+  postgres:
+    image: postgres:19
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: kaze
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}
+      POSTGRES_DB: kaze
+    volumes:
+      - postgres:/var/lib/postgresql
+    networks:
+      - kaze
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kaze -d kaze"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    # No ports: only Kaze talks to the database.
+
+  kaze:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: kaze:local
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      KAZE_DATABASE_URL: postgres://kaze:${POSTGRES_PASSWORD}@postgres:5432/kaze?sslmode=disable
+      KAZE_PUBLIC_URL: https://${KAZE_DOMAIN:?set KAZE_DOMAIN in deploy/.env}
+      KAZE_SECRET_KEY: ${KAZE_SECRET_KEY:?set KAZE_SECRET_KEY in deploy/.env}
+      KAZE_LISTEN_ADDR: ":8080"
+      # Caddy's fixed address below. X-Forwarded-For is believed only from
+      # it, so the audit log and the rate limits see the real client.
+      KAZE_TRUSTED_PROXIES: 172.31.255.2
+    networks:
+      - kaze
+    # No ports: only Caddy talks to Kaze.
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - kaze
+    environment:
+      KAZE_DOMAIN: ${KAZE_DOMAIN}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks:
+      kaze:
+        ipv4_address: 172.31.255.2
+
+networks:
+  kaze:
+    ipam:
+      config:
+        # Small and fixed, so Caddy's address can be named above.
+        - subnet: 172.31.255.0/28
+
+volumes:
+  postgres:
+  # Caddy keeps its certificates here. Losing it means asking for new ones.
+  caddy-data:
+  caddy-config:

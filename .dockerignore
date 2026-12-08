@@ -1,0 +1,12 @@
+# Keep the build context small and free of secrets.
+.git
+.github
+.env
+.env.*
+!.env.example
+bin
+dist
+coverage.out
+web/node_modules
+web/dist
+docs

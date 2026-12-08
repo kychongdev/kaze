@@ -1,0 +1,39 @@
+name: Release
+
+# Pushing a tag such as v0.3.0 builds the Linux binaries and puts them into
+# a draft release. Nothing is public until a person publishes the draft.
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: Build and draft the release
+    runs-on: ubuntu-latest
+    permissions:
+      # Needed to create the draft release and upload the binaries.
+      contents: write
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          # goreleaser reads the tags and the history for the changelog.
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+
+      - name: Run goreleaser
+        uses: goreleaser/goreleaser-action@v7
+        with:
+          distribution: goreleaser
+          version: "~> v2"
+          args: release --clean
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
