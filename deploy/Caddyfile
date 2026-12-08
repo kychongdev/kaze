@@ -7,3 +7,36 @@
 		flush_interval -1
 	}
 }
+
+# Preview URLs are off until one of the two blocks below is uncommented and
+# KAZE_PREVIEW_DOMAIN is set in deploy/.env to match it. See README.md.
+
+# 1. No domain of your own: plain http under <this machine's address>.sslip.io.
+#
+# http://*.203.0.113.10.sslip.io {
+# 	reverse_proxy kaze:8080 {
+# 		flush_interval -1
+# 	}
+# }
+
+# 2. A domain of your own, with a wildcard DNS record pointing here. Caddy
+#    gets a certificate for a preview's name the first time it is opened,
+#    after asking Kaze whether that name is an open preview. Without the
+#    question anyone could make it fetch certificates for made-up names.
+#    The on_demand_tls lines belong in the global options block at the very
+#    top of this file.
+#
+# {
+# 	on_demand_tls {
+# 		ask http://kaze:8080/api/v1/previews/tls-check
+# 	}
+# }
+#
+# https://*.preview.example.com {
+# 	tls {
+# 		on_demand
+# 	}
+# 	reverse_proxy kaze:8080 {
+# 		flush_interval -1
+# 	}
+# }

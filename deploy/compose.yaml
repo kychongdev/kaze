@@ -38,6 +38,8 @@ services:
       # Caddy's fixed address below. X-Forwarded-For is believed only from
       # it, so the audit log and the rate limits see the real client.
       KAZE_TRUSTED_PROXIES: 172.31.255.2
+      # Empty means no preview URLs. See "Preview URLs" in README.md.
+      KAZE_PREVIEW_DOMAIN: ${KAZE_PREVIEW_DOMAIN:-}
     networks:
       - kaze
     # No ports: only Caddy talks to Kaze.

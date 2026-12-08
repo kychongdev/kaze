@@ -193,7 +193,7 @@ internal/
   docker/      Docker operations over the moby client; the `Connector` interface and the direct connector
   testdb/      PostgreSQL in Docker for integration tests (build tag `integration`)
   testdocker/  a Docker daemon in a container for integration tests (build tag `integration`)
-  preview/     preview hostnames and the reverse proxy                (phase 5)
+  preview/     preview hostnames, their storage and the reverse proxy
   compose/     Compose projects: storage, versions, deploy            (phase 7)
   metrics/     ingest, rollups, retention, live fan-out               (phase 6)
   alerts/      rules, evaluation, delivery                            (phase 8)
@@ -318,7 +318,7 @@ All IDs are UUIDv7 unless noted. All tables have `created_at`; mutable ones have
 
 | Table | Columns | Notes |
 |---|---|---|
-| `previews` | `id`, `server_id`, `container_id`, `container_name`, `port`, `name` (unique, 16 random characters), `created_by` | The row is deleted when the preview is closed. The container name lets a preview survive "edit and recreate" |
+| `previews` | `id`, `server_id`, `container_id`, `container_name`, `port`, `name` (unique, 16 random characters), `created_by`, `created_at` | The row is deleted when the preview is closed, and with its server. The container name lets a preview survive "edit and recreate". One port of one container has one preview: opening it again returns the same link |
 | `projects` | `id`, `kind` (`compose` or `stack`), `server_id` (nullable), `cluster_id` (nullable), `name`, `current_version_id` | A Compose project belongs to a server; a stack belongs to a cluster |
 | `project_versions` | `id`, `project_id`, `version`, `compose_enc`, `env_enc`, `created_by`, `deployed_at` | The last 20 versions are kept |
 
@@ -379,7 +379,7 @@ The agent only talks to an `https://` address. Plain `http://` is accepted for t
 
 Every stream starts with a 1-byte type and a length-prefixed JSON header (4 bytes of length, at most 64 KiB). The other side answers with one byte: `0` to accept, or `1` followed by a length-prefixed reason to refuse. So a stream that cannot be served fails with words ("Docker is not reachable on this server"), not with a connection that just closes.
 
-`docker` and `terminal` are served so far. An agent refuses the other types and says that it must be upgraded; Kaze refuses every stream an agent opens until `metrics` exists.
+`docker`, `terminal` and `tcp` are served so far. An agent refuses the other types and says that it must be upgraded; Kaze refuses every stream an agent opens until `metrics` exists.
 
 Serving `terminal` did not need a new protocol version: version 1 already described the stream, and an agent from before phase 4 refuses it with words ("upgrade the agent") while its Docker streams keep working. A new version would have locked those agents out of everything.
 
@@ -387,13 +387,13 @@ Serving `terminal` did not need a new protocol version: version 1 already descri
 |---|---|---|
 | `docker` | none | Raw bytes, copied both ways to the Docker socket |
 | `terminal` | `cols`, `rows` | Frames of 1 byte kind, 4 bytes length and a payload of at most 32 KiB: `data` (1, terminal bytes, both ways), `resize` (2, columns and rows as 2 bytes each, from Kaze), `exit` (3, the exit code as 4 bytes, from the agent, last) |
-| `tcp` | `container_id`, `port` | Raw bytes, copied both ways to that container's port |
+| `tcp` | `container` (a name or an ID), `port` | Raw bytes, copied both ways to that container's port |
 | `command` | `name` (from the allowlist), typed arguments, `project` | Stdin carries the files; frames back: `stdout`, `stderr`, `exit` |
 | `metrics` | host facts on first open | Newline-delimited JSON samples |
 
 Rules for specific streams:
 
-- **`tcp`:** the agent looks up the container's address from Docker itself and connects only to that. It will not connect to arbitrary hosts or ports.
+- **`tcp`:** the agent looks up the container's address from Docker itself and connects only to that. It will not connect to arbitrary hosts or ports: the header must look like a container name, and what is not a container on that server is refused. A container on the host's own network is reached at 127.0.0.1; one on several networks at the address of the first network by name. A refusal says why in words ("The container is not running."), and the preview page repeats them.
 - **`command`:** the allowlist starts with `compose_up`, `compose_down`, `compose_pull` and `compose_ps`; phase 9 adds `stack_deploy` and `stack_rm`. The agent builds the argument list from typed fields and never runs a string from the server through a shell.
 
 ### Agent settings
@@ -494,7 +494,8 @@ Exec (WebSocket): binary messages are terminal bytes in both directions. The bro
 
 | Method and path | Purpose |
 |---|---|
-| `GET /previews` | Every open preview the user can see |
+| `GET /previews` | Every open preview the user can see, and whether previews are set up at all |
+| `GET /previews/tls-check` | For the web server in front of Kaze: is this hostname an open preview? No login |
 | `POST /servers/{id}/previews` | Open a preview for a container and port; returns the URL |
 | `DELETE /previews/{pid}` | Close a preview |
 
@@ -582,16 +583,18 @@ Visitor ──HTTP──▶ Caddy ──▶ Kaze preview proxy ──tcp stream�
 
 ### The preview domain
 
-One setting, `KAZE_PREVIEW_DOMAIN`, controls the hostnames.
+One setting, `KAZE_PREVIEW_DOMAIN`, controls the hostnames. Without it there are no previews: Kaze cannot know its own public address, and guessing one would hand out links that do not work. A bare host name means plain http; `https://` in front means https; a port is kept in every link (`http://preview.localhost:8080` on a development machine).
+
+Kaze refuses to start when the preview domain is the dashboard's host name, a parent of it, or under it (the last is allowed for `localhost`, in development).
 
 | Setup | Value | Example URL | Protocol |
 |---|---|---|---|
-| Zero setup (default) | `<kaze-server-ip>.sslip.io` | `http://k3f9x2ab7q1m8z4w.203.0.113.10.sslip.io` | HTTP |
+| No domain of your own | `<kaze-server-ip>.sslip.io` | `http://k3f9x2ab7q1m8z4w.203.0.113.10.sslip.io` | HTTP |
 | Own domain | `preview.example.com`, with a wildcard DNS record pointing at the Kaze server | `https://k3f9x2ab7q1m8z4w.preview.example.com` | HTTPS |
 
 `sslip.io` is a public DNS service that resolves any hostname containing an IP address to that address, so no DNS setup is needed. With your own domain, Caddy issues a certificate for each preview hostname the first time it is used, after asking Kaze whether that name is a real open preview.
 
-Caddy configuration for the default setup:
+Caddy configuration for the `sslip.io` setup:
 
 ```
 kaze.example.com {
@@ -729,7 +732,7 @@ CI (GitHub Actions, `.github/workflows/`): `go mod tidy` and generated code are 
 | `KAZE_LISTEN_ADDR` | Address Kaze listens on behind Caddy. The default is this machine only; in a container set `:8080` and publish the port to Caddy only | `127.0.0.1:8080` |
 | `KAZE_PUBLIC_URL` | The dashboard's HTTPS address | required |
 | `KAZE_SECRET_KEY` | Key for encrypting stored secrets | required |
-| `KAZE_PREVIEW_DOMAIN` | Domain for preview hostnames | `<server-ip>.sslip.io` |
+| `KAZE_PREVIEW_DOMAIN` | Domain for preview hostnames | none: previews are off |
 | `KAZE_SESSION_IDLE`, `KAZE_SESSION_MAX` | Session limits | 12 hours, 7 days |
 | `KAZE_SETUP_LINK_TTL` | How long a setup link works | 24 hours |
 | `KAZE_TRUSTED_PROXIES` | Addresses or CIDR ranges of Caddy; `X-Forwarded-For` is believed only from these | none |
@@ -833,6 +836,14 @@ Done when: a user with `terminal.open` gets a shell on a remote server, and a us
 
 ### Phase 5: preview URLs
 
+**Status: built** (December 2026). A web app in a container on a remote server opens from a random link in a browser with no login: tried by hand with nginx in a container, an agent next to it, and a browser. The tests go through the real router, a real agent and its tunnel to a web app, and cover plain requests, WebSockets, streamed answers, every page Kaze shows when there is nothing to show, who may open, see and close previews, and that a preview hostname never reaches the API.
+
+Two things differ from the first plan. There is no automatic `sslip.io` default: previews are off until `KAZE_PREVIEW_DOMAIN` is set (see section 10), which settles that open question. And the reference deployment has the two Caddy blocks as comments to uncomment, not turned on.
+
+Not checked: the own-domain HTTPS mode with a real Caddy and a real wildcard record. The endpoint Caddy asks is tested; Caddy asking it is not.
+
+Known limits: the agent reaches a container at its Docker address, which works for an agent installed on the server but not for one that runs in a container on another Docker network. Preview traffic is not rate limited. A visitor's address is not passed to the app (`X-Forwarded-For` holds the last hop).
+
 - `tcp` stream on the agent.
 - Preview names, the `previews` table and the three endpoints.
 - Host-based routing and the reverse proxy, including WebSockets.
@@ -890,7 +901,9 @@ Done when: every endpoint in the Swarm table works against a multi-node test swa
 | Whether agents from before a new stream type should count as "needs upgrade" in the servers list. Today such an agent shows as online and only the new feature says "upgrade the agent" | Before agents in the field lag behind Kaze |
 | The remaining UI tooling: router, data fetching, charts, terminal widget (the build tool and component library are already chosen) | Settled at the start of the UI, except charts: TanStack Router, TanStack Query and xterm.js. The chart library is chosen in phase 6, when there is something to chart |
 | A designed logo. The dashboard shows a small green wind mark drawn as a stand-in | Whenever one exists |
-| Whether `sslip.io` is reliable enough as the default, or the default should require a domain | Phase 5 |
+| A human review of `internal/store/migration/00005_previews.sql` (the `previews` table) | Before the first real deployment |
+| A first run of the own-domain preview mode: Caddy's on-demand certificates asking `GET /previews/tls-check` | Before the first real deployment that uses it |
+| Whether preview traffic needs a rate limit, and whether the visitor's address should be passed to the app when the request came through a trusted proxy | Before previews are used on the open internet for long |
 | Whether sqlc and the other tools fully support Postgres 19, which was released on 2026-11-19 | Confirmed in phase 1: sqlc 1.31.1, pgx 5.13, goose 3.30 and testcontainers all work against `postgres:19` |
 | A human review of `internal/store/migration/00001_init.sql` (column types, indexes, the monthly audit partitions). It was written during the build and has only been tested on small data | Before the first real deployment |
 | Whether a superadmin who has not finished setup should count as "active" when Kaze refuses to remove the last superadmin (today it does; `kaze user reset` is the way out) | Before the first real deployment |

@@ -70,6 +70,34 @@ kaze agent install
 `kaze agent install` writes a systemd service and starts it. The server now
 shows as online. `journalctl -u kaze-agent -f` shows the agent's log.
 
+## Preview URLs
+
+A preview URL opens a web app in a container to anyone who has the link,
+without publishing a port and without a login. They are off until you turn
+them on, in two places that must agree:
+
+1. `KAZE_PREVIEW_DOMAIN` in `deploy/.env`. The comments in `.env.example`
+   show the two forms: `<this machine's address>.sslip.io` for plain http
+   with no DNS setup, or `https://preview.example.com` for a domain of your
+   own with a wildcard DNS record.
+2. The matching block at the end of `Caddyfile`, uncommented, with your
+   address or domain in it.
+
+Then `docker compose up -d` again.
+
+Things to know:
+
+- The link is the only protection. Whoever has it sees the app.
+- The preview domain must not be the dashboard's host name, nor under it or
+  above it. Kaze refuses to start otherwise. This keeps a previewed app away
+  from the dashboard's cookies.
+- With sslip.io the links are plain http, so do not preview anything that
+  takes a password.
+- The agent reaches a container at the address Docker gave it. That works
+  for an agent installed on the server itself, which is the normal way.
+- All preview traffic passes through this machine. It is for showing work,
+  not for production traffic.
+
 ## Adding more servers
 
 On each server: put the `kaze` binary at `/usr/local/bin/kaze` (from a
