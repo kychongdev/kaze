@@ -804,13 +804,13 @@ func (s *Service) openConfig(sealed []byte) (channelConfig, error) {
 	return config, nil
 }
 
-// link is an address in the dashboard.
+// link is an address in the dashboard. path is one of Kaze's own pages.
 func (s *Service) link(path string) string {
 	if s.publicURL == nil {
 		return ""
 	}
 
-	return s.publicURL.JoinPath(path).String()
+	return s.publicURL.JoinPath(path).String() // #nosec G125 -- fixed paths and server IDs, never input
 }
 
 func toChannel(row store.AlertChannel) Channel {
