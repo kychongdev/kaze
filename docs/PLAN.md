@@ -88,7 +88,7 @@ Kaze is a self-hosted dashboard for managing servers. It gives you full Docker m
 |---|---|
 | Router | `go-chi/chi/v5` |
 | API contract | JSON endpoints are OpenAPI-first with `oapi-codegen`; streaming endpoints are written by hand |
-| UI | React with Vite, TypeScript, Tailwind and shadcn/ui, scaffolded in `web/`; screens start after the agent phase |
+| UI | React with Vite, TypeScript, Tailwind and shadcn/ui in `web/`. TanStack Router for pages, TanStack Query for data, xterm.js for the terminal, and API types generated from `api/openapi.yaml` |
 | TLS | Caddy handles certificates; Kaze listens on plain HTTP behind it |
 | First superadmin | Created by a command on the Kaze server |
 | Backups | The operator's responsibility, with documentation; no built-in backup |
@@ -165,7 +165,10 @@ Other components:
 | Postgres 19 | The only data store |
 | Caddy | TLS for the dashboard; receives preview URLs; proxies both to Kaze |
 | `sslip.io` | Public wildcard DNS used for preview hostnames when no domain is configured |
-| Vite, React 19, Tailwind 4, shadcn/ui | The dashboard UI in `web/`. shadcn/ui uses the Base UI primitives, the `sera` style and Remix icons (preset `b2dJpEB0dd`). Packages are managed with npm |
+| Vite, React 19, Tailwind 4, shadcn/ui | The dashboard UI in `web/`. shadcn/ui uses the Base UI primitives, the `sera` style and Remix icons (preset `b2dJpEB0dd`). Packages are managed with npm. The look and feel is written down in `web/DESIGN.md` |
+| TanStack Router, TanStack Query | Pages with type-checked links, and loading data with caching and refetching. Lists that change by themselves (servers, containers) are fetched again every 5 seconds |
+| `openapi-typescript`, `openapi-fetch` | `npm run generate` writes `web/src/api/schema.d.ts` from `api/openapi.yaml`, so a changed API breaks the dashboard's build instead of its users |
+| xterm.js | The terminal in the browser. It is loaded only when someone opens a terminal |
 
 Why the Compose library is not embedded: Compose v5 ships an official Go SDK (`docker/compose/v5`), but it still depends on the deprecated `docker/docker` module, which conflicts with `moby/moby/client`. It also pulls in the Docker CLI, buildx and BuildKit, and it needs local access to files on the target server. Having the agent run `docker compose` avoids all three problems.
 
@@ -196,7 +199,7 @@ internal/
   alerts/      rules, evaluation, delivery                            (phase 8)
   terminal/    browser WebSocket to stream bridge                     (phase 4)
   swarm/       cluster routing, Swarm resources, stacks               (phase 9)
-web/           React app (Vite, shadcn/ui), embedded with go:embed; screens start after phase 3
+web/           the dashboard (React, Vite, shadcn/ui). `web/embed.go` puts its build into the binary when built with the `embedui` tag
 deploy/        the reference deployment (Dockerfile, compose.yaml, Caddyfile, README.md) and compose.dev.yaml (development database)
 .github/       CI: tests, lint, security scans; release builds on a version tag
 Makefile, .golangci.yml, .goreleaser.yaml, .env.example, CLAUDE.md
@@ -674,7 +677,8 @@ Docker socket access is root-equivalent, so Kaze holds root on every enrolled se
 - **Passwords:** argon2id, a minimum length, and login rate limiting by IP and by account.
 - **Sessions:** the cookie is `__Host-kaze_session`: `HttpOnly`, `Secure`, `SameSite=Strict` and host-only (on `http://localhost` in development it is `kaze_session` without `Secure`). Only a hash of the token is stored. Sessions end after 12 hours idle or 7 days in total, and at once when the user is disabled, deleted or changes their password. Cross-site requests are refused by Go's `http.CrossOriginProtection` (`Sec-Fetch-Site` and `Origin`).
 - **Rate limits:** 600 requests a minute per address for the API, 20 a minute per address for the endpoints that take a password, a code or a setup token, and 5 failed logins per account in 15 minutes.
-- **Browser headers:** every response sets a deny-all Content-Security-Policy, `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store`, and HSTS when served over HTTPS.
+- **Browser headers:** every response sets a deny-all Content-Security-Policy, `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store`, and HSTS when served over HTTPS. The dashboard's own page gets a wider policy: scripts, fonts and connections from Kaze itself only, no inline script and no `eval`. Styles may be inline, because the terminal and the toast library add style elements while running.
+- **Dashboard:** it is served from the same origin as the API, so the session cookie stays `SameSite=Strict` and no CORS is needed. After sign-in it only returns to a path inside the dashboard, never to another site.
 - **Logs:** the request log and the audit log record the route as written in the spec, never the real path, so setup tokens are not logged. Emails, passwords, tokens and the database address are never logged.
 - **WebSockets and SSE:** every upgrade checks the `Origin` header and the user's permission for that server.
 - **Proxy headers:** Kaze trusts `X-Forwarded-For` only from Caddy, so audit entries and rate limits see the real client address.
@@ -750,7 +754,9 @@ Kaze has no built-in backup. The documentation will cover a scheduled `pg_dump` 
 - `cp .env.example .env`, put the output of `kaze genkey` in `KAZE_SECRET_KEY`, then `make dev-db` (PostgreSQL 19 on port 54320) and `make run`.
 - `make help` lists the targets: `build`, `generate`, `lint`, `fmt`, `test`, `test-integration`, `audit`.
 - To manage this machine's Docker without an agent, set `KAZE_DEV_DOCKER_HOST=unix:///var/run/docker.sock` in `.env`. Kaze then creates a group `Local` with a server `local` and logs a warning on every start. Everyone who can log in controls that Docker daemon, so the setting only works on `http://localhost`.
-- The UI: `npm run dev` in `web/`.
+- `make build` builds the dashboard and a binary that serves it. `make build-api` builds the binary without it and needs no Node; such a binary says "this build has no dashboard" at `/`.
+- While working on the dashboard: `npm run dev` in `web/` serves it on port 5173 with live reload and passes `/api` on to `kaze server` on port 8080. Set `KAZE_PUBLIC_URL=http://localhost:5173` so setup links point at it.
+- `make web-check` lints and tests the dashboard and checks that its generated API types are up to date.
 
 ## 17. Phases
 
@@ -802,6 +808,8 @@ Not in this phase, on purpose: the agent binary download and self-upgrade (phase
 Done when: all of phase 2 works against a remote server through its agent.
 
 **The React UI starts here.** First screens: login with two-factor, servers, containers, logs and exec.
+
+**Status of the first screens: built** (December 2026). Sign-in with two-factor, the account setup page behind a setup link, the servers list with "add server", a server's containers with start, stop and restart, and a container's live log, terminal and details. Each was clicked through in a browser against a real Kaze with an agent and test containers, in the light and the dark theme and at phone width. Not there yet: users, roles and groups, the audit log, images, volumes, networks, registries, creating and editing containers.
 
 ### Phase 4: host terminal
 
@@ -867,7 +875,8 @@ Done when: every endpoint in the Swarm table works against a multi-node test swa
 | Whether Kaze should cap how much of a Docker answer it reads into memory. A server that was broken into controls what its agent sends back, and a very large answer could use up the memory of the Kaze machine | Before servers that are not fully trusted are added |
 | A first run of the reference deployment on a real domain, and a first tagged release, to confirm `deploy/` and `.goreleaser.yaml` end to end | Before the first real deployment |
 | Whether an exec session should be recorded when it ends as well as when it opens (today: one audit entry when the terminal opens) | Phase 4, with `terminal_sessions` |
-| The remaining UI tooling: router, data fetching, charts, terminal widget (the build tool and component library are already chosen) | Start of the UI, after phase 3 |
+| The remaining UI tooling: router, data fetching, charts, terminal widget (the build tool and component library are already chosen) | Settled at the start of the UI, except charts: TanStack Router, TanStack Query and xterm.js. The chart library is chosen in phase 6, when there is something to chart |
+| A designed logo. The dashboard shows a small green wind mark drawn as a stand-in | Whenever one exists |
 | Whether `sslip.io` is reliable enough as the default, or the default should require a domain | Phase 5 |
 | Whether sqlc and the other tools fully support Postgres 19, which was released on 2026-11-19 | Confirmed in phase 1: sqlc 1.31.1, pgx 5.13, goose 3.30 and testcontainers all work against `postgres:19` |
 | A human review of `internal/store/migration/00001_init.sql` (column types, indexes, the monthly audit partitions). It was written during the build and has only been tested on small data | Before the first real deployment |

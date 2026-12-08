@@ -21,6 +21,9 @@ Before any Go coding, review, debugging, troubleshooting, or setup task, load th
 - `internal/api/` — HTTP layer. `api/openapi.yaml` is the source of truth: every
   operation must declare `x-kaze-access` and `x-kaze-audit`.
 - `internal/store/` — sqlc queries (`queries/*.sql`) and migrations (`migration/*.sql`).
+- `web/` — the dashboard. `src/pages` are the screens, `src/features` the larger parts of a
+  screen, `src/components/ui` the shadcn components, `src/api/schema.d.ts` is generated.
+  `web/DESIGN.md` says how it should look and feel; read it before UI work.
 
 ## Commands
 
@@ -28,6 +31,8 @@ Before any Go coding, review, debugging, troubleshooting, or setup task, load th
   Never edit `*.gen.go` or `*.sql.go` by hand.
 - `make lint` and `make test-integration` before calling work done. `make test` is the fast
   unit run; `make test-integration` also starts PostgreSQL 19 in Docker.
+- After changing `api/openapi.yaml` also run `npm run generate` in `web/`. `make web-check`
+  before calling dashboard work done; `make build` builds the dashboard into the binary.
 - Integration tests carry `//go:build integration` and use `internal/testdb`.
 - Tests that need Docker use `internal/testdocker` (a daemon in a container). Never point a test at the
   developer's own Docker daemon: prune tests would delete their containers and images.
