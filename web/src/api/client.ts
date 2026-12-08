@@ -14,6 +14,7 @@ export type Permission = Schemas["Permission"]
 export type Access = Schemas["Access"]
 export type SetupLink = Schemas["SetupLink"]
 export type AuditEntry = Schemas["AuditEntry"]
+export type Preview = Schemas["Preview"]
 
 /** Where the API lives. The dashboard is served from the same origin. */
 export const API_BASE = "/api/v1"

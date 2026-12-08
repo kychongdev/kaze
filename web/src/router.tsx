@@ -26,6 +26,7 @@ import {
 } from "@/pages/container"
 import { GroupsPage } from "@/pages/groups"
 import { LoginPage } from "@/pages/login"
+import { PreviewsPage } from "@/pages/previews"
 import { RolePage } from "@/pages/role"
 import { RolesPage } from "@/pages/roles"
 import { ServerPage } from "@/pages/server"
@@ -200,6 +201,12 @@ const containerRoute = createRoute({
   },
 })
 
+const previewsRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/previews",
+  component: PreviewsPage,
+})
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 const auditRoute = createRoute({
@@ -306,6 +313,7 @@ const routeTree = rootRoute.addChildren([
     serverRoute,
     serverTerminalRoute,
     containerRoute,
+    previewsRoute,
     auditRoute,
     groupsRoute,
     rolesRoute,

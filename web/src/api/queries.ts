@@ -53,6 +53,12 @@ export const permissionsQuery = queryOptions({
   staleTime: Infinity,
 })
 
+export const previewsQuery = queryOptions({
+  queryKey: ["previews"],
+  queryFn: () => unwrap(api.GET("/previews")),
+  refetchInterval: 6 * REFRESH_MS,
+})
+
 export const serversQuery = queryOptions({
   queryKey: ["servers"],
   queryFn: () => unwrap(api.GET("/servers")),
@@ -114,6 +120,8 @@ export type ContainerDetails = {
   }
   Config?: {
     Image?: string
+    /** Keyed like "80/tcp". */
+    ExposedPorts?: Record<string, unknown> | null
     Env?: string[]
     Cmd?: string[] | null
     Entrypoint?: string[] | null

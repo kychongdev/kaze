@@ -10,6 +10,7 @@ import {
   RiFolder3Line,
   RiGroupLine,
   RiHistoryLine,
+  RiLinksLine,
   RiServerLine,
   RiShieldUserLine,
   type RemixiconComponentType,
@@ -49,12 +50,17 @@ import {
 } from "@/components/ui/sidebar"
 
 type Area = {
-  to: "/servers" | "/audit" | "/groups" | "/users" | "/roles"
+  to: "/servers" | "/previews" | "/audit" | "/groups" | "/users" | "/roles"
   label: string
   icon: RemixiconComponentType
 }
 
 const SERVERS: Area = { to: "/servers", label: "Servers", icon: RiServerLine }
+const PREVIEWS: Area = {
+  to: "/previews",
+  label: "Previews",
+  icon: RiLinksLine,
+}
 const AUDIT: Area = { to: "/audit", label: "Audit log", icon: RiHistoryLine }
 
 /** The areas only superadmins can use. Others are not shown a way in. */
@@ -107,6 +113,9 @@ export function AppShell() {
               <SidebarGroupContent>
                 <SidebarMenu>
                   <AreaLink area={SERVERS} />
+                  {can(me, "preview.view") ? (
+                    <AreaLink area={PREVIEWS} />
+                  ) : null}
                   {can(me, "audit.view") ? <AreaLink area={AUDIT} /> : null}
                 </SidebarMenu>
               </SidebarGroupContent>

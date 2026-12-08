@@ -52,6 +52,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { ContainerActions } from "@/features/container-actions"
 import { LogViewer } from "@/features/log-viewer"
+import { OpenPreview } from "@/features/open-preview"
 import { dateTime, shortId, timeAgo } from "@/lib/format"
 import { usePageTitle } from "@/lib/use-page-title"
 
@@ -162,6 +163,7 @@ export function ContainerPage({
   const canRemove = can(me, "container.remove", groupId)
   const canReadLogs = can(me, "container.logs", groupId)
   const canExec = can(me, "container.exec", groupId)
+  const canPreview = can(me, "preview.create", groupId)
 
   return (
     <>
@@ -182,6 +184,13 @@ export function ContainerPage({
                 name={name}
                 state={state}
                 variant="labels"
+              />
+            ) : null}
+            {canPreview && isRunning ? (
+              <OpenPreview
+                serverId={serverId}
+                container={name}
+                ports={tcpPorts(details.Config?.ExposedPorts)}
               />
             ) : null}
             {canRemove ? (
@@ -264,6 +273,15 @@ export function ContainerPage({
       </Tabs>
     </>
   )
+}
+
+/** The TCP ports an image says its app listens on, smallest first. */
+function tcpPorts(exposed: Record<string, unknown> | null | undefined) {
+  return Object.keys(exposed ?? {})
+    .filter((key) => key.endsWith("/tcp"))
+    .map((key) => Number.parseInt(key, 10))
+    .filter((port) => Number.isInteger(port))
+    .sort((a, b) => a - b)
 }
 
 function RemoveContainer({
