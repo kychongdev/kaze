@@ -126,6 +126,19 @@ type SetupLink struct {
 	CreatedAt     time.Time
 }
 
+type TerminalSession struct {
+	ID          uuid.UUID
+	UserID      *uuid.UUID
+	UserEmail   string
+	ServerID    *uuid.UUID
+	ServerName  string
+	Kind        string
+	ContainerID string
+	ClientIp    *netip.Addr
+	StartedAt   time.Time
+	EndedAt     *time.Time
+}
+
 type User struct {
 	ID              uuid.UUID
 	Email           string
