@@ -44,6 +44,7 @@ import (
 	"github.com/kychongdev/kaze/internal/terminal"
 	"github.com/kychongdev/kaze/internal/testdb"
 	"github.com/kychongdev/kaze/internal/testdocker"
+	"github.com/kychongdev/kaze/internal/upgrade"
 )
 
 // database is the PostgreSQL container shared by the tests of this package.
@@ -56,6 +57,10 @@ var dockerDaemon *testdocker.Daemon
 
 // testImage is small and has a shell, which is all the Docker tests need.
 const testImage = "busybox:1.37"
+
+// harnessVersion is the version the harness's Kaze says it is, which agents
+// are upgraded to.
+const harnessVersion = "9.0.0-test"
 
 func TestMain(m *testing.M) {
 	os.Exit(runTests(m))
@@ -172,6 +177,8 @@ type harness struct {
 	agentURL string
 	group    access.Group
 	server   fleet.Server
+	// agentDir is where a test puts agent binaries to hand out.
+	agentDir string
 	// agentConfig is the config file content of the local server's agent.
 	agentConfig agent.Config
 	// stopAgent stops the local server's agent and waits until it is gone.
@@ -255,6 +262,10 @@ func newHarness(t *testing.T, options ...harnessOption) *harness {
 
 	previews := preview.New(pool, agents, previewDomain, logger)
 	projects := compose.New(pool, sealer, agents, dockerService, fleetService, logger)
+	// Agent binaries are what a test puts here; the test binary itself is
+	// not handed out.
+	agentDir := t.TempDir()
+
 	// The alert checks do not run: the alerts package tests them.
 	watcher := alerts.New(pool, sealer, fleetService, agents, hostMetrics, nil, publicURL, logger)
 
@@ -274,6 +285,7 @@ func newHarness(t *testing.T, options ...harnessOption) *harness {
 			Metrics:  hostMetrics,
 			Compose:  projects,
 			Alerts:   watcher,
+			Upgrades: upgrade.New(harnessVersion, agentDir, agents, logger, upgrade.WithSelf("")),
 			Logger:   logger,
 		},
 		WithClock(clock.Now),
@@ -319,6 +331,7 @@ func newHarness(t *testing.T, options ...harnessOption) *harness {
 		logger:    logger,
 		publicURL: publicURL,
 		baseURL:   httpServer.URL,
+		agentDir:  agentDir,
 		timedURL:  timedURL,
 		agentURL:  agentURL,
 		group:     group,

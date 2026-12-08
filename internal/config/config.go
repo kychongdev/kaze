@@ -82,6 +82,10 @@ type Config struct {
 	// DevDockerHost, when set, makes Kaze manage the Docker daemon at this
 	// address as a server named "local", without an agent. Development only.
 	DevDockerHost string
+	// AgentDir is a folder of agent binaries named kaze-<os>-<arch>, of
+	// this Kaze's version, which agents are upgraded to. Empty means only
+	// Kaze's own binary is handed out.
+	AgentDir string
 	// SMTP is the mail server alerts are sent through by email.
 	SMTP SMTP
 }
@@ -189,6 +193,7 @@ type settings struct {
 	PreviewDomain  string        `env:"KAZE_PREVIEW_DOMAIN"`
 	TrustedProxies []string      `env:"KAZE_TRUSTED_PROXIES" envSeparator:","`
 	DevDockerHost  string        `env:"KAZE_DEV_DOCKER_HOST"`
+	AgentDir       string        `env:"KAZE_AGENT_DIR"`
 	SMTP           SMTP
 }
 
@@ -211,6 +216,7 @@ func Load() (Config, error) {
 		TerminalIdle:   raw.TerminalIdle,
 		Metrics:        raw.Metrics,
 		DevDockerHost:  strings.TrimSpace(raw.DevDockerHost),
+		AgentDir:       strings.TrimSpace(raw.AgentDir),
 		SMTP:           raw.SMTP,
 	}
 

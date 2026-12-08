@@ -45,7 +45,7 @@ To add a server:
 	}
 
 	root.AddCommand(
-		newServerCommand(),
+		newServerCommand(info),
 		newMigrateCommand(),
 		newUserCommand(),
 		newTokenCommand(),

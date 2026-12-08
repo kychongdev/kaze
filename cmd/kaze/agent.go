@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -188,7 +189,12 @@ service runs; use it by hand to see why an agent does not connect.`,
 				return err
 			}
 
-			return runner.Run(cmd.Context())
+			err = runner.Run(cmd.Context())
+			if errors.Is(err, agent.ErrRestart) {
+				return runner.Restart()
+			}
+
+			return err
 		},
 	}
 

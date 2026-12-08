@@ -39,6 +39,7 @@ import (
 	"github.com/kychongdev/kaze/internal/metrics"
 	"github.com/kychongdev/kaze/internal/preview"
 	"github.com/kychongdev/kaze/internal/terminal"
+	"github.com/kychongdev/kaze/internal/upgrade"
 )
 
 // BasePath is where the API in api/openapi.yaml is served.
@@ -116,6 +117,8 @@ type Deps struct {
 	Compose *compose.Service
 	// Alerts keeps the alert rules, channels and the alerts that fired.
 	Alerts *alerts.Service
+	// Upgrades hands agents their binary and upgrades them.
+	Upgrades *upgrade.Service
 	// Previews stores the open previews. Their traffic does not come
 	// through this package: see preview.Service.ServeHTTP.
 	Previews *preview.Service
@@ -154,6 +157,7 @@ type Server struct {
 	metrics  *metrics.Service
 	compose  *compose.Service
 	alerts   *alerts.Service
+	upgrades *upgrade.Service
 	// terminalIdle closes a terminal that got no input for this long.
 	terminalIdle time.Duration
 	ui           fs.FS
@@ -207,6 +211,7 @@ func New(ctx context.Context, cfg Config, deps Deps, opts ...Option) (*Server, e
 		previews:       deps.Previews,
 		compose:        deps.Compose,
 		alerts:         deps.Alerts,
+		upgrades:       deps.Upgrades,
 		metrics:        deps.Metrics,
 		terminalIdle:   cmp.Or(cfg.TerminalIdle, defaultTerminalIdle),
 		ui:             deps.UI,

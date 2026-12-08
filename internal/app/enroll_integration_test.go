@@ -110,7 +110,7 @@ func TestApp_Serve_WithAgent(t *testing.T) {
 
 	served := make(chan error, 1)
 
-	go func() { served <- application.Serve(ctx) }()
+	go func() { served <- application.Serve(ctx, "test") }()
 
 	require.Eventually(t, func() bool { return startedAddr(logs.String()) != "" }, 30*time.Second, 20*time.Millisecond)
 

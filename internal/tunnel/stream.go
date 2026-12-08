@@ -15,7 +15,7 @@ import (
 // and must not change.
 type StreamType byte
 
-// The stream types. Only StreamDocker is served so far.
+// The stream types.
 const (
 	// StreamDocker pipes bytes to and from the Docker socket of the server.
 	StreamDocker StreamType = 1
@@ -27,6 +27,8 @@ const (
 	StreamCommand StreamType = 4
 	// StreamMetrics carries host samples from the agent to Kaze.
 	StreamMetrics StreamType = 5
+	// StreamUpgrade asks the agent to replace itself with another version.
+	StreamUpgrade StreamType = 6
 )
 
 const (
@@ -59,6 +61,8 @@ func (t StreamType) String() string {
 		return "command"
 	case StreamMetrics:
 		return "metrics"
+	case StreamUpgrade:
+		return "upgrade"
 	default:
 		return fmt.Sprintf("unknown(%d)", byte(t))
 	}

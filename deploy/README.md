@@ -101,10 +101,22 @@ Things to know:
 ## Adding more servers
 
 On each server: put the `kaze` binary at `/usr/local/bin/kaze` (from a
-release, or copied from the Kaze machine), then make a token as in step 4
+release, or copied out of the image: `/usr/local/lib/kaze/agents` in it holds
+`kaze-linux-amd64` and `kaze-linux-arm64`), then make a token as in step 4
 (without `--kaze-host`) and run the two printed commands. The server needs
 Docker and must be able to reach `https://<your domain>`. It needs no open
 port.
+
+## Upgrading agents
+
+After Kaze itself is upgraded, a server whose agent is of another version
+says so on its page, with an "Upgrade agent" button (permission
+`server.upgrade_agent`). The agent downloads the build for its platform from
+Kaze, checks it against the checksum Kaze sent over the tunnel, replaces
+`/usr/local/bin/kaze` and restarts. The server is offline for a few seconds.
+
+Agents from before this feature have to be upgraded by hand once: copy the
+new binary over the old one and run `systemctl restart kaze-agent`.
 
 ## If a server's credential may have leaked
 

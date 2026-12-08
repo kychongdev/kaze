@@ -21,6 +21,7 @@ import (
 	"github.com/kychongdev/kaze/internal/preview"
 	"github.com/kychongdev/kaze/internal/store"
 	"github.com/kychongdev/kaze/internal/terminal"
+	"github.com/kychongdev/kaze/internal/upgrade"
 	"github.com/kychongdev/kaze/web"
 )
 
@@ -43,7 +44,7 @@ const (
 // Serve prepares the database and runs the HTTP server until ctx is
 // cancelled. It then stops taking new requests, lets running ones finish
 // and returns. A clean stop returns nil.
-func (a *App) Serve(ctx context.Context) error {
+func (a *App) Serve(ctx context.Context, version string) error {
 	if err := a.prepare(ctx); err != nil {
 		return err
 	}
@@ -82,6 +83,7 @@ func (a *App) Serve(ctx context.Context) error {
 		return err
 	}
 
+	upgrades := upgrade.New(version, a.cfg.AgentDir, agents, a.logger)
 	watcher := alerts.New(a.pool, a.sealer, a.fleet, agents, hostMetrics, mailer, a.cfg.PublicURL, a.logger)
 
 	handler, err := api.New(
@@ -105,6 +107,7 @@ func (a *App) Serve(ctx context.Context) error {
 			Previews: previews,
 			Compose:  projects,
 			Alerts:   watcher,
+			Upgrades: upgrades,
 			Metrics:  hostMetrics,
 			UI:       a.dashboard(ctx),
 			Logger:   a.logger,

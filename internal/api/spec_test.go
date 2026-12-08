@@ -57,7 +57,8 @@ func TestLoadSpec(t *testing.T) {
 		}
 	}
 
-	assert.Equal(t, []string{"ConnectAgent"}, agentOnly)
+	// DownloadAgentBinary is how an upgrading agent fetches its new binary.
+	assert.ElementsMatch(t, []string{"ConnectAgent", "DownloadAgentBinary"}, agentOnly)
 
 	// Managing users, roles and groups is for superadmins only.
 	superadminOnly := []string{

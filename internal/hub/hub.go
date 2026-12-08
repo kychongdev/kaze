@@ -307,6 +307,15 @@ func (h *Hub) OpenCommand(ctx context.Context, serverID uuid.UUID, header tunnel
 	return h.open(ctx, serverID, tunnel.StreamCommand, header)
 }
 
+// OpenUpgrade asks the agent to replace itself with the version the header
+// names. The agent answers on the stream once the new binary is in place
+// (see tunnel.ReadUpgradeResult), then restarts.
+//
+// The errors are those of OpenTerminal.
+func (h *Hub) OpenUpgrade(ctx context.Context, serverID uuid.UUID, header tunnel.UpgradeHeader) (net.Conn, error) {
+	return h.open(ctx, serverID, tunnel.StreamUpgrade, header)
+}
+
 // open starts a stream that only an agent can serve.
 func (h *Hub) open(ctx context.Context, serverID uuid.UUID, kind tunnel.StreamType, header any) (net.Conn, error) {
 	h.mu.Lock()

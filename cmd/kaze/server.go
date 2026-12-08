@@ -7,7 +7,7 @@ import (
 	"github.com/kychongdev/kaze/internal/config"
 )
 
-func newServerCommand() *cobra.Command {
+func newServerCommand(info buildInfo) *cobra.Command {
 	return &cobra.Command{
 		Use:   "server",
 		Short: "Run the dashboard and API",
@@ -31,7 +31,7 @@ and lets running ones finish.`,
 			}
 			defer application.Close()
 
-			return application.Serve(cmd.Context())
+			return application.Serve(cmd.Context(), info.version)
 		},
 	}
 }

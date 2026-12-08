@@ -759,6 +759,31 @@ paths:
         default:
           $ref: "#/components/responses/Problem"
 
+  /servers/{id}/upgrade-agent:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [servers]
+      operationId: upgradeAgent
+      summary: Upgrade the server's agent to the version of this Kaze.
+      description: |
+        The agent downloads the binary for its platform from Kaze, checks it
+        against the checksum Kaze sent over the tunnel, replaces itself and
+        restarts. The answer comes once the new binary is in place; the server
+        is offline for a few seconds after. An agent that runs a Compose
+        command refuses until the command is done.
+      x-kaze-access: permission:server.upgrade_agent
+      x-kaze-audit: server.upgrade_agent
+      responses:
+        "200":
+          description: The new binary is in place and the agent restarts.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentUpgrade"
+        default:
+          $ref: "#/components/responses/Problem"
+
   /groups/{id}/enrollment-tokens:
     parameters:
       - $ref: "#/components/parameters/Id"
@@ -842,6 +867,41 @@ paths:
       responses:
         "101":
           description: Switching to the WebSocket protocol.
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /agent/binary:
+    get:
+      tags: [agents]
+      operationId: downloadAgentBinary
+      summary: Called by an agent that upgrades. The agent binary of this Kaze's version for one platform.
+      x-kaze-access: agent
+      parameters:
+        - name: os
+          in: query
+          required: true
+          schema:
+            type: string
+            pattern: "^[a-z0-9]{1,16}$"
+        - name: arch
+          in: query
+          required: true
+          schema:
+            type: string
+            pattern: "^[a-z0-9]{1,16}$"
+      responses:
+        "200":
+          description: The binary.
+          headers:
+            X-Kaze-SHA256:
+              description: The binary's checksum in hex.
+              schema:
+                type: string
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
         default:
           $ref: "#/components/responses/Problem"
 
@@ -2835,12 +2895,26 @@ components:
 
     Me:
       type: object
-      required: [user, access]
+      required: [user, access, kaze_version]
       properties:
         user:
           $ref: "#/components/schemas/User"
         access:
           $ref: "#/components/schemas/EffectiveAccess"
+        kaze_version:
+          type: string
+          description: The version of Kaze, which is the version an agent is upgraded to.
+
+    AgentUpgrade:
+      type: object
+      required: [from_version, version]
+      properties:
+        from_version:
+          type: string
+          description: The version the agent ran.
+        version:
+          type: string
+          description: The version the agent runs once it has restarted, a few seconds later.
 
     Group:
       type: object

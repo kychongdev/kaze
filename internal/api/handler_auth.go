@@ -172,7 +172,8 @@ func (s *Server) me(ctx context.Context, user identity.User) (openapi.Me, error)
 	}
 
 	return openapi.Me{
-		User:   toAPIUser(user),
-		Access: toAPIEffective(effective),
+		User:        toAPIUser(user),
+		Access:      toAPIEffective(effective),
+		KazeVersion: s.upgrades.Version(),
 	}, nil
 }

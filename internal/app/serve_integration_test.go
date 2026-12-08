@@ -53,7 +53,7 @@ func TestApp_Serve(t *testing.T) {
 
 	served := make(chan error, 1)
 
-	go func() { served <- application.Serve(ctx) }()
+	go func() { served <- application.Serve(ctx, "test") }()
 
 	require.Eventually(t, func() bool { return startedAddr(logs.String()) != "" }, 30*time.Second, 20*time.Millisecond)
 
@@ -111,7 +111,7 @@ func TestApp_Serve_AddressInUse(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(application.Close)
 
-	err = application.Serve(t.Context())
+	err = application.Serve(t.Context(), "test")
 
 	require.ErrorContains(t, err, "listening on")
 }
@@ -128,7 +128,7 @@ func TestApp_Serve_AutoMigrateOff(t *testing.T) {
 
 	// Without the schema and without permission to create it, Serve must
 	// stop with an error instead of running half-working.
-	err = application.Serve(t.Context())
+	err = application.Serve(t.Context(), "test")
 
 	require.ErrorContains(t, err, "seeding starter roles")
 }

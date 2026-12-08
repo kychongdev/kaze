@@ -9,6 +9,8 @@ import (
 	"math/rand/v2"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
 	"sync"
 	"time"
@@ -48,6 +50,14 @@ type Agent struct {
 	logger     *slog.Logger
 	httpClient *http.Client
 	connectURL string
+	// serverURL is Kaze's address without a trailing slash.
+	serverURL string
+	// executable is the agent's own binary, which an upgrade replaces.
+	executable string
+	// gate keeps upgrades and Compose commands apart.
+	gate upgradeGate
+	// requestRestart ends Run with ErrRestart. Run sets it.
+	requestRestart func()
 
 	dockerNetwork string
 	dockerAddress string
@@ -139,6 +149,7 @@ func New(cfg Config, version string, logger *slog.Logger, opts ...Option) (*Agen
 		logger:        logger,
 		httpClient:    httpClient,
 		connectURL:    serverURL.String() + connectPath,
+		serverURL:     serverURL.String(),
 		dockerNetwork: network,
 		dockerAddress: address,
 		minBackoff:    defaultMinBackoff,
@@ -150,6 +161,14 @@ func New(cfg Config, version string, logger *slog.Logger, opts ...Option) (*Agen
 		dockerCLI:   defaultDockerCLI,
 	}
 
+	if self, err := os.Executable(); err == nil {
+		if resolved, err := filepath.EvalSymlinks(self); err == nil {
+			a.executable = resolved
+		}
+	}
+
+	a.requestRestart = func() {}
+
 	for _, opt := range opts {
 		opt(a)
 	}
@@ -159,10 +178,24 @@ func New(cfg Config, version string, logger *slog.Logger, opts ...Option) (*Agen
 	return a, nil
 }
 
-// Run keeps the agent connected until ctx is cancelled, which is the only
-// way it returns. Whenever the connection is lost it connects again, waiting
-// longer after each failure.
-func (a *Agent) Run(ctx context.Context) error {
+// Run keeps the agent connected until ctx is cancelled, and then returns
+// nil. Whenever the connection is lost it connects again, waiting longer
+// after each failure. After an upgrade it returns ErrRestart: call Restart.
+func (a *Agent) Run(parent context.Context) error {
+	ctx, stop := context.WithCancelCause(parent)
+	defer stop(nil)
+
+	a.requestRestart = func() { stop(ErrRestart) }
+
+	err := a.run(ctx)
+	if errors.Is(context.Cause(ctx), ErrRestart) {
+		return ErrRestart
+	}
+
+	return err
+}
+
+func (a *Agent) run(ctx context.Context) error {
 	defer a.httpClient.CloseIdleConnections()
 	defer func() { _ = a.docker.Close() }()
 
@@ -332,6 +365,8 @@ func (a *Agent) handleStream(ctx context.Context, stream *tunnel.Incoming) {
 		a.serveCommand(ctx, stream)
 	case tunnel.StreamMetrics:
 		a.refuse(ctx, stream, "The agent opens metrics streams itself; Kaze does not.")
+	case tunnel.StreamUpgrade:
+		a.serveUpgrade(ctx, stream)
 	default:
 		a.refuse(ctx, stream, "This agent does not know this kind of stream. Upgrade the agent.")
 	}

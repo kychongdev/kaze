@@ -18,6 +18,7 @@ import (
 	"github.com/kychongdev/kaze/internal/preview"
 	"github.com/kychongdev/kaze/internal/terminal"
 	"github.com/kychongdev/kaze/internal/tunnel"
+	"github.com/kychongdev/kaze/internal/upgrade"
 )
 
 // problemError is an error a handler returns to produce a specific RFC 9457
@@ -101,6 +102,10 @@ var knownProblems = []struct {
 	{err: compose.ErrInvalidName, status: http.StatusBadRequest, detail: "A project name is lower-case letters, digits, dashes and underscores, starting with a letter or a digit, at most 63 characters."},
 	{err: compose.ErrBusy, status: http.StatusConflict, detail: "Another action is running for this project. Try again when it is done."},
 	{err: compose.ErrConnectionLost, status: http.StatusBadGateway, detail: "The connection to the server's agent was lost before the command ended. It may still be running on the server."},
+	{err: upgrade.ErrNoBinary, status: http.StatusConflict, detail: "Kaze has no agent binary to hand out. Put builds named kaze-linux-amd64 and kaze-linux-arm64 in the folder KAZE_AGENT_DIR names; the container image has them."},
+	{err: upgrade.ErrCurrent, status: http.StatusConflict, detail: "The agent runs the version of this Kaze already."},
+	{err: upgrade.ErrBusy, status: http.StatusConflict, detail: "This agent is being upgraded already."},
+	{err: upgrade.ErrTooOld, status: http.StatusConflict, detail: "This agent is from before Kaze could upgrade agents. Upgrade it by hand once; later upgrades work from here."},
 	{err: hub.ErrNoAgent, status: http.StatusConflict, detail: "This server is reached without an agent, so it cannot run Compose projects or open a host terminal."},
 	{err: terminal.ErrInvalidSize, status: http.StatusBadRequest, detail: "The terminal size is out of range."},
 }
@@ -136,6 +141,10 @@ func problemFor(err error) (status int, detail string, isKnown bool) {
 
 	if failed, ok := errors.AsType[*compose.CommandError](err); ok {
 		return http.StatusBadGateway, fmt.Sprintf("docker compose failed with exit code %d. Its output says why.", failed.ExitCode), true
+	}
+
+	if failed, ok := errors.AsType[*upgrade.FailedError](err); ok {
+		return http.StatusBadGateway, "The agent could not upgrade: " + failed.Reason + ".", true
 	}
 
 	// An agent says in words why it will not do something.

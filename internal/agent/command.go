@@ -118,12 +118,20 @@ func (a *Agent) serveCommand(ctx context.Context, stream *tunnel.Incoming) {
 		return
 	}
 
-	// The lock is handed to the command once it starts.
+	if !a.gate.beginCommand() {
+		a.projectLocks.unlock(header.Project)
+		a.refuse(ctx, stream, "The agent is upgrading itself. Try again in a minute.")
+
+		return
+	}
+
+	// The lock and the count are handed to the command once it starts.
 	isStarted := false
 
 	defer func() {
 		if !isStarted {
 			a.projectLocks.unlock(header.Project)
+			a.gate.endCommand()
 		}
 	}()
 
@@ -167,6 +175,7 @@ func (a *Agent) serveCommand(ctx context.Context, stream *tunnel.Incoming) {
 
 	a.commands.Go(func() {
 		defer close(done)
+		defer a.gate.endCommand()
 		defer a.projectLocks.unlock(header.Project)
 
 		code := a.runCommand(lifetime, header, files, output)

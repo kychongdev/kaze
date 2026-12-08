@@ -41,6 +41,9 @@ type requestState struct {
 	// request is the request as the handler sees it. Only the WebSocket
 	// endpoints need it, to take over the connection.
 	request *http.Request
+	// writer is the response writer, for the operations that take longer
+	// than the server's write timeout.
+	writer http.ResponseWriter
 	// label names a request that is for no operation of the API, in the
 	// request log.
 	label string

@@ -695,12 +695,15 @@ func (s *Server) auditOperation(next openapi.StrictHandlerFunc, operationID stri
 	}
 }
 
-// keepRequest stores the request in the shared state. The generated handlers
-// get only the decoded parameters, but a WebSocket endpoint needs the
-// request itself to take over the connection.
+// keepRequest stores the request and its writer in the shared state. The
+// generated handlers get only the decoded parameters, but a WebSocket
+// endpoint needs the request itself to take over the connection, and a slow
+// operation needs the writer to extend its deadline.
 func keepRequest(next openapi.StrictHandlerFunc, _ string) openapi.StrictHandlerFunc {
 	return func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
-		stateFrom(ctx).request = r
+		state := stateFrom(ctx)
+		state.request = r
+		state.writer = w
 
 		return next(ctx, w, r, request)
 	}
