@@ -194,9 +194,11 @@ internal/
   testdb/      PostgreSQL in Docker for integration tests (build tag `integration`)
   testdocker/  a Docker daemon in a container for integration tests (build tag `integration`)
   preview/     preview hostnames, their storage and the reverse proxy
-  compose/     Compose projects: storage, versions, deploy            (phase 7)
+  compose/     Compose projects: storage, versions, deploy
   metrics/     ingest, rollups, retention, history and live fan-out
-  alerts/      rules, evaluation, delivery                            (phase 8)
+  alerts/      rules, channels, the checks every 15 seconds, delivery
+  mail/        plain-text email over SMTP
+  upgrade/     the agent binaries Kaze hands out, and upgrading an agent to them
   terminal/    host terminals over the tunnel; the record of sessions
   swarm/       cluster routing, Swarm resources, stacks               (phase 9)
 web/           the dashboard (React, Vite, shadcn/ui). `web/embed.go` puts its build into the binary when built with the `embedui` tag
@@ -348,7 +350,7 @@ All IDs are UUIDv7 unless noted. All tables have `created_at`; mutable ones have
 
 | Phase | Tables |
 |---|---|
-| 8 (alerts) | `alert_rules`, `alert_channels`, `alert_events` |
+| 8 (alerts) | `alert_channels`, `alert_rules`, `alert_rule_channels` and `alert_events`, in `00008_alerts.sql`. A channel's settings are stored encrypted; an alert keeps the rule's and server's names, so it outlives both |
 | 9 (Swarm) | `clusters` (`id`, `group_id`, `swarm_cluster_id`, `name`) |
 
 ## 7. Agent protocol
@@ -381,9 +383,9 @@ The agent only talks to an `https://` address. Plain `http://` is accepted for t
 
 Every stream starts with a 1-byte type and a length-prefixed JSON header (4 bytes of length, at most 64 KiB). The other side answers with one byte: `0` to accept, or `1` followed by a length-prefixed reason to refuse. So a stream that cannot be served fails with words ("Docker is not reachable on this server"), not with a connection that just closes.
 
-`docker`, `terminal` and `tcp` (opened by Kaze) and `metrics` (opened by the agent) are served so far. An agent refuses the other types and says that it must be upgraded; Kaze refuses every stream an agent opens except `metrics`.
+`docker`, `terminal`, `tcp`, `command` and `upgrade` (opened by Kaze) and `metrics` (opened by the agent) are served. An agent refuses a type it does not know and says that it must be upgraded; Kaze refuses every stream an agent opens except `metrics`.
 
-Serving `terminal` and `metrics` did not need a new protocol version: version 1 already described the stream, and an agent from before phase 4 refuses it with words ("upgrade the agent") while its Docker streams keep working. A new version would have locked those agents out of everything.
+Serving `terminal` and `metrics` did not need a new protocol version: version 1 already described the stream, and an agent from before phase 4 refuses it with words ("upgrade the agent") while its Docker streams keep working. A new version would have locked those agents out of everything. The same holds for `upgrade` (phase 8), with more reason: a new version would have locked out the very agents that need upgrading.
 
 | Type | Header | Body |
 |---|---|---|
@@ -392,6 +394,7 @@ Serving `terminal` and `metrics` did not need a new protocol version: version 1 
 | `tcp` | `container` (a name or an ID), `port` | Raw bytes, copied both ways to that container's port |
 | `command` | `name` (from the allowlist), typed arguments, `project` | Stdin carries the files; frames back: `stdout`, `stderr`, `exit` |
 | `metrics` | none | Newline-delimited JSON samples, from the agent, at most 64 KiB each, 64 disks and 64 interfaces |
+| `upgrade` | `version`, and per platform (`linux/amd64`) the binary's `sha256` and `size` | One JSON line from the agent once it is done: empty, or `error` in words |
 
 Rules for specific streams:
 
@@ -414,7 +417,7 @@ Settings live in `/etc/kaze/agent.json`, next to the address of Kaze, the server
 
 - The agent runs as root, because it needs the Docker socket and has to spawn shells.
 - While disconnected it keeps the last 10 minutes of samples in memory and sends them on reconnect.
-- **Upgrades (phase 8):** the server sends an upgrade request with a version and SHA-256. The agent downloads the binary from the control plane, verifies the checksum, replaces itself and restarts through systemd. Until then, upgrades are manual.
+- **Upgrades (phase 8):** Kaze opens an `upgrade` stream with its version and the SHA-256 and size of each binary it has. The agent downloads the binary for its own platform from `GET /api/v1/agent/binary` with its credential, checks size and checksum, runs it once to see that `kaze version` names the expected version, renames it over its own binary and then replaces its process with it (`exec`), keeping the process ID, so systemd sees only a new version. It refuses while a Compose command runs, and no command starts while it upgrades. Any failure leaves the old binary in place and says why.
 
 ## 8. HTTP API
 
@@ -454,11 +457,11 @@ Everything is under `/api/v1`. Conventions:
 | `GET /servers`; `GET, PATCH, DELETE /servers/{id}` | Only servers the user can see. Each has a `status`: `online`, `offline` or `agent_outdated`. Removing a server disconnects its agent for good |
 | `POST /groups/{id}/enrollment-tokens` | Create an enrollment token |
 | `POST /servers/{id}/rotate-credential` | Take the agent's credential away and get a token to enroll the server again |
-| `POST /servers/{id}/upgrade-agent` | Phase 8 |
+| `POST /servers/{id}/upgrade-agent` | Upgrade the agent to this Kaze's version; answers once the new binary is in place |
 | `GET /servers/{id}/terminal` | WebSocket host terminal (phase 4) |
 | `POST /agent/enroll` | Called by `kaze agent enroll`. No login: the token is the proof. Rate limited like a login |
 | `GET /agent/connect` | Called by `kaze agent run`. The agent's tunnel (WebSocket) |
-| `GET /agent/binary` | Phase 8, with agent upgrades |
+| `GET /agent/binary?os=&arch=` | Called by an upgrading agent, with its credential. The binary for its platform |
 
 ### Docker, per server
 
@@ -524,7 +527,9 @@ All under `/servers/{id}/compose`.
 | `GET /servers/{id}/metrics?from=&to=` | History, the last hour by default and at most 400 days; picks the raw, 1-minute or 1-hour table from the range and says which |
 | `GET /servers/{id}/metrics/live` | SSE, one event per sample |
 | `GET /metrics/overview` | Latest sample for every visible server |
-| `/alert-rules`, `/alert-channels`, `/alert-events` | Phase 8 |
+| `GET, POST /alert-rules`; `PUT, DELETE /alert-rules/{id}` | Rules, filtered and checked by the groups the user holds `alert.view` and `alert.manage` for. A rule for every server needs the permission for every group |
+| `GET, POST /alert-channels`; `PATCH, DELETE /alert-channels/{id}`; `POST /alert-channels/{id}/test` | Channels; changing them needs `alert.manage` for every group, as a channel can be told about any server. A webhook address or bot token is never sent back |
+| `GET /alert-events?open=&before_id=&limit=` | The alerts that fired, newest first |
 | `GET /healthz`, `GET /readyz` | Liveness and readiness; no auth |
 
 Swarm endpoints are listed in [section 13](#13-swarm).
@@ -645,10 +650,12 @@ http://*.203.0.113.10.sslip.io {
 
 ### Alerts (phase 8)
 
-- **Rules:** server offline, and CPU, memory and disk above a threshold for a set time.
+- **Rules:** server offline, and CPU, memory and disk above a threshold for a set time. For disk the fullest disk counts. An offline rule waits at least a minute, so a restart does not wake anyone.
 - **Scope:** a rule applies to a server, a group or all servers.
-- **Delivery:** webhook first, which covers Slack, Discord and Telegram. Email second, which adds SMTP settings.
-- **Behaviour:** one notification when a rule starts firing and one when it recovers.
+- **Checks:** every 15 seconds, in the Kaze process. A condition counts from the first check that sees it; the rule fires once it has lasted the rule's time, and recovers at the first check that no longer sees it. Metric rules are judged only while the server is online and has a sample, so an offline server does not also fire its CPU rule. A server whose agent never connected is skipped. Alerts that are open are loaded at start, so a restart of Kaze does not notify twice.
+- **Delivery:** five kinds of channel: a generic webhook (Kaze's own JSON with `event`, `rule`, `server`, `message`, `text`, `started_at`, `resolved_at` and `url`), Slack (or anything that takes `{"text"}`, such as Mattermost), Discord, Telegram (bot token and chat) and email (`KAZE_SMTP_*`). Four senders work through a queue and try three times, after 5 and 30 seconds. Redirects are not followed; errors never repeat an address, since for Slack, Discord and Telegram the address is the secret. What failed is kept on the alert and shown in the dashboard.
+- **Behaviour:** one notification when a rule starts firing and one when it recovers. Changing, turning off or deleting a rule closes its open alerts without a notification.
+- **History:** alerts are kept for a year.
 
 ## 13. Swarm
 
@@ -747,6 +754,8 @@ CI (GitHub Actions, `.github/workflows/`): `go mod tidy` and generated code are 
 | `KAZE_TERMINAL_IDLE` | Terminal idle timeout | 30 minutes |
 | `KAZE_AUDIT_RETENTION` | Audit log retention | 1 year |
 | `KAZE_METRICS_RAW`, `KAZE_METRICS_1M`, `KAZE_METRICS_1H` | Metrics retention | 24 hours, 14 days, 1 year |
+| `KAZE_SMTP_HOST`, `KAZE_SMTP_PORT`, `KAZE_SMTP_SECURITY`, `KAZE_SMTP_USERNAME`, `KAZE_SMTP_PASSWORD`, `KAZE_SMTP_FROM` | The mail server for email alerts. Security is `starttls`, `tls` or `none` (only without a password). Username and password go together | none: no email; port 587, `starttls` |
+| `KAZE_AGENT_DIR` | A folder of agent binaries named `kaze-<os>-<arch>`, which agents are upgraded to. Kaze's own binary always counts for its own platform. The image sets it to `/usr/local/lib/kaze/agents`, which holds the linux amd64 and arm64 builds | none |
 
 ### Backups
 
@@ -757,6 +766,7 @@ Kaze has no built-in backup. The documentation will cover a scheduled `pg_dump` 
 - A native binary with a systemd unit, for Linux amd64 and arm64.
 - Install is three commands: download the binary, `kaze agent enroll`, `kaze agent install`. `kaze token create` prints the last two ready to copy; the dashboard will do the same when an enrollment token is created.
 - The server and agent must speak a compatible protocol version; the server reports agents that need upgrading.
+- A server whose agent is not Kaze's version says so on its page, with a button that upgrades it (section 7). An agent from before phase 8 is upgraded by hand once.
 
 ### Local development
 
@@ -922,6 +932,22 @@ What differs from the first plan:
 
 Done when: an offline server or a full disk produces a notification, and an agent can be upgraded without logging in to its server.
 
+**Status: built** (December 2026). Clicked through in a browser against a real Kaze and agent: a webhook channel added and tested, an offline rule and a memory rule added, the memory alert fired and reached the webhook, changing its rule closed it, stopping the agent fired the offline rule after a minute, in light and dark and at phone width. An agent built as `0.0.1-old` was upgraded from the server page in under a second and came back as the new version with the same process ID. The tests cover the checks against a fake clock, delivery to each kind of channel, email against a fake SMTP server, the API's scopes, and a real agent upgrading itself through the API.
+
+What differs from the first plan:
+
+- Delivery has five kinds of channel instead of "webhook first": Slack, Discord and Telegram each get the format they expect, next to Kaze's own webhook JSON and email.
+- Channels are shared by all groups, so changing them needs `alert.manage` for every group. A rule belongs to a server, a group or all servers, and needs the permission where it applies.
+- The mail server is set with `KAZE_SMTP_*` variables, not in the dashboard.
+- The agent restarts by replacing its own process, not through systemd. That works with or without systemd and keeps the process ID. The systemd unit's `Restart=always` stays as the safety net.
+- The binaries come from `KAZE_AGENT_DIR` and Kaze's own executable; the image carries both Linux builds. The agent checks the new binary's version by running it before it replaces itself.
+- `GET /auth/me` now says Kaze's version (`kaze_version`), so the dashboard knows when an agent is behind.
+
+Not done:
+
+- Notifications waiting in the queue are lost if Kaze stops before they are sent. The alert itself is stored and shows in the dashboard.
+- There is no "upgrade all agents" button; each server is upgraded on its own page.
+
 ### Phase 9: Swarm
 
 - Cluster detection and manager routing with failover.
@@ -954,6 +980,9 @@ Done when: every endpoint in the Swarm table works against a multi-node test swa
 | A human review of `internal/store/migration/00001_init.sql` (column types, indexes, the monthly audit partitions). It was written during the build and has only been tested on small data | Before the first real deployment |
 | A human review of `internal/store/migration/00007_projects.sql` (the `projects` and `project_versions` tables) | Before the first real deployment |
 | Whether editing or removing a container that belongs to a Compose project should be refused on the container's page. Today it is allowed, and the next deploy of the project puts the container back as the file says | Before the first real deployment |
+| A human review of `internal/store/migration/00008_alerts.sql` (the `alert_channels`, `alert_rules`, `alert_rule_channels` and `alert_events` tables) | Before the first real deployment |
+| Whether webhook channels should be kept from private addresses. Today Kaze posts to any `http(s)` address an alert manager enters, including addresses inside the network Kaze runs in; only people with `alert.manage` for every group can set one | Before alert management is given to people who are not fully trusted |
+| Whether the agent binaries handed out should be signed, not only checked against the checksum Kaze sends. Today an agent trusts what its own Kaze sends over TLS | Before agents run on machines whose Kaze may be someone else's |
 | Whether a superadmin who has not finished setup should count as "active" when Kaze refuses to remove the last superadmin (today it does; `kaze user reset` is the way out) | Before the first real deployment |
 
 ## 19. Out of scope

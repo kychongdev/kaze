@@ -15,7 +15,9 @@ Before any Go coding, review, debugging, troubleshooting, or setup task, load th
 - `internal/identity`, `internal/access`, `internal/audit`, `internal/fleet` (servers, agent
   credentials, registry logins), `internal/docker` (Docker operations), `internal/terminal`
   (host terminals and the record of who had a shell), `internal/preview` (preview URLs and
-  their reverse proxy) — features, flat, one package each.
+  their reverse proxy), `internal/alerts` (alert rules, channels and the checks),
+  `internal/mail` (sending email over SMTP), `internal/upgrade` (agent binaries and upgrades)
+  — features, flat, one package each.
 - `internal/tunnel` (streams over one connection), `internal/hub` (connected agents, server side),
   `internal/agent` (the agent itself). A change to how a stream starts or what a stream type
   carries needs a new `tunnel.ProtocolVersion`: agents in the field speak the old one.

@@ -40,6 +40,13 @@ services:
       KAZE_TRUSTED_PROXIES: 172.31.255.2
       # Empty means no preview URLs. See "Preview URLs" in README.md.
       KAZE_PREVIEW_DOMAIN: ${KAZE_PREVIEW_DOMAIN:-}
+      # Empty host means no email alerts. See deploy/.env.example.
+      KAZE_SMTP_HOST: ${KAZE_SMTP_HOST:-}
+      KAZE_SMTP_PORT: ${KAZE_SMTP_PORT:-587}
+      KAZE_SMTP_SECURITY: ${KAZE_SMTP_SECURITY:-starttls}
+      KAZE_SMTP_USERNAME: ${KAZE_SMTP_USERNAME:-}
+      KAZE_SMTP_PASSWORD: ${KAZE_SMTP_PASSWORD:-}
+      KAZE_SMTP_FROM: ${KAZE_SMTP_FROM:-}
     networks:
       - kaze
     # No ports: only Caddy talks to Kaze.
