@@ -173,7 +173,7 @@ Why the Compose library is not embedded: Compose v5 ships an official Go SDK (`d
 
 ```
 api/openapi.yaml   the API contract; Go types and handler interfaces are generated from it
-cmd/kaze/          the commands, one file each: server, migrate, user, genkey, version. No logic
+cmd/kaze/          the commands, one file each: server, migrate, user, token, agent, genkey, version. No logic
 internal/
   app/         the one place services are wired together (manual constructors); runs the server
   config/      env config
@@ -183,13 +183,13 @@ internal/
   access/      permission catalog, roles, groups, grants, the Can() check
   audit/       audit log writer, reader and monthly partitions
   store/       sqlc-generated code, queries/*.sql and migration/*.sql
-  fleet/       servers and the registry logins of their groups
+  fleet/       servers, enrollment tokens, agent credentials and the registry logins of groups
+  tunnel/      many streams over one connection (yamux); how a stream starts
+  hub/         the live tunnel of every connected agent; implements Connector
+  agent/       what runs on a managed server: enroll, reconnecting tunnel, Docker pipe, systemd install
   docker/      Docker operations over the moby client; the `Connector` interface and the direct connector
   testdb/      PostgreSQL in Docker for integration tests (build tag `integration`)
   testdocker/  a Docker daemon in a container for integration tests (build tag `integration`)
-  hub/         live agent sessions; implements Connector              (phase 3)
-  tunnel/      yamux over WebSocket, stream framing                   (phase 3)
-  agent/       agent runtime: Docker pipe, PTY, TCP dial, sampler     (phase 3)
   preview/     preview hostnames and the reverse proxy                (phase 5)
   compose/     Compose projects: storage, versions, deploy            (phase 7)
   metrics/     ingest, rollups, retention, live fan-out               (phase 6)
@@ -197,9 +197,9 @@ internal/
   terminal/    browser WebSocket to stream bridge                     (phase 4)
   swarm/       cluster routing, Swarm resources, stacks               (phase 9)
 web/           React app (Vite, shadcn/ui), embedded with go:embed; screens start after phase 3
-deploy/        compose.dev.yaml (development database); later the reference Compose file and Caddyfile
-.github/       CI: tests, lint, security scans
-Makefile, .golangci.yml, .env.example, CLAUDE.md
+deploy/        the reference deployment (Dockerfile, compose.yaml, Caddyfile, README.md) and compose.dev.yaml (development database)
+.github/       CI: tests, lint, security scans; release builds on a version tag
+Makefile, .golangci.yml, .goreleaser.yaml, .env.example, CLAUDE.md
 docs/PLAN.md
 ```
 
@@ -225,7 +225,7 @@ One function, `can(user, permission, server)`, is the only place this is decided
 | Area | Permission | Allows |
 |---|---|---|
 | Servers | `server.view` | See the server, its status and Docker information |
-| | `server.enroll` | Create enrollment tokens for the group |
+| | `server.enroll` | Create enrollment tokens for the group; replace a server's agent credential |
 | | `server.edit` | Rename a server |
 | | `server.remove` | Remove a server and revoke its agent |
 | | `server.upgrade_agent` | Trigger an agent upgrade |
@@ -307,8 +307,8 @@ All IDs are UUIDv7 unless noted. All tables have `created_at`; mutable ones have
 | Table | Columns | Notes |
 |---|---|---|
 | `servers` | `id`, `group_id`, `name` (unique), `hostname`, `os`, `arch`, `kernel`, `agent_version`, `docker_version`, `is_kaze_host`, `last_seen_at` | Online status is in memory; `last_seen_at` is for display. A group cannot be deleted while it has servers. The Swarm columns (`cluster_id`, `swarm_node_id`, `swarm_role`) come in phase 9 |
-| `enrollment_tokens` | `id`, `token_hash`, `group_id`, `server_name`, `created_by`, `expires_at`, `used_at` | Single use, 1 hour expiry |
-| `agent_credentials` | `server_id` (pk), `token_hash`, `rotated_at`, `revoked_at` | SHA-256 of a random 32-byte token |
+| `enrollment_tokens` | `id`, `token_hash` (unique), `group_id`, `server_name`, `server_id` (nullable), `is_kaze_host`, `created_by`, `expires_at`, `used_at` | Single use, 1 hour expiry. `server_id` is set when the token gives an existing server a new credential. Tokens are deleted a day after they expire |
+| `agent_credentials` | `server_id` (pk), `token_hash` (unique), `rotated_at`, `revoked_at` | SHA-256 of a random 32-byte token. A server has at most one |
 | `registries` | `id`, `group_id`, `name`, `host`, `username`, `password_enc` | For private image pulls. `host` is the registry as image names write it (`ghcr.io`, `registry.example.com:5000`); one login per group and host. Kaze picks the login by the host in the image name |
 
 ### Previews and projects
@@ -350,24 +350,33 @@ All IDs are UUIDv7 unless noted. All tables have `created_at`; mutable ones have
 
 ### Enrollment
 
-1. A user with `server.enroll` creates an enrollment token for a group and a server name. The token is shown once, expires in 1 hour and works once.
-2. On the target server: `kaze agent enroll --server https://kaze.example.com --token <token>`.
+1. A user with `server.enroll` creates an enrollment token for a group and a server name. The token is shown once, expires in 1 hour and works once. On the Kaze machine itself `kaze token create --group <name> --server-name <name>` does the same, which is how the first server is added.
+2. On the target server: `kaze agent enroll --server https://kaze.example.com --token <token>`. The token can also come from the `KAZE_ENROLL_TOKEN` environment variable, to keep it out of the process list.
 3. The agent posts the token and host facts to `/api/v1/agent/enroll`. The server creates the `servers` row, generates a 32-byte credential, stores its SHA-256 and returns the server ID and credential.
-4. The agent writes them to `/etc/kaze/agent.json` (mode 0600, root).
-5. `kaze agent install` writes and enables a systemd unit.
+4. The agent writes them to `/etc/kaze/agent.json` (mode 0600, root). It refuses to read that file if others can read it, and refuses to replace it without `--force`.
+5. `kaze agent install` writes a systemd unit, enables it and starts it. `kaze agent run` is what the unit runs.
+
+The agent only talks to an `https://` address. Plain `http://` is accepted for this machine itself (localhost), for development. It follows no redirects, so the token and the credential cannot be sent anywhere else.
+
+**Replacing a credential.** `POST /servers/{id}/rotate-credential` takes the credential away at once: the agent is disconnected and cannot come back. The answer is a new enrollment token for the same server. Someone runs `kaze agent enroll --force` with it on the server, and the server is back under its old ID. This is a manual step on purpose: when a credential may have leaked, whoever holds it must not be handed the new one over the old connection.
 
 ### Connection
 
-- The agent opens `wss://<server>/api/v1/agent/connect` with `Authorization: Bearer <credential>`, plus its agent version and protocol version.
+- The agent opens `wss://<server>/api/v1/agent/connect` with `Authorization: Bearer <credential>`, plus its agent version (`X-Kaze-Agent-Version`) and protocol version (`X-Kaze-Protocol`, now `1`).
 - The server checks the credential and protocol version, upgrades to WebSocket and wraps the connection in a yamux session. Either side can then open streams.
 - One session per server. A new connection from the same server replaces the old one.
-- The server marks the server offline the moment the session closes. yamux keepalives detect dead connections.
-- The agent reconnects with exponential backoff and jitter, from 1 second up to a 60 second cap.
-- An incompatible protocol version is rejected with a clear error, and the server is shown as "agent needs upgrade".
+- The server marks the server offline the moment the session closes. Each side pings the other every 30 seconds and gives the connection up when no answer comes within 10, so a server that lost power is noticed in under a minute.
+- The agent reconnects with exponential backoff and jitter, from 1 second up to a 60 second cap. After a connection that worked it starts from 1 second again.
+- An incompatible protocol version is rejected with status 426 and the server's version in the `X-Kaze-Protocol` response header, and the server is shown as `agent_outdated`. Kaze keeps that in memory only; the agent retries once a minute, so it is known again soon after a restart.
+- A credential that is refused (401) cannot be fixed by trying again quickly. The agent logs what to do and retries once a minute.
+- Once an agent is connected, Kaze asks the server's Docker what kind of machine it is (hostname, OS, kernel, Docker version) and stores the answer. What the agent sent at enrollment is used until then.
+- When Kaze shuts down it closes every tunnel first. The HTTP server would otherwise wait for connections that never end by themselves.
 
 ### Streams
 
-Every stream starts with a 1-byte type and a length-prefixed JSON header.
+Every stream starts with a 1-byte type and a length-prefixed JSON header (4 bytes of length, at most 64 KiB). The other side answers with one byte: `0` to accept, or `1` followed by a length-prefixed reason to refuse. So a stream that cannot be served fails with words ("Docker is not reachable on this server"), not with a connection that just closes.
+
+Only `docker` is served so far. An agent refuses the other types and says that it must be upgraded; Kaze refuses every stream an agent opens until `metrics` exists.
 
 | Type | Header | Body |
 |---|---|---|
@@ -389,7 +398,10 @@ Rules for specific streams:
 | `shell_user` | `root` | The user the host terminal runs as |
 | `no_terminal` | off | Disables the terminal stream on this host |
 | `ca_file` | system roots | A private CA for verifying the control plane |
+| `docker_host` | `unix:///var/run/docker.sock` | Where the Docker daemon listens |
 | Projects directory | `/var/lib/kaze/projects` | Where Compose files are written before running |
+
+Settings live in `/etc/kaze/agent.json`, next to the address of Kaze, the server ID and the credential. `ca_file` and `docker_host` exist now; the others come with their phases.
 
 ### Other behaviour
 
@@ -404,7 +416,7 @@ Everything is under `/api/v1`. Conventions:
 - `api/openapi.yaml` is the source of truth for JSON endpoints. Handler interfaces and types are generated from it, and the TypeScript client for the UI is generated from the same file.
 - Streaming endpoints (WebSocket and server-sent events) are in the spec like every other endpoint, so they get the same permission check and audit entry. What flows over them is written by hand and described in the spec in words.
 - JSON errors use RFC 9457 problem details.
-- Cookie session auth for browsers; bearer credential for agents.
+- Cookie session auth for browsers; bearer credential for agents. In the spec an agent operation is marked `x-kaze-access: agent`: no user can call it, not even a superadmin, and a credential opens nothing else.
 - WebSocket for two-way streams (terminal, exec). Server-sent events for one-way streams (logs, stats, events, pull progress, live metrics).
 - List and action endpoints return Kaze-defined types. Inspect endpoints pass Docker's JSON through, with environment variables hidden unless the user has `container.view_env`.
 - A server or group the user may not know about answers 404, in the same words as one that does not exist. One the user can see, but without the needed permission, answers 403.
@@ -432,12 +444,14 @@ Everything is under `/api/v1`. Conventions:
 
 | Method and path | Purpose |
 |---|---|
-| `GET /servers`; `GET, PATCH, DELETE /servers/{id}` | Only servers the user can see |
+| `GET /servers`; `GET, PATCH, DELETE /servers/{id}` | Only servers the user can see. Each has a `status`: `online`, `offline` or `agent_outdated`. Removing a server disconnects its agent for good |
 | `POST /groups/{id}/enrollment-tokens` | Create an enrollment token |
-| `POST /servers/{id}/rotate-credential` | Revoke and reissue the agent credential |
+| `POST /servers/{id}/rotate-credential` | Take the agent's credential away and get a token to enroll the server again |
 | `POST /servers/{id}/upgrade-agent` | Phase 8 |
-| `GET /servers/{id}/terminal` | WebSocket host terminal |
-| `POST /agent/enroll`, `GET /agent/connect`, `GET /agent/binary` | Agent only |
+| `GET /servers/{id}/terminal` | WebSocket host terminal (phase 4) |
+| `POST /agent/enroll` | Called by `kaze agent enroll`. No login: the token is the proof. Rate limited like a login |
+| `GET /agent/connect` | Called by `kaze agent run`. The agent's tunnel (WebSocket) |
+| `GET /agent/binary` | Phase 8, with agent upgrades |
 
 ### Docker, per server
 
@@ -664,7 +678,8 @@ Docker socket access is root-equivalent, so Kaze holds root on every enrolled se
 - **Logs:** the request log and the audit log record the route as written in the spec, never the real path, so setup tokens are not logged. Emails, passwords, tokens and the database address are never logged.
 - **WebSockets and SSE:** every upgrade checks the `Origin` header and the user's permission for that server.
 - **Proxy headers:** Kaze trusts `X-Forwarded-For` only from Caddy, so audit entries and rate limits see the real client address.
-- **Agent credentials:** random 32 bytes, stored only as a hash, revocable and rotatable per server.
+- **Agent credentials:** random 32 bytes, stored only as a hash, revocable and rotatable per server. Enrollment tokens are stored the same way. Neither is ever logged or written to the audit log. A wrong credential or token is answered 401 and not audited (anyone on the internet can send one); a server that did enroll is.
+- **Agents:** talk only to the `https://` address they were enrolled with, follow no redirects, and keep their credential in a file only root can read.
 - **Stored secrets:** registry passwords, TOTP secrets and Compose files are encrypted with AES-256-GCM using a key from the environment (`KAZE_SECRET_KEY`), not kept in the database.
 - **Audit:** every change, every request refused for lack of permission, every failed login, every preview opened or closed and every terminal or exec session is written to `audit_log`. Requests from nobody at all (a 401 before login) are only in the request log: writing them to the audit log would let anyone on the internet fill it.
 - **Agent limits:** `command` streams use a fixed allowlist with typed arguments; `tcp` streams reach container ports only.
@@ -678,11 +693,11 @@ Docker socket access is root-equivalent, so Kaze holds root on every enrolled se
 | Auth | Login, TOTP, setup links, session expiry and rate limiting |
 | Tunnel framing | Unit tests for the stream header and frame codecs |
 | Store | sqlc queries against a real Postgres 19 started by testcontainers |
-| Tunnel | In-process server and agent over an `httptest` server: all five stream types, reconnect, session replacement |
+| Tunnel | Unit tests over an in-memory connection: opening, refusing, many streams at once, a closed session, cancellation. The agent is tested against a fake Kaze and a fake Docker daemon: reconnect, a refused credential, an outdated protocol |
 | Docker | Integration tests against a real Docker daemon, including edit-and-recreate with rollback, exec, and a pull from a private registry that wants a login |
 | Previews | A test web server in a container, reached through the proxy and tunnel, including WebSockets |
 | Compose | Deploy, redeploy, rollback and import against Docker-in-Docker |
-| API | `httptest` with the real router, database and Docker daemon, including the event streams and the exec WebSocket; responses checked against the OpenAPI spec |
+| API | `httptest` with the real router, database and Docker daemon, including the event streams and the exec WebSocket; responses checked against the OpenAPI spec. The test server is reached the real way: an agent runs inside the test and connects over a WebSocket, so every Docker call of every test goes through the tunnel |
 | End to end | A Compose file that starts Postgres, Caddy, the server and two Docker-in-Docker hosts with agents |
 
 Tests that need PostgreSQL carry the build tag `integration` and get their own database from `internal/testdb`, so they run in parallel. `make test` runs the unit tests only; `make test-integration` runs everything.
@@ -695,12 +710,12 @@ CI (GitHub Actions, `.github/workflows/`): `go mod tidy` and generated code are 
 
 ### Control plane
 
-- Shipped as a container image and as a single static binary.
-- Reference setup in `deploy/`: a Compose file with Postgres 19, Kaze and Caddy, plus a Caddyfile.
+- Shipped as a container image and as a single static binary. A version tag (`v0.3.0`) builds the Linux binaries with goreleaser into a draft release. The image is built from `deploy/Dockerfile`; publishing it to a registry is not set up yet.
+- Reference setup in `deploy/`: a Compose file with Postgres 19, Kaze and Caddy, plus a Caddyfile. `deploy/README.md` is the step-by-step guide.
 - Needs one domain name for the dashboard, pointed at the Kaze server.
 - Migrations run on start; `kaze migrate` runs them separately.
 - First user: `kaze user create --superadmin` prints a setup link.
-- Kaze's own host is enrolled with an agent like any other server.
+- Kaze's own host is enrolled with an agent like any other server: `kaze token create --kaze-host` makes its token, and the agent binary is copied out of the Kaze image, since both are the same binary.
 
 | Setting | Purpose | Default |
 |---|---|---|
@@ -727,7 +742,7 @@ Kaze has no built-in backup. The documentation will cover a scheduled `pg_dump` 
 ### Agents
 
 - A native binary with a systemd unit, for Linux amd64 and arm64.
-- Install is three commands: download the binary, `kaze agent enroll`, `kaze agent install`. The dashboard shows them ready to copy when an enrollment token is created.
+- Install is three commands: download the binary, `kaze agent enroll`, `kaze agent install`. `kaze token create` prints the last two ready to copy; the dashboard will do the same when an enrollment token is created.
 - The server and agent must speak a compatible protocol version; the server reports agents that need upgrading.
 
 ### Local development
@@ -772,6 +787,10 @@ Not in this phase, on purpose: enrolling servers (phase 3; until then the only r
 Done when: every endpoint in the per-server Docker table works against a local Docker daemon.
 
 ### Phase 3: agent and tunnel
+
+**Status: built** (December 2026). Every phase 2 test now reaches Docker through a real agent tunnel: the tests start an agent that connects to the API over a WebSocket. Lint and both security scanners are clean.
+
+Not in this phase, on purpose: the agent binary download and self-upgrade (phase 8), publishing the container image, and replacing a credential without a visit to the server (see section 7). The reference deployment was checked piece by piece (the image builds and runs, the Compose file and the Caddyfile are valid) but has not been run as a whole on a real domain.
 
 - Enrollment tokens and the enroll endpoint.
 - WebSocket and yamux tunnel with the `docker` stream.
@@ -843,6 +862,10 @@ Done when: every endpoint in the Swarm table works against a multi-node test swa
 |---|---|
 | The exact minimum Docker Engine version the `moby/moby/client` SDK supports (planned: 25) | Confirmed in phase 2: client 0.6 speaks API 1.40 and up, which is Docker 19.03. Kaze itself has only been tested against Docker 29, so 25 stays the promise until older versions are tried |
 | A human review of `internal/store/migration/00002_servers.sql` (the `servers` and `registries` tables) | Before the first real deployment |
+| A human review of `internal/store/migration/00003_agents.sql` (the `enrollment_tokens` and `agent_credentials` tables) | Before the first real deployment |
+| Whether replacing a credential should stay a manual step on the server. It is the safe choice after a leak, but it means a visit to every server for a routine rotation. A second, automatic way over the live tunnel could be added for routine use | Before the first real deployment |
+| Whether Kaze should cap how much of a Docker answer it reads into memory. A server that was broken into controls what its agent sends back, and a very large answer could use up the memory of the Kaze machine | Before servers that are not fully trusted are added |
+| A first run of the reference deployment on a real domain, and a first tagged release, to confirm `deploy/` and `.goreleaser.yaml` end to end | Before the first real deployment |
 | Whether an exec session should be recorded when it ends as well as when it opens (today: one audit entry when the terminal opens) | Phase 4, with `terminal_sessions` |
 | The remaining UI tooling: router, data fetching, charts, terminal widget (the build tool and component library are already chosen) | Start of the UI, after phase 3 |
 | Whether `sslip.io` is reliable enough as the default, or the default should require a domain | Phase 5 |

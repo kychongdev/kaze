@@ -1,7 +1,8 @@
 # Kaze
 
-Server management tool: one Go binary (`kaze server` plus admin commands) with a
-React dashboard in `web/`. The agreed design is in `docs/PLAN.md`.
+Server management tool: one Go binary (`kaze server`, admin commands, and `kaze agent`
+which runs on managed servers) with a React dashboard in `web/`. The agreed design is
+in `docs/PLAN.md`.
 
 ## Go development
 
@@ -11,8 +12,12 @@ Before any Go coding, review, debugging, troubleshooting, or setup task, load th
 
 - `cmd/kaze/` — the commands, one file each. No logic here.
 - `internal/app/` — the only place services are wired together (manual constructors).
-- `internal/identity`, `internal/access`, `internal/audit`, `internal/fleet` (servers, registry logins),
-  `internal/docker` (Docker operations) — features, flat, one package each.
+- `internal/identity`, `internal/access`, `internal/audit`, `internal/fleet` (servers, agent
+  credentials, registry logins), `internal/docker` (Docker operations) — features, flat, one
+  package each.
+- `internal/tunnel` (streams over one connection), `internal/hub` (connected agents, server side),
+  `internal/agent` (the agent itself). A change to how a stream starts or what a stream type
+  carries needs a new `tunnel.ProtocolVersion`: agents in the field speak the old one.
 - `internal/api/` — HTTP layer. `api/openapi.yaml` is the source of truth: every
   operation must declare `x-kaze-access` and `x-kaze-audit`.
 - `internal/store/` — sqlc queries (`queries/*.sql`) and migrations (`migration/*.sql`).
@@ -31,4 +36,4 @@ Before any Go coding, review, debugging, troubleshooting, or setup task, load th
 ## Rules
 
 - Schema changes go in a new file under `internal/store/migration/` and need a human review.
-- Never log emails, tokens, passwords or the database URL.
+- Never log emails, tokens, passwords, agent credentials or the database URL.
