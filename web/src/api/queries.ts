@@ -1,0 +1,101 @@
+import { queryOptions } from "@tanstack/react-query"
+
+import { api, unwrap } from "./client"
+
+/** How often lists that change by themselves are fetched again. */
+const REFRESH_MS = 5000
+
+export const meQuery = queryOptions({
+  queryKey: ["me"],
+  queryFn: () => unwrap(api.GET("/auth/me")),
+  staleTime: 60_000,
+})
+
+export const groupsQuery = queryOptions({
+  queryKey: ["groups"],
+  queryFn: () => unwrap(api.GET("/groups")),
+  // Groups rarely change, but a new one must show up without a reload.
+  refetchInterval: 6 * REFRESH_MS,
+})
+
+export const serversQuery = queryOptions({
+  queryKey: ["servers"],
+  queryFn: () => unwrap(api.GET("/servers")),
+  refetchInterval: REFRESH_MS,
+})
+
+export function serverQuery(serverId: string) {
+  return queryOptions({
+    queryKey: ["servers", serverId],
+    queryFn: () =>
+      unwrap(api.GET("/servers/{id}", { params: { path: { id: serverId } } })),
+    refetchInterval: REFRESH_MS,
+  })
+}
+
+export function containersQuery(serverId: string) {
+  return queryOptions({
+    queryKey: ["servers", serverId, "containers"],
+    queryFn: () =>
+      unwrap(
+        api.GET("/servers/{id}/docker/containers", {
+          params: { path: { id: serverId }, query: { all: true } },
+        })
+      ),
+    refetchInterval: REFRESH_MS,
+  })
+}
+
+export function containerQuery(serverId: string, containerId: string) {
+  return queryOptions({
+    queryKey: ["servers", serverId, "containers", containerId],
+    queryFn: () =>
+      unwrap(
+        api.GET("/servers/{id}/docker/containers/{cid}", {
+          params: { path: { id: serverId, cid: containerId } },
+        })
+      ) as Promise<ContainerDetails>,
+    refetchInterval: REFRESH_MS,
+  })
+}
+
+/**
+ * The parts of Docker's own container description the dashboard reads. The
+ * API passes Docker's JSON through, so every field may be missing.
+ */
+export type ContainerDetails = {
+  Id?: string
+  Name?: string
+  Created?: string
+  Path?: string
+  Args?: string[]
+  State?: {
+    Status?: string
+    Running?: boolean
+    ExitCode?: number
+    StartedAt?: string
+    FinishedAt?: string
+    Error?: string
+  }
+  Config?: {
+    Image?: string
+    Env?: string[]
+    Cmd?: string[] | null
+    Entrypoint?: string[] | null
+    Labels?: Record<string, string>
+  }
+  HostConfig?: {
+    RestartPolicy?: { Name?: string; MaximumRetryCount?: number }
+  }
+  Mounts?: {
+    Type?: string
+    Name?: string
+    Source?: string
+    Destination?: string
+    RW?: boolean
+  }[]
+  NetworkSettings?: {
+    Ports?: Record<string, { HostIp?: string; HostPort?: string }[] | null>
+    Networks?: Record<string, { IPAddress?: string }>
+  }
+}

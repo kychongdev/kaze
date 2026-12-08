@@ -1,0 +1,300 @@
+import { useState } from "react"
+import { useQuery, useSuspenseQuery } from "@tanstack/react-query"
+import { Link } from "@tanstack/react-router"
+
+import { can, isStatus, type Container, type Server } from "@/api/client"
+import { containersQuery, meQuery, serverQuery } from "@/api/queries"
+import { PageHeader } from "@/components/page-header"
+import { ServerUnreachable } from "@/components/server-unreachable"
+import { LoadError, LoadingRows } from "@/components/states"
+import { ContainerState, ServerStatus } from "@/components/status"
+import {
+  Breadcrumb,
+  BreadcrumbItem,
+  BreadcrumbLink,
+  BreadcrumbList,
+  BreadcrumbPage,
+  BreadcrumbSeparator,
+} from "@/components/ui/breadcrumb"
+import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
+import { Field, FieldLabel } from "@/components/ui/field"
+import { Input } from "@/components/ui/input"
+import { Skeleton } from "@/components/ui/skeleton"
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table"
+import { ContainerActions } from "@/features/container-actions"
+import { usePageTitle } from "@/lib/use-page-title"
+
+/** One server: what it is, and the containers on it. */
+export function ServerPage({ serverId }: { serverId: string }) {
+  const server = useQuery(serverQuery(serverId))
+
+  usePageTitle(server.data?.name ?? "Server")
+
+  if (server.isPending) {
+    return (
+      <div className="flex flex-col gap-4" role="status">
+        <span className="sr-only">Loading the server</span>
+        <Skeleton className="h-4 w-40" />
+        <Skeleton className="h-8 w-64" />
+        <Skeleton className="h-4 w-96 max-w-full" />
+      </div>
+    )
+  }
+
+  if (server.isError) {
+    return (
+      <>
+        <ServerBreadcrumb name="Server" />
+        <LoadError
+          title={isStatus(server.error, 404) ? "There is no such server" : "The server could not be loaded"}
+          error={server.error}
+          onRetry={isStatus(server.error, 404) ? undefined : () => void server.refetch()}
+        />
+      </>
+    )
+  }
+
+  const facts = [
+    server.data.hostname,
+    server.data.os,
+    server.data.arch,
+    server.data.docker_version && `Docker ${server.data.docker_version}`,
+    server.data.agent_version && `agent ${server.data.agent_version}`,
+  ].filter(Boolean)
+
+  return (
+    <>
+      <ServerBreadcrumb name={server.data.name} />
+      <PageHeader
+        title={server.data.name}
+        description={facts.length > 0 ? facts.join(" · ") : undefined}
+        actions={<ServerStatus status={server.data.status} />}
+      />
+      {server.data.status === "online" ? (
+        <Containers server={server.data} />
+      ) : (
+        <ServerUnreachable server={server.data} />
+      )}
+    </>
+  )
+}
+
+function ServerBreadcrumb({ name }: { name: string }) {
+  return (
+    <Breadcrumb className="mb-4">
+      <BreadcrumbList>
+        <BreadcrumbItem>
+          <BreadcrumbLink render={<Link to="/servers" />}>Servers</BreadcrumbLink>
+        </BreadcrumbItem>
+        <BreadcrumbSeparator />
+        <BreadcrumbItem>
+          <BreadcrumbPage>{name}</BreadcrumbPage>
+        </BreadcrumbItem>
+      </BreadcrumbList>
+    </Breadcrumb>
+  )
+}
+
+function Containers({ server }: { server: Server }) {
+  const { data: me } = useSuspenseQuery(meQuery)
+  const containers = useQuery(containersQuery(server.id))
+  const [filter, setFilter] = useState("")
+  const [isHidingStopped, setIsHidingStopped] = useState(false)
+
+  const canControl = can(me, "container.start_stop", server.group_id)
+  const columns = canControl ? 6 : 5
+
+  if (containers.isError) {
+    return (
+      <LoadError
+        title="The containers could not be loaded"
+        error={containers.error}
+        onRetry={() => void containers.refetch()}
+      />
+    )
+  }
+
+  const all = containers.data ?? []
+  const needle = filter.trim().toLowerCase()
+  const shown = all.filter(
+    (container) =>
+      (!isHidingStopped || container.state === "running") &&
+      (needle === "" ||
+        container.name.toLowerCase().includes(needle) ||
+        container.image.toLowerCase().includes(needle))
+  )
+
+  if (containers.isSuccess && all.length === 0) {
+    return (
+      <Empty className="border">
+        <EmptyHeader>
+          <EmptyTitle>No containers on this server</EmptyTitle>
+          <EmptyDescription>
+            Docker is running and answered, but it has no containers yet. Containers started
+            on the server with Docker or Compose show up here by themselves.
+          </EmptyDescription>
+        </EmptyHeader>
+      </Empty>
+    )
+  }
+
+  const running = all.filter((container) => container.state === "running").length
+
+  return (
+    <section aria-labelledby="containers-heading">
+      <div className="mb-3 flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
+        <div>
+          <h2 id="containers-heading" className="font-heading text-lg font-semibold">
+            Containers
+          </h2>
+          {containers.isSuccess ? (
+            <p className="text-sm text-muted-foreground">
+              {running} running, {all.length - running} stopped
+            </p>
+          ) : null}
+        </div>
+        <div className="flex flex-wrap items-end gap-x-6 gap-y-3">
+          <Field orientation="horizontal" className="w-auto">
+            <Checkbox
+              id="hide-stopped"
+              checked={isHidingStopped}
+              onCheckedChange={(checked) => setIsHidingStopped(checked === true)}
+            />
+            <FieldLabel htmlFor="hide-stopped" className="font-normal normal-case tracking-normal">
+              Running only
+            </FieldLabel>
+          </Field>
+          <Field className="w-56 gap-1">
+            <FieldLabel htmlFor="container-filter">Filter</FieldLabel>
+            <Input
+              id="container-filter"
+              type="search"
+              placeholder="Name or image"
+              value={filter}
+              onChange={(event) => setFilter(event.target.value)}
+            />
+          </Field>
+        </div>
+      </div>
+
+      {containers.isSuccess && shown.length === 0 ? (
+        <Empty className="border">
+          <EmptyHeader>
+            <EmptyTitle>Nothing matches</EmptyTitle>
+            <EmptyDescription>
+              None of the {all.length} containers on this server fit the filter.
+            </EmptyDescription>
+          </EmptyHeader>
+          <EmptyContent>
+            <Button
+              variant="outline"
+              onClick={() => {
+                setFilter("")
+                setIsHidingStopped(false)
+              }}
+            >
+              Show all containers
+            </Button>
+          </EmptyContent>
+        </Empty>
+      ) : (
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Name</TableHead>
+              <TableHead>State</TableHead>
+              <TableHead className="hidden md:table-cell">Image</TableHead>
+              <TableHead className="hidden sm:table-cell">Since</TableHead>
+              <TableHead className="hidden lg:table-cell">Ports</TableHead>
+              {canControl ? (
+                <TableHead>
+                  <span className="sr-only">Actions</span>
+                </TableHead>
+              ) : null}
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {containers.isPending ? (
+              <LoadingRows columns={columns} label="Loading containers" />
+            ) : (
+              shown.map((container) => (
+                <ContainerRow
+                  key={container.id}
+                  serverId={server.id}
+                  container={container}
+                  canControl={canControl}
+                />
+              ))
+            )}
+          </TableBody>
+        </Table>
+      )}
+    </section>
+  )
+}
+
+function ContainerRow({
+  serverId,
+  container,
+  canControl,
+}: {
+  serverId: string
+  container: Container
+  canControl: boolean
+}) {
+  return (
+    <TableRow>
+      <TableCell className="font-medium">
+        <Link
+          to="/servers/$serverId/containers/$containerId"
+          params={{ serverId, containerId: container.name }}
+          search={{}}
+          className="inline-flex items-center underline-offset-4 hover:underline max-sm:min-h-11"
+        >
+          {container.name}
+        </Link>
+      </TableCell>
+      <TableCell>
+        <ContainerState state={container.state} />
+      </TableCell>
+      <TableCell className="hidden max-w-64 truncate font-mono text-xs text-muted-foreground md:table-cell">
+        {container.image}
+      </TableCell>
+      <TableCell className="hidden text-muted-foreground sm:table-cell">
+        {container.status}
+      </TableCell>
+      <TableCell className="hidden font-mono text-xs text-muted-foreground lg:table-cell">
+        {formatPorts(container)}
+      </TableCell>
+      {canControl ? (
+        <TableCell className="w-px py-1">
+          <ContainerActions
+            serverId={serverId}
+            name={container.name}
+            state={container.state}
+            variant="icons"
+          />
+        </TableCell>
+      ) : null}
+    </TableRow>
+  )
+}
+
+/** "8080→80/tcp" for each published port, the way `docker ps` words it. */
+function formatPorts(container: Container): string {
+  const published = container.ports.filter((port) => port.host_port)
+  const unique = new Set(
+    published.map((port) => `${port.host_port}→${port.container_port}/${port.protocol}`)
+  )
+
+  return [...unique].join(", ")
+}

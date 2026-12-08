@@ -1,0 +1,206 @@
+import { lazy, Suspense } from "react"
+import { QueryCache, QueryClient } from "@tanstack/react-query"
+import {
+  createRootRouteWithContext,
+  createRoute,
+  createRouter,
+  Link,
+  Outlet,
+  redirect,
+} from "@tanstack/react-router"
+
+import { ApiError, isStatus } from "@/api/client"
+import { meQuery } from "@/api/queries"
+import { AppShell } from "@/components/app-shell"
+import { AuthFrame } from "@/components/auth-frame"
+import { LoadError } from "@/components/states"
+import { buttonVariants } from "@/components/ui/button"
+import { Spinner } from "@/components/ui/spinner"
+import { usePageTitle } from "@/lib/use-page-title"
+import { CONTAINER_TABS, ContainerPage, type ContainerTab } from "@/pages/container"
+import { LoginPage } from "@/pages/login"
+import { ServerPage } from "@/pages/server"
+import { ServersPage } from "@/pages/servers"
+
+// The setup page is opened once per person and brings the QR code library
+// with it, so it is fetched only when a setup link is opened.
+const SetupPage = lazy(() =>
+  import("@/pages/setup").then((module) => ({ default: module.SetupPage }))
+)
+
+const UNAUTHORIZED = 401
+
+export const queryClient = new QueryClient({
+  queryCache: new QueryCache({
+    // A session can end while a page is open. The next answer that says so
+    // sends the user to the sign-in page and back to where they were.
+    onError: (error) => {
+      const isOnSignIn = window.location.pathname === "/login"
+
+      if (isStatus(error, UNAUTHORIZED) && !isOnSignIn) {
+        queryClient.clear()
+        void router.navigate({
+          to: "/login",
+          search: { redirect: window.location.pathname + window.location.search },
+        })
+      }
+    },
+  }),
+  defaultOptions: {
+    queries: {
+      // Asking again does not change an answer like "not found" or "not allowed".
+      retry: (failures, error) =>
+        failures < 2 && !(error instanceof ApiError && error.status >= 400 && error.status < 500),
+      staleTime: 2000,
+    },
+  },
+})
+
+const rootRoute = createRootRouteWithContext<{ queryClient: QueryClient }>()({
+  component: Outlet,
+  notFoundComponent: NotFound,
+})
+
+type LoginSearch = { redirect?: string; ready?: boolean }
+
+const loginRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/login",
+  validateSearch: (search: Record<string, unknown>): LoginSearch => ({
+    redirect: typeof search.redirect === "string" ? search.redirect : undefined,
+    ready: search.ready === true || search.ready === "true" ? true : undefined,
+  }),
+  component: function LoginRoute() {
+    const search = loginRoute.useSearch()
+
+    return <LoginPage redirectTo={search.redirect} isNewAccount={search.ready === true} />
+  },
+})
+
+const setupRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/setup/$token",
+  component: function SetupRoute() {
+    const { token } = setupRoute.useParams()
+
+    return (
+      <Suspense fallback={<PageLoading label="Loading" />}>
+        <SetupPage token={token} />
+      </Suspense>
+    )
+  },
+})
+
+/** Everything under this route needs a signed-in user. */
+const appRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  id: "app",
+  beforeLoad: async ({ context, location }) => {
+    try {
+      await context.queryClient.ensureQueryData(meQuery)
+    } catch (error) {
+      if (isStatus(error, UNAUTHORIZED)) {
+        throw redirect({ to: "/login", search: { redirect: location.href } })
+      }
+
+      throw error
+    }
+  },
+  component: AppShell,
+  pendingComponent: () => <PageLoading label="Loading Kaze" />,
+  errorComponent: ({ error, reset }) => (
+    <AuthFrame title="Kaze could not start">
+      <LoadError title="Your account could not be loaded" error={error} onRetry={reset} />
+    </AuthFrame>
+  ),
+})
+
+const indexRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/",
+  beforeLoad: () => {
+    throw redirect({ to: "/servers" })
+  },
+})
+
+const serversRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/servers",
+  component: ServersPage,
+})
+
+const serverRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/servers/$serverId",
+  component: function ServerRoute() {
+    const { serverId } = serverRoute.useParams()
+
+    return <ServerPage key={serverId} serverId={serverId} />
+  },
+})
+
+const containerRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/servers/$serverId/containers/$containerId",
+  validateSearch: (search: Record<string, unknown>): { tab?: ContainerTab } => ({
+    tab: CONTAINER_TABS.find((tab) => tab === search.tab),
+  }),
+  component: function ContainerRoute() {
+    const { serverId, containerId } = containerRoute.useParams()
+    const { tab } = containerRoute.useSearch()
+
+    return (
+      <ContainerPage
+        key={`${serverId}/${containerId}`}
+        serverId={serverId}
+        containerId={containerId}
+        tab={tab ?? "logs"}
+      />
+    )
+  },
+})
+
+function PageLoading({ label }: { label: string }) {
+  return (
+    <div
+      className="flex min-h-svh items-center justify-center gap-2 text-sm text-muted-foreground"
+      role="status"
+    >
+      <Spinner /> {label}
+    </div>
+  )
+}
+
+function NotFound() {
+  usePageTitle("Not found")
+
+  return (
+    <AuthFrame
+      title="There is nothing at this address"
+      description="The link may be old, or the address was mistyped."
+    >
+      {/* A link that looks like a button: it goes somewhere, so it is a link. */}
+      <Link to="/servers" className={buttonVariants()}>
+        Go to the servers
+      </Link>
+    </AuthFrame>
+  )
+}
+
+const routeTree = rootRoute.addChildren([
+  loginRoute,
+  setupRoute,
+  appRoute.addChildren([indexRoute, serversRoute, serverRoute, containerRoute]),
+])
+
+export const router = createRouter({
+  routeTree,
+  context: { queryClient },
+  defaultPreload: false,
+})
+
+declare module "@tanstack/react-router" {
+  interface Register {
+    router: typeof router
+  }
+}

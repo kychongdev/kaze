@@ -1,0 +1,61 @@
+# Kaze dashboard: design direction
+
+Kaze is a working tool for the engineers of one organisation. They open it to
+find a server or a container, see what state it is in, and act on it.
+
+Dial: ENERGY 1 / RHYTHM 2 / MOTION 1
+
+- **Calm and dense.** Tables before cards, many rows per screen, no decoration.
+- **Motion** only where it says something: a spinner while something loads.
+  Nothing moves on a loop, and the terminal cursor does not blink.
+
+## Identity
+
+- **Name and mark.** "Kaze" is Japanese for wind. The mark is three lines of
+  wind in the brand green (`src/components/logo.tsx`). It is a stand-in until
+  there is a designed logo.
+- **Typeface.** Public Sans for headings, Noto Sans for text, both chosen with
+  the shadcn preset. The system's fixed-width font for logs, IDs and commands,
+  where every character must be the same width.
+- **Shape.** Square corners everywhere, from the `sera` style. Buttons, tabs
+  and table headings are small capitals with wide spacing: that is the style
+  the preset was chosen for, so it stays.
+
+## Color
+
+- Neutral greys carry everything.
+- **Green is the one accent.** It marks the main action of a screen and the
+  states "online" and "running". Nothing else is green.
+- Red is for errors and for removing things. Amber is for states that need a
+  look but are not failures (paused, agent needs upgrade).
+- A state is never told by color alone: it is always a word, and the mark in
+  front of the word also differs in shape.
+- Logs and the terminal are dark in both themes, because program output
+  assumes a dark background.
+- Both themes must pass WCAG AA. The pairings were measured; measure again
+  when a token in `src/index.css` changes.
+
+## Layout
+
+- One top bar. There is one area so far (servers), and a sidebar with one
+  entry would only take width from the tables. Revisit when there are more
+  areas than fit in a bar.
+- Every screen is built around the decision made on it. The servers list
+  answers "which server, and is it reachable?", so the state comes right after
+  the name.
+- On a phone, tables keep the name, the state and the actions and drop the
+  rest. Nothing scrolls sideways.
+
+## Words
+
+- Short sentences, plain words, no exclamation marks.
+- Every empty, loading and error state says what is going on and what to do
+  next. "No data" is not a message.
+- Errors show the sentence the API wrote. Raw technical errors are never shown.
+
+## Rules that are easy to break
+
+- A control that goes somewhere is a link; one that does something is a button.
+- No button without a working action, and no navigation entry for a page
+  that does not exist yet.
+- Numbers on screen are real, counted from what the API returned.
