@@ -61,10 +61,13 @@ export function UpgradeAgent({
     <>
       <Alert className="mb-6">
         <CircleArrowUpIcon />
-        <AlertTitle>The agent can be upgraded</AlertTitle>
+        {/* "Not the same", not "older": Kaze cannot tell which of two
+            builds is newer, and after Kaze was put back to an earlier
+            build the agent is the newer one. */}
+        <AlertTitle>The agent is not the same version as Kaze</AlertTitle>
         <AlertDescription>
           <p>
-            {`This server runs agent ${server.agent_version || "of an unknown version"}; Kaze is ${kazeVersion}.`}
+            {`This server runs agent ${server.agent_version || "of an unknown version"}; Kaze is ${kazeVersion}. Upgrading gives the agent Kaze's version.`}
           </p>
           {/* Under the text, not beside it: a phone has no room beside. */}
           <Button
