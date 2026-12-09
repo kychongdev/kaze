@@ -19,6 +19,12 @@ import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 
 /**
+ * How long an agent gets to come back with its new version. A restart
+ * takes a few seconds; after this the banner stops saying "restarting".
+ */
+const RESTART_LIMIT_MS = 60_000
+
+/**
  * Says that a server's agent is not the version of Kaze, and upgrades it.
  * Show it only to someone who may upgrade the agent of an online server.
  */
@@ -39,8 +45,13 @@ export function UpgradeAgent({
   // Why the last attempt failed, kept in the banner: a toast is gone
   // before a long reason is read.
   const [failure, setFailure] = useState<string | null>(null)
-  const isRestarting =
-    upgradedTo !== null && server.agent_version !== upgradedTo
+  // Set when the agent had RESTART_LIMIT_MS and still reports another
+  // version: it did not take the upgrade, and "restarting" would stay for
+  // good with no way to try again.
+  const [isOverdue, setIsOverdue] = useState(false)
+  const isWaiting = upgradedTo !== null && server.agent_version !== upgradedTo
+  const isRestarting = isWaiting && !isOverdue
+  const didNotRestart = isWaiting && isOverdue
 
   const upgrade = useMutation({
     mutationFn: () =>
@@ -52,7 +63,13 @@ export function UpgradeAgent({
     onSuccess: async (result) => {
       setIsOpen(false)
       setFailure(null)
+      setIsOverdue(false)
       setUpgradedTo(result.version)
+      // Started here, by the click that asked for the upgrade. When the new
+      // version shows first, the page takes this banner away and the timer
+      // changes nothing. No second timer can run beside it: there is no
+      // button to upgrade again until this one has fired.
+      window.setTimeout(() => setIsOverdue(true), RESTART_LIMIT_MS)
       toast.success(
         `${server.name} is restarting with agent ${result.version}`,
         {
@@ -63,6 +80,8 @@ export function UpgradeAgent({
     },
     onError: (error) => {
       setIsOpen(false)
+      // This attempt's reason replaces what was said about an earlier one.
+      setUpgradedTo(null)
       setFailure(messageOf(error))
       toast.error(`The agent of ${server.name} was not upgraded`)
     },
@@ -85,6 +104,11 @@ export function UpgradeAgent({
               {`The last attempt failed: ${failure}`}
             </p>
           ) : null}
+          {didNotRestart ? (
+            <p className="mt-1 text-destructive">
+              {`The agent was told to restart with ${upgradedTo} and still reports another version after a minute. It may not have taken the upgrade.`}
+            </p>
+          ) : null}
           {/* Under the text, not beside it: a phone has no room beside. */}
           {isRestarting ? (
             <p className="mt-2 flex items-center gap-2" role="status">
@@ -98,7 +122,9 @@ export function UpgradeAgent({
               className="mt-2"
               onClick={() => setIsOpen(true)}
             >
-              {failure === null ? "Upgrade agent" : "Try again"}
+              {failure === null && !didNotRestart
+                ? "Upgrade agent"
+                : "Try again"}
             </Button>
           )}
         </AlertDescription>
