@@ -35,6 +35,7 @@ import {
   meQuery,
   serverQuery,
 } from "@/api/queries"
+import { RevealButton } from "@/components/hidden-values"
 import { PageHeader } from "@/components/page-header"
 import { LoadError, LoadingRows } from "@/components/states"
 import { ComposeState, ContainerState, DeployResult } from "@/components/status"
@@ -80,6 +81,7 @@ import {
 import { ComposeBreadcrumb } from "@/features/compose-breadcrumb"
 import { ComposeEditor, type ComposeFiles } from "@/features/compose-editor"
 import { ComposeOutput, useComposeRun } from "@/features/compose-run"
+import { lineCount } from "@/lib/environment"
 import { dateTime, timeAgo } from "@/lib/format"
 import { usePageTitle } from "@/lib/use-page-title"
 
@@ -916,6 +918,7 @@ function ViewFiles({
               title=".env"
               content={files.data.env}
               empty="This version has no .env file."
+              isSecret
             />
           </div>
         )}
@@ -928,20 +931,39 @@ function FileBlock({
   title,
   content,
   empty,
+  isSecret = false,
 }: {
   title: string
   content: string
   empty?: string
+  /** Hidden until "Show", like every .env file. */
+  isSecret?: boolean
 }) {
+  const [isRevealed, setIsRevealed] = useState(false)
+  const isShown = !isSecret || isRevealed
+
   return (
     <div className="flex flex-col gap-1">
-      <h3 className="text-xs font-medium tracking-wide uppercase">{title}</h3>
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="text-xs font-medium tracking-wide uppercase">{title}</h3>
+        {isSecret && content !== "" ? (
+          <RevealButton
+            isShown={isRevealed}
+            onToggle={() => setIsRevealed(!isRevealed)}
+            what={title}
+          />
+        ) : null}
+      </div>
       {content === "" && empty ? (
         <p className="text-sm text-muted-foreground">{empty}</p>
-      ) : (
+      ) : isShown ? (
         <pre className="overflow-auto bg-muted p-3 font-mono text-xs/5">
           {content}
         </pre>
+      ) : (
+        <p className="border border-dashed p-3 text-sm text-muted-foreground">
+          {`Hidden: ${lineCount(content)} ${lineCount(content) === 1 ? "line" : "lines"}, which may hold passwords.`}
+        </p>
       )}
     </div>
   )

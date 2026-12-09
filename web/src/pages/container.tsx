@@ -16,6 +16,7 @@ import {
   serverQuery,
   type ContainerDetails,
 } from "@/api/queries"
+import { EnvironmentList } from "@/components/hidden-values"
 import { NotAllowed } from "@/components/not-allowed"
 import { PageHeader } from "@/components/page-header"
 import { ServerUnreachable } from "@/components/server-unreachable"
@@ -427,7 +428,7 @@ function Details({ details }: { details: ContainerDetails }) {
         <ValueList values={networks} empty="None" />
       </Fact>
       <Fact term="Environment">
-        <ValueList values={environment} empty="None" />
+        <EnvironmentList entries={environment} />
       </Fact>
     </dl>
   )

@@ -1,3 +1,6 @@
+import { useState } from "react"
+
+import { RevealButton } from "@/components/hidden-values"
 import {
   Field,
   FieldDescription,
@@ -5,6 +8,7 @@ import {
   FieldLabel,
 } from "@/components/ui/field"
 import { Textarea } from "@/components/ui/textarea"
+import { lineCount } from "@/lib/environment"
 
 export type ComposeFiles = { compose: string; env: string }
 
@@ -20,6 +24,13 @@ export function ComposeEditor({
   isDisabled?: boolean
   idPrefix: string
 }) {
+  // The .env file may hold passwords, so it starts hidden. An empty one
+  // has nothing to hide, and typing in it counts as showing it, so it does
+  // not vanish under the cursor. The files can arrive after the first
+  // render, which is why this is not decided once when the page opens.
+  const [isEnvRevealed, setIsEnvRevealed] = useState(false)
+  const isEnvShown = isEnvRevealed || files.env === ""
+
   return (
     <FieldGroup>
       <Field>
@@ -45,18 +56,39 @@ export function ComposeEditor({
         </FieldDescription>
       </Field>
       <Field>
-        <FieldLabel htmlFor={`${idPrefix}-env`}>.env</FieldLabel>
-        <Textarea
-          id={`${idPrefix}-env`}
-          value={files.env}
-          onChange={(event) => onChange({ ...files, env: event.target.value })}
-          disabled={isDisabled}
-          spellCheck={false}
-          autoCapitalize="off"
-          autoComplete="off"
-          placeholder="TAG=1.29"
-          className="min-h-20 font-mono text-base/6 sm:text-xs/5 md:text-xs/5"
-        />
+        <div className="flex items-center justify-between gap-2">
+          <FieldLabel htmlFor={`${idPrefix}-env`}>.env</FieldLabel>
+          {files.env !== "" ? (
+            <RevealButton
+              isShown={isEnvShown}
+              onToggle={() => setIsEnvRevealed(!isEnvRevealed)}
+              what=".env"
+            />
+          ) : null}
+        </div>
+        {isEnvShown ? (
+          <Textarea
+            id={`${idPrefix}-env`}
+            value={files.env}
+            onChange={(event) => {
+              setIsEnvRevealed(true)
+              onChange({ ...files, env: event.target.value })
+            }}
+            disabled={isDisabled}
+            spellCheck={false}
+            autoCapitalize="off"
+            autoComplete="off"
+            placeholder="TAG=1.29"
+            className="min-h-20 font-mono text-base/6 sm:text-xs/5 md:text-xs/5"
+          />
+        ) : (
+          <p
+            id={`${idPrefix}-env`}
+            className="flex min-h-20 items-center border border-dashed px-3 text-sm text-muted-foreground"
+          >
+            {`Hidden: ${lineCount(files.env)} ${lineCount(files.env) === 1 ? "line" : "lines"}, which may hold passwords. Show it to read or change it.`}
+          </p>
+        )}
         <FieldDescription>
           Variables for the Compose file, such as ${"{TAG}"}. Kaze stores it
           encrypted. Leave it empty for none.
