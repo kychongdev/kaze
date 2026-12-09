@@ -1,4 +1,4 @@
-import { lazy, Suspense, type ReactNode } from "react"
+import { lazy, Suspense, useState, type ReactNode } from "react"
 import {
   useMutation,
   useQuery,
@@ -85,6 +85,14 @@ export function ContainerPage({
   const server = useQuery(serverQuery(serverId))
   const container = useQuery(containerQuery(serverId, containerId))
   const navigate = useNavigate()
+  // The terminals are opened only when their tab is first shown, and are
+  // kept from then on. Set while rendering, as the tab comes from the
+  // address and the back button as well as from a click.
+  const [hasOpenedTerminal, setHasOpenedTerminal] = useState(tab === "terminal")
+
+  if (tab === "terminal" && !hasOpenedTerminal) {
+    setHasOpenedTerminal(true)
+  }
 
   const name = (container.data?.Name ?? containerId).replace(/^\//, "")
 
@@ -249,7 +257,9 @@ export function ContainerPage({
           )}
         </TabsContent>
 
-        <TabsContent value="terminal">
+        {/* Once opened, the terminals stay connected while Logs or Details
+            is shown. */}
+        <TabsContent value="terminal" keepMounted={hasOpenedTerminal}>
           {!canExec ? (
             <NotAllowed>
               Your account may not open a terminal in containers in this

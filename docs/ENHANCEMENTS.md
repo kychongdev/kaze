@@ -1,7 +1,7 @@
 # Kaze: dashboard enhancements
 
-Status: agreed, 2026-12-09. Items 1, 3, 5, 6, 7 and 8 are built; the
-others are not yet. These are smaller changes than the phases in [PLAN-2.md](PLAN-2.md);
+Status: agreed, 2026-12-09. Items 1, 3, 5, 6, 7 and 8 and step A of item 2
+are built; the others are not yet. These are smaller changes than the phases in [PLAN-2.md](PLAN-2.md);
 each item can be built and shipped on its own. Each says what is there today and what was decided. The
 rules of [PLAN.md](PLAN.md) hold: every new operation declares its access and
 audit, schema changes go in a new migration and need a human review, a
@@ -47,6 +47,9 @@ terminal that got no **input** for `KAZE_TERMINAL_IDLE` (default 30 minutes,
 `internal/api/exec.go`).
 
 ### Step A: tabs and the timeout
+
+**Status: built** (2026-12-09). The warning comes half way when
+`KAZE_TERMINAL_IDLE` is under two minutes (its smallest value is one).
 
 - A row of tabs above the terminal, "Terminal 1", "Terminal 2", …, and a "+"
   button, on both the server and the container terminal.
