@@ -60,6 +60,17 @@ func (s *Service) SetUserGrants(ctx context.Context, userID uuid.UUID, grants Gr
 	var saved Grants
 
 	err := store.InTx(ctx, s.pool, func(q *store.Queries) error {
+		// Two replacements for the same user wait for each other here.
+		// Without the lock each could delete before the other inserts, and
+		// the user would end up with both sets together.
+		if _, err := q.GetUserForUpdate(ctx, userID); err != nil {
+			if store.IsNotFound(err) {
+				return ErrUserNotFound
+			}
+
+			return fmt.Errorf("locking user %s: %w", userID, err)
+		}
+
 		if err := checkGrantTargets(ctx, q, grants); err != nil {
 			return err
 		}

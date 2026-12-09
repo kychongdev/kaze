@@ -57,6 +57,7 @@ var knownProblems = []struct {
 	detail string
 }{
 	{err: identity.ErrNotFound, status: http.StatusNotFound, detail: "No such user."},
+	{err: access.ErrUserNotFound, status: http.StatusNotFound, detail: "No such user."},
 	{err: identity.ErrEmailTaken, status: http.StatusConflict, detail: "Another user already has this email."},
 	{err: identity.ErrInvalidEmail, status: http.StatusBadRequest, detail: "The email address is not valid."},
 	{err: identity.ErrInvalidName, status: http.StatusBadRequest, detail: "The name must be 1 to 100 characters."},

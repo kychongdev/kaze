@@ -42,6 +42,9 @@ var (
 	ErrTooManyGrants = errors.New("access: too many grants for one user")
 	// ErrUnknownGroup is returned when a grant names a group that does not exist.
 	ErrUnknownGroup = errors.New("access: grant refers to an unknown group")
+	// ErrUserNotFound is returned when the user whose grants are replaced
+	// does not exist (any more).
+	ErrUserNotFound = errors.New("access: user not found")
 )
 
 // Subject is the user a decision is made about.
