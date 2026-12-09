@@ -97,6 +97,11 @@ of its `terminal_sessions` record. What the plan did not say:
 - **Removing a server** ends its shells first.
 - **Superadmins** find everyone's open terminals on the server's page, with
   an End button. `GET /servers/{id}/terminals?everyone=true` lists them.
+- **Everyone else** finds their own there: each one is a link to the page
+  it is on (the server's terminal, or the Terminal tab of its container)
+  and has an End button. A terminal page that can open no more, because
+  the account's other terminals on the server are on other pages, says so
+  under its tabs and links to that list.
 - **Closing a tab** ends its shell (`DELETE /servers/{id}/terminals/{tid}`);
   leaving the page or reloading does not. A lost connection offers
   "Reconnect here". Closing a tab that lost its connection ends the shell

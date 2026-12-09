@@ -1,4 +1,10 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import {
+  useMutation,
+  useQuery,
+  useQueryClient,
+  useSuspenseQuery,
+} from "@tanstack/react-query"
+import { Link } from "@tanstack/react-router"
 import { toast } from "sonner"
 
 import {
@@ -8,7 +14,7 @@ import {
   type OpenTerminal,
   type Server,
 } from "@/api/client"
-import { terminalsQuery } from "@/api/queries"
+import { meQuery, terminalsQuery } from "@/api/queries"
 import { LoadError, LoadingRows } from "@/components/states"
 import {
   AlertDialog,
@@ -32,13 +38,26 @@ import {
 } from "@/components/ui/table"
 import { dateTime, timeAgo } from "@/lib/format"
 
+// As the names in the other tables: a link is the heavier text.
+const LINK =
+  "inline-flex items-center font-medium underline-offset-4 hover:underline max-sm:min-h-11"
+
 /**
- * Everyone's open terminals on a server, for superadmins: whose they are
- * and where, never what is in them. Any of them can be ended here.
+ * The open terminals on a server: the reader's own, each with a link to the
+ * page it is on, or for superadmins everyone's. Whose they are and where,
+ * never what is in them. Any that is listed can be ended here.
  */
-export function OpenTerminals({ server }: { server: Server }) {
+export function OpenTerminals({
+  server,
+  isEveryone,
+}: {
+  server: Server
+  /** Everyone's, for superadmins. Otherwise only the reader's own. */
+  isEveryone: boolean
+}) {
+  const { data: me } = useSuspenseQuery(meQuery)
   const terminals = useQuery({
-    ...terminalsQuery(server.id, true),
+    ...terminalsQuery(server.id, isEveryone),
     refetchInterval: 15_000,
   })
 
@@ -52,9 +71,13 @@ export function OpenTerminals({ server }: { server: Server }) {
     )
   }
 
-  if (terminals.isSuccess && terminals.data.length === 0) {
+  // The page only knows that someone has a terminal open here. Most readers
+  // have none of their own, and for them nothing may flash by.
+  if (terminals.isPending ? !isEveryone : terminals.data.length === 0) {
     return null
   }
+
+  const columns = isEveryone ? 6 : 5
 
   return (
     <section aria-labelledby="open-terminals-heading" className="mb-8">
@@ -62,16 +85,17 @@ export function OpenTerminals({ server }: { server: Server }) {
         id="open-terminals-heading"
         className="font-heading text-lg font-semibold"
       >
-        Open terminals
+        {isEveryone ? "Open terminals" : "Your open terminals"}
       </h2>
       <p className="mb-3 text-sm text-muted-foreground">
-        Shells that are open on this server, including ones nobody is connected
-        to right now. You see whose they are, not what is in them.
+        {isEveryone
+          ? "Shells that are open on this server, including ones nobody is connected to right now. You see whose they are, not what is in them. Yours are links to the page they are on."
+          : "Your shells that are open on this server. Each one runs until you end it or it is idle too long, and links to the page it is on."}
       </p>
       <Table>
         <TableHeader>
           <TableRow>
-            <TableHead>Owner</TableHead>
+            {isEveryone ? <TableHead>Owner</TableHead> : null}
             <TableHead>Where</TableHead>
             <TableHead className="hidden @xl/page:table-cell">Opened</TableHead>
             <TableHead className="hidden @3xl/page:table-cell">
@@ -87,43 +111,50 @@ export function OpenTerminals({ server }: { server: Server }) {
         </TableHeader>
         <TableBody>
           {terminals.isPending ? (
-            <LoadingRows columns={6} label="Loading the open terminals" />
+            <LoadingRows columns={columns} label="Loading the open terminals" />
           ) : (
-            terminals.data.map((terminal) => (
-              <TableRow key={terminal.id}>
-                <TableCell className="font-medium">
-                  {terminal.user_email || "A deleted user"}
-                </TableCell>
-                <TableCell>
-                  {terminal.kind === "host" ? (
-                    "On the server"
-                  ) : (
-                    <>
-                      In{" "}
-                      <span className="font-mono">{terminal.container_id}</span>
-                    </>
-                  )}
-                </TableCell>
-                <TableCell
-                  className="hidden @xl/page:table-cell"
-                  title={dateTime(terminal.started_at)}
-                >
-                  {timeAgo(terminal.started_at)}
-                </TableCell>
-                <TableCell
-                  className="hidden @3xl/page:table-cell"
-                  title={dateTime(terminal.last_activity_at)}
-                >
-                  {timeAgo(terminal.last_activity_at)}
-                </TableCell>
-                <TableCell className="hidden @xl/page:table-cell">
-                  {terminal.is_attached ? "Yes" : "No"}
-                </TableCell>
-                <TableCell className="text-right">
-                  <EndTerminal server={server} terminal={terminal} />
-                </TableCell>
-              </TableRow>
-            ))
+            terminals.data.map((terminal) => {
+              const isOwn = !isEveryone || terminal.user_email === me.user.email
+
+              return (
+                <TableRow key={terminal.id}>
+                  {isEveryone ? (
+                    <TableCell className="font-medium">
+                      {terminal.user_email || "A deleted user"}
+                    </TableCell>
+                  ) : null}
+                  <TableCell>
+                    <Where
+                      serverId={server.id}
+                      terminal={terminal}
+                      isLinked={isOwn}
+                    />
+                  </TableCell>
+                  <TableCell
+                    className="hidden @xl/page:table-cell"
+                    title={dateTime(terminal.started_at)}
+                  >
+                    {timeAgo(terminal.started_at)}
+                  </TableCell>
+                  <TableCell
+                    className="hidden @3xl/page:table-cell"
+                    title={dateTime(terminal.last_activity_at)}
+                  >
+                    {timeAgo(terminal.last_activity_at)}
+                  </TableCell>
+                  <TableCell className="hidden @xl/page:table-cell">
+                    {terminal.is_attached ? "Yes" : "No"}
+                  </TableCell>
+                  <TableCell className="text-right">
+                    <EndTerminal
+                      server={server}
+                      terminal={terminal}
+                      isOwn={isOwn}
+                    />
+                  </TableCell>
+                </TableRow>
+              )
+            })
           )}
         </TableBody>
       </Table>
@@ -131,15 +162,67 @@ export function OpenTerminals({ server }: { server: Server }) {
   )
 }
 
+/**
+ * Where a terminal is. The reader's own is a link to the page whose tabs
+ * reconnect to it; on that page nobody sees another person's terminal, so
+ * theirs is only named.
+ */
+function Where({
+  serverId,
+  terminal,
+  isLinked,
+}: {
+  serverId: string
+  terminal: OpenTerminal
+  isLinked: boolean
+}) {
+  if (terminal.kind === "host") {
+    return isLinked ? (
+      <Link
+        to="/servers/$serverId/terminal"
+        params={{ serverId }}
+        className={LINK}
+      >
+        On the server
+      </Link>
+    ) : (
+      "On the server"
+    )
+  }
+
+  return (
+    <>
+      In{" "}
+      {isLinked ? (
+        <Link
+          to="/servers/$serverId/containers/$containerId"
+          params={{ serverId, containerId: terminal.container_id }}
+          search={{ tab: "terminal" }}
+          className={`${LINK} font-mono break-all`}
+        >
+          {terminal.container_id}
+        </Link>
+      ) : (
+        <span className="font-mono break-all">{terminal.container_id}</span>
+      )}
+    </>
+  )
+}
+
 function EndTerminal({
   server,
   terminal,
+  isOwn,
 }: {
   server: Server
   terminal: OpenTerminal
+  isOwn: boolean
 }) {
   const queryClient = useQueryClient()
   const owner = terminal.user_email || "a deleted user"
+  const place =
+    terminal.kind === "host" ? "on the server" : `in ${terminal.container_id}`
+  const which = isOwn ? `your terminal ${place}` : `the terminal of ${owner}`
 
   const end = useMutation({
     mutationFn: () =>
@@ -149,7 +232,11 @@ function EndTerminal({
         })
       ),
     onSuccess: async () => {
-      toast.success(`The terminal of ${owner} has ended`)
+      toast.success(
+        isOwn
+          ? `Your terminal ${place} has ended`
+          : `The terminal of ${owner} has ended`
+      )
       await queryClient.invalidateQueries({
         queryKey: ["servers", server.id],
       })
@@ -167,15 +254,18 @@ function EndTerminal({
         render={<Button variant="ghost" size="sm" disabled={end.isPending} />}
       >
         End
-        <span className="sr-only"> the terminal of {owner}</span>
+        <span className="sr-only">
+          {" "}
+          {which}, opened {timeAgo(terminal.started_at)}
+        </span>
       </AlertDialogTrigger>
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>End the terminal of {owner}?</AlertDialogTitle>
+          <AlertDialogTitle>End {which}?</AlertDialogTitle>
           <AlertDialogDescription>
-            Its shell and whatever runs in it stop at once. If {owner} has it
-            open, their window says it was ended. The audit log records that you
-            ended it.
+            {isOwn
+              ? "Its shell and whatever runs in it stop at once. A window that has it open says it was ended."
+              : `Its shell and whatever runs in it stop at once. If ${owner} has it open, their window says it was ended. The audit log records that you ended it.`}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

@@ -160,9 +160,11 @@ export function ServerPage({ serverId }: { serverId: string }) {
       ) : null}
       {server.data.status === "online" &&
       server.data.keeps_terminals &&
-      server.data.open_terminals > 0 &&
-      me.user.is_superadmin ? (
-        <OpenTerminals server={server.data} />
+      server.data.open_terminals > 0 ? (
+        <OpenTerminals
+          server={server.data}
+          isEveryone={me.user.is_superadmin}
+        />
       ) : null}
       {server.data.status === "online" ? (
         <Containers server={server.data} />

@@ -1,5 +1,6 @@
 import { useRef, useState, type KeyboardEvent } from "react"
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query"
+import { Link } from "@tanstack/react-router"
 import { FitAddon } from "@xterm/addon-fit"
 import { Terminal as Xterm } from "@xterm/xterm"
 import {
@@ -309,6 +310,9 @@ function TabRow({
             <TerminalIcon data-icon="inline-start" />
             Open a terminal
           </Button>
+          {elsewhere >= MAX_TABS ? (
+            <Elsewhere serverId={target.serverId} count={elsewhere} />
+          ) : null}
         </EmptyContent>
       </Empty>
     )
@@ -401,6 +405,10 @@ function TabRow({
         </div>
       </div>
 
+      {isFull && elsewhere > 0 ? (
+        <Elsewhere serverId={target.serverId} count={elsewhere} />
+      ) : null}
+
       {tabs.map((tab) => (
         <div
           key={tab.id}
@@ -425,6 +433,27 @@ function TabRow({
         </div>
       ))}
     </div>
+  )
+}
+
+/**
+ * Says why no terminal can be opened here, and where the ones in the way
+ * are: the button's own hint only shows to a mouse.
+ */
+function Elsewhere({ serverId, count }: { serverId: string; count: number }) {
+  return (
+    <p className="text-sm text-muted-foreground">
+      An account may have {MAX_TABS} terminals open on one server, and {count}{" "}
+      of yours {count === 1 ? "is" : "are"} on other pages.{" "}
+      <Link
+        to="/servers/$serverId"
+        params={{ serverId }}
+        className="text-foreground underline underline-offset-4"
+      >
+        See your open terminals
+      </Link>{" "}
+      to go to one or end it.
+    </p>
   )
 }
 
