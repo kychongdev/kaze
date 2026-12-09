@@ -358,6 +358,7 @@ func (s *Service) Forget(serverID uuid.UUID) {
 	defer s.mu.Unlock()
 
 	delete(s.recent, serverID)
+	delete(s.received, serverID)
 	delete(s.clocks, serverID)
 }
 

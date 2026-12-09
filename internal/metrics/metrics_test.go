@@ -218,6 +218,7 @@ func TestAdd_KeepsOnlyTheLiveWindow(t *testing.T) {
 
 	_, hasSample := service.Latest(serverID)
 	assert.False(t, hasSample)
+	assert.Empty(t, service.received, "nothing is kept about a removed server")
 }
 
 func TestEnqueue_DropsTheOldestWhenFull(t *testing.T) {
