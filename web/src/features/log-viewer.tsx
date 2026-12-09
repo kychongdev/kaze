@@ -498,8 +498,14 @@ function LogStream({
       lines,
       edge.at
     )
+    // The oldest line on screen, and where it and the view are now: after
+    // the older lines are added above it, the view moves down by as much as
+    // this line did.
     const box = scroller.current
-    const heightBefore = box?.scrollHeight ?? 0
+    const anchor = box?.firstElementChild
+    const anchorBefore =
+      anchor instanceof HTMLElement ? anchor.offsetTop : undefined
+    const scrollBefore = box?.scrollTop ?? 0
 
     // Rendered at once, so the scroll position can be kept below.
     flushSync(() => {
@@ -516,8 +522,17 @@ function LogStream({
       })
     })
 
-    if (direction === "older" && box) {
-      box.scrollTop += box.scrollHeight - heightBefore
+    // Set, not added to what the view has now: most browsers have already
+    // moved it to keep the same lines in sight, unless it was at the very
+    // top. Adding to that put the reader a page further down.
+    if (
+      direction === "older" &&
+      box &&
+      anchor instanceof HTMLElement &&
+      anchor.isConnected &&
+      anchorBefore !== undefined
+    ) {
+      box.scrollTop = scrollBefore + (anchor.offsetTop - anchorBefore)
     }
 
     // The note about the cut range is answered once Next has added lines.
