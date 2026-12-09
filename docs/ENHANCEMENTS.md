@@ -1,171 +1,246 @@
 # Kaze: dashboard enhancements
 
-Status: proposed, 2026-12-09. Nothing here is built yet. These are smaller
-changes to the dashboard than the phases in [PLAN-2.md](PLAN-2.md); each can
-be built and shipped on its own. Each item says what is there today, what
-changes, and the decisions taken. The rules of [PLAN.md](PLAN.md) hold:
-every new operation declares its access and audit, and UI work follows
-`web/DESIGN.md`.
+Status: agreed, 2026-12-09. Nothing here is built yet. These are smaller
+changes than the phases in [PLAN-2.md](PLAN-2.md); each item can be built and
+shipped on its own. Each says what is there today and what was decided. The
+rules of [PLAN.md](PLAN.md) hold: every new operation declares its access and
+audit, schema changes go in a new migration and need a human review, a
+change to what a tunnel stream carries needs a new `tunnel.ProtocolVersion`,
+and UI work follows `web/DESIGN.md`.
 
-Suggested order, smallest and most visible first: 1, 7, 5, 8, then 3 with 6,
-then 2, then 4.
+## Order
+
+1. Item 1 (/login), item 7 (sidebar), item 5 (hidden environment), item 8
+   (log search): small and visible.
+2. Item 3 (log lines and range) with item 6 (Calendar and the audit filters).
+3. Item 2, step A (terminal tabs and the timeout).
+4. Item 4 (Edit container and the Images page).
+5. Item 2, step B (terminals that survive a reload): the largest change.
 
 ## 1. A signed-in user who opens /login goes to the dashboard
 
 **Today.** `/login` has no check (`web/src/router.tsx`, `loginRoute`). A
 signed-in user who opens it sees the sign-in form again.
 
-**Change.** `loginRoute` gets a `beforeLoad` that asks for the current user
-(`meQuery`). If that succeeds, it redirects to the `redirect` search value,
-or to `/` without one. A 401 shows the form as today; any other error shows
-the form too, so a broken server never locks someone out of the sign-in
-page.
+**Decided.**
 
+- `loginRoute` gets a `beforeLoad` that asks for the current user
+  (`meQuery`). If that succeeds, it redirects to the `redirect` search value,
+  or to `/` without one.
 - The redirect target is only followed when it is a path on this site
-  (starts with `/`, not `//`). The same check the form uses after a sign-in.
+  (starts with `/`, not `//`), the same check the form uses after a sign-in.
+- A 401 shows the form as today. Any other error shows the form too, so a
+  broken server never locks someone out of the sign-in page.
 - `/setup/$token` is left alone: a setup link opened while signed in as
-  someone else must still work.
+  someone else still works.
 
-## 2. More than one terminal at a time, in tabs
+## 2. Terminals: tabs, a timeout, and shells that survive a reload
 
 **Today.** The server terminal (`pages/server-terminal.tsx`) and the
 container terminal (the Terminal tab of `pages/container.tsx`) each show one
-session.
+session, which lives as long as the browser's connection. Kaze closes a
+terminal that got no **input** for `KAZE_TERMINAL_IDLE` (default 30 minutes,
+`internal/api/exec.go`).
 
-**Change.** A row of tabs above the terminal: "Terminal 1", "Terminal 2", …
-and a "+" button. Each tab is its own session with its own connection, so
-the backend does not change: Kaze already records each session on its own in
-the terminal record and the audit log.
+### Step A: tabs and the timeout
 
-- Tabs that are not shown stay mounted and connected; switching tabs does
-  not end a session. Closing a tab ends its session; closing the last one
-  leaves an "Open a terminal" button.
-- At most 5 tabs per page, so one browser cannot hold dozens of shells open
-  on a server by accident.
-- A tab whose session ended (exit, idle timeout, agent offline) says so in
-  its label and offers "Start again" in place.
-- Tabs live as long as the page. A reload or leaving the page ends them all,
-  as today. Reattaching to a running shell after a reload is not part of
-  this.
-- Phone width: the tab row scrolls sideways.
+- A row of tabs above the terminal, "Terminal 1", "Terminal 2", …, and a "+"
+  button, on both the server and the container terminal.
+- Tabs that are not shown stay mounted and connected. On the container page
+  they also stay connected while Logs or Details is shown.
+- Closing a tab ends its shell. Closing the last one leaves an "Open a
+  terminal" button.
+- A tab whose shell ended (exit, timeout, agent offline) says so in its
+  label and offers "Start again" in place.
+- At most 5 tabs per page in this step (step B replaces this with a limit
+  per user per server). Phone width: the tab row scrolls sideways.
+- **Timeout.** The default stays 30 minutes and `KAZE_TERMINAL_IDLE` stays.
+  Typing **or new output** now both count as activity, so a long build that
+  prints as it goes is not killed. One minute before the end the terminal
+  shows "Closing in 60 seconds. Press any key to keep it open."; a key resets
+  the timer.
 
-## 3. Container logs: how many lines, and a time range
+### Step B: shells that survive a reload
+
+A reload, leaving the page or a dropped connection no longer ends a shell. A
+shell ends only when it times out, when its tab is closed, or for the
+reasons below.
+
+- **Where shells live.** The agent keeps each shell running with nobody
+  attached, together with the last **256 KB** of its output. Kaze keeps the
+  list of open shells (owner, server, container if any, started, last
+  activity). This changes what the terminal stream carries, so it needs a new
+  `tunnel.ProtocolVersion`. Agents of the old version keep today's
+  behaviour until they are upgraded, and the dashboard says so on their
+  terminals.
+- **Reconnecting.** Only the user who opened a shell can reconnect to it,
+  from any browser they are signed in on. Opening the terminal page shows
+  their open shells on that server as tabs; the saved output is replayed
+  first, then the shell continues live.
+- **Limit.** At most **5 open shells per user per server**, container shells
+  included. A sixth is refused with "Close one of your open terminals on this
+  server first."
+- **Timeout.** The step A timeout counts while nobody is attached too.
+- **Ended at once** when the owner loses permission to open that terminal,
+  or their account is disabled. Signing out does **not** end them; they can
+  be picked up after signing in again, within the timeout.
+- **Superadmins** see a list of everyone's open shells on a server (who,
+  since when, which container) and can end any of them. They never see
+  inside one and cannot reconnect to someone else's.
+- **Audit.** Every reconnect is written to the audit log (who, which shell,
+  from which IP), as opening one is today. Ending someone else's shell is
+  written too.
+- **Agent upgrades.** Upgrading an agent restarts it, which ends its shells.
+  The Upgrade agent dialog says "3 open terminals on this server will end"
+  and then goes ahead when confirmed.
+- A container that stops or is removed ends the shells inside it.
+- When Kaze itself restarts, the shells keep running on the agents and can
+  be reconnected to once the agent is back.
+
+## 3. Container logs: how many lines, a time range, and paging
 
 **Today.** The log always opens with the newest 500 lines and follows live
 (`features/log-viewer.tsx`, `TAIL = 500`; at most 5000 kept on screen). The
-API already takes `tail` and `since`
+API takes `tail`, `since`, `follow` and `timestamps`
 (`/servers/{id}/docker/containers/{cid}/logs`).
 
-**Change.** A toolbar above the log:
+**Decided.** A toolbar above the log:
 
-- **Lines:** 100, 500 (default), 1000, 5000, 10 000. It sets `tail` and how
-  many lines are kept on screen. More than 10 000 is not offered: the
-  browser slows down, and a time range is the better tool.
-- **Range:** "Live" (default: newest lines, then follow) or "Between" a start
-  and an end, picked with the date picker of item 6 plus a time. With a
-  range the log does not follow; it shows the lines in the range, up to the
-  line limit, and says when the limit cut it short.
+- **Lines:** 100, 500 (default), 1000, 5000, 10 000. No "All": a very large
+  log freezes the browser tab, and a time range is the better tool.
+- **Mode:** **Live** (default: the newest lines, then follow) or **Between**
+  a start and an end date and time, picked with the Calendar of item 6 plus a
+  time field. Between does not follow; it shows the lines of the range up to
+  the line limit and says when the limit cut it short.
+- **Previous 1000** adds the 1000 lines before the oldest one shown, above
+  them. It works in both modes; in Live mode following goes on below.
+- **Next 1000** adds the 1000 lines after the newest one shown. Between mode
+  only: Live already has the newest.
+- More than 10 000 lines on screen drops lines from the other end.
 - **Timestamps:** on or off, shown in front of each line.
+- The choices are kept in the page's URL (`?lines=1000&since=…&until=…`), so
+  a link to "this container's log between 14:00 and 14:10" can be shared.
 
-The API gets one new query parameter, `until` (Docker's `until`, a
-date-time), on the same operation; access and audit stay as they are. When
-`until` is given, `follow` is ignored.
+**Backend.** The same operation gets two query parameters; access and audit
+stay as they are:
 
-The choices are kept in the page's URL (`?lines=1000&since=…&until=…`), so a
-link to "the log of this container between 14:00 and 14:10" can be shared.
+- `until` (date-time): Docker's `until`. With it, `follow` is ignored.
+- `limit` (integer, at most 10 000): Kaze ends the stream after this many
+  lines. Docker can give "the last N lines before a time" (`tail` with
+  `until`) but not "the first N lines after a time", so Next 1000 is `since`
+  plus `limit`.
 
-## 4. Changing settings: containers, not images
+Paging asks Docker for timestamps whether or not they are shown, and drops
+lines at the edge that are already on screen (same timestamp and text).
 
-**What was asked.** "In Docker image, is it possible to change the
-settings."
+## 4. Editing containers, and an Images page
 
-**What is possible.** A Docker image cannot be changed: it is read-only, and
-a changed image is a new build. What can be changed is a **container**: its
-image or tag, environment, ports, mounts and restart policy. Docker does not
-change these on a running container either, so the container is replaced by
-a changed copy. Kaze's API already does exactly this
+A Docker image cannot be changed: it is read-only, and a changed image is a
+new build. What can be changed is a **container**. Docker does not change a
+running container's settings either, so the container is replaced by a
+changed copy. Kaze's API already does this
 (`POST /servers/{id}/docker/containers/{cid}/recreate`, permission
-`container.edit`, puts the old container back if the new one fails to start),
-but the dashboard has no form for it.
+`container.edit`, puts the old container back if the new one fails to
+start), but the dashboard has no form for it.
 
-**Change.** An "Edit" action on the container page, which opens a form with
-the container's current settings:
+### Edit container
 
-- image and tag; environment (masked as in item 5); published ports (needs
-  `container.publish_ports`, as in the API); mounts; restart policy.
-- Saving explains what happens first: the container is replaced, data kept
+- An "Edit" action on the container page opens a form with the current
+  settings: image and tag, environment, published ports (needs
+  `container.publish_ports`, as in the API), mounts, restart policy.
+- **Environment** opens as rows of name and value, values hidden until
+  "Show" (item 5). An "Edit as text" switch turns the rows into one field of
+  `NAME=value` lines and back; changes carry over both ways. In text mode
+  the whole field is hidden until "Show".
+- Saving says first what happens: the container is replaced, data kept
   outside a volume is lost, it is offline for a few seconds.
-- Containers that belong to a Compose project do not get the form. Their
-  next deploy would undo the change, so the action links to the project's
+- Containers that belong to a Compose project do not get the form: their
+  next deploy would undo the change. The action links to the project's
   Compose file instead.
 
-**Also noticed.** The dashboard has no Images page, though the API lists,
-pulls, tags, removes and prunes images. A per-server Images page (list with
-size and which containers use each image, pull, remove, prune unused) fits
-here and uses only operations that exist.
+### Images page
 
-## 5. Environment values hidden until "Show" is clicked
+A per-server **Images** page, using operations the API already has (list,
+pull, tag, remove, prune):
+
+- The list shows each image's name and tags, size, when it was made, and
+  which containers use it.
+- **Pull** an image by name, with the group's registry logins.
+- **Remove** an image. An image that a container still uses is refused, and
+  the message lists those containers. There is no force.
+- **Remove unused** removes every image that no container uses, tagged ones
+  included. It first shows the list and the space it frees and asks to
+  confirm.
+
+## 5. Environment values hidden until "Show"
 
 **Today.** Environment values are shown in plain text in three places: the
 Details tab of a container (`pages/container.tsx`, "Environment"), the
 `.env` field of the Compose editor (`features/compose-editor.tsx`), and the
 saved `.env` in a Compose project's history (`pages/compose-project.tsx`).
 
-**Change.** Each of the three starts hidden, with a "Show" button:
+**Decided.**
 
 - Container environment: names shown, values replaced by `••••••`. "Show
-  values" reveals all of them; "Hide" hides them again.
+  values" reveals them; "Hide" hides them again.
 - Compose `.env` field and history: the text is not shown until "Show .env"
   is clicked. Editing needs it shown.
-- Hidden again whenever the page is opened. The choice is not remembered.
+- Hidden again whenever the page is opened; the choice is not remembered.
+- The Edit container form of item 4 hides values the same way.
 
-This is protection against eyes and screen sharing, not access control:
-whoever may open the page may still read the values, and the API returns
-them as today. The new container form of item 4 uses the same masking.
+This guards against eyes and screen sharing, not access: whoever may open
+the page may still read the values, and the API returns them as today.
 
-## 6. Dates are picked with the shadcn Calendar
+## 6. The shadcn Calendar for dates, and better audit filters
 
 **Today.** The audit log's "From" and "To" filters are browser date inputs
 (`pages/audit.tsx`, `type="date"`), which look different in every browser.
-The project has no Calendar or Popover component yet.
+The project has no Calendar or Popover component. The audit API filters by
+`action`, but only by exact name, and the dashboard sets it only when an
+action in a row is clicked.
 
-**Change.** Add shadcn's `calendar` and `popover` components (they bring
-`react-day-picker`). A small `DatePicker` in `src/components` shows the
-chosen date on a button and opens the Calendar in a Popover; a range variant
-picks a start and an end in one Calendar.
+**Decided.**
 
-- The audit log's two inputs become one range picker.
-- The log range of item 3 uses it, with a time field next to each date.
-- Every later date input uses it. `web/DESIGN.md` says so.
+- Add shadcn's `calendar` and `popover` components (they bring
+  `react-day-picker`). A `DatePicker` in `src/components` shows the chosen
+  date on a button and opens the Calendar in a Popover; a range variant picks
+  a start and an end in one Calendar. Every date input uses it;
+  `web/DESIGN.md` says so.
+- The audit log's two date inputs become one range picker.
+- The audit log gets an **Action** filter: a dropdown of every action,
+  grouped by area (Containers, Servers, Users, …), that can be typed in to
+  search. A whole area can be picked too ("every container action").
+- **Backend.** The `action` parameter of the audit list also takes an area,
+  written `container.*`, which matches every action that starts with
+  `container.`. The list of actions comes from the `x-kaze-audit` values of
+  `api/openapi.yaml`, so it cannot drift from what Kaze records.
 
 ## 7. The sidebar marks the current page with the primary colour
 
 **Today.** The current page's item has the grey accent background and a
 2 px stripe in the sidebar's text colour (`components/app-shell.tsx`).
 
-**Change.** The stripe and the item's icon use `--sidebar-primary` (the red
+**Decided.** The stripe and the item's icon use `--sidebar-primary` (the red
 accent), on a faint tint of the same colour; the label keeps the normal text
-colour.
+colour. `web/DESIGN.md` gets the rule.
 
 A fully red item with white text was considered and not taken: the light
 text on `--sidebar-primary` is about 4.4:1 in the light theme and 3.5:1 in
-the dark one, both under the 4.5:1 that small text needs. The stripe, icon and tint carry the colour without that
-problem. `web/DESIGN.md` gets the rule.
+the dark one, both under the 4.5:1 that small text needs.
 
 ## 8. Searching the log
 
 **Today.** The log has no search; the browser's own find works only on the
 lines on screen and loses its place as new lines arrive.
 
-**Change.** A search field in the log toolbar (and the `/` key, while the
-log has focus, jumps to it):
+**Decided.** A search field in the log toolbar; the `/` key, while the log
+has focus, jumps to it.
 
-- Matches are highlighted; "3 of 41" with previous and next buttons, and
+- Matches are highlighted. "3 of 41" with previous and next buttons, and
   Enter / Shift+Enter, scrolls to each. Moving to a match stops following
   live until "Jump to newest".
 - "Only matching lines" hides the rest.
-- Case-insensitive plain text. Regular expressions are not part of this.
-- It searches the lines Kaze has loaded, up to the limit of item 3. To
-  search further back, pick more lines or a range first; the field says how
-  many lines it searched. Docker cannot search a log for Kaze, so a search
-  of a whole large log would mean downloading all of it.
+- Plain text, upper and lower case alike. No regular expressions.
+- It searches the lines on screen, up to the limit of item 3, and says how
+  many it searched. To search further back, load more lines (Previous 1000)
+  or pick a range first. Docker cannot search a log for Kaze.
