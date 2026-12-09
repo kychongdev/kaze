@@ -191,81 +191,86 @@ function TerminalTabs({ target }: { target: Target }) {
 
   return (
     <div className="flex flex-col gap-3">
-      {/* On a phone the row scrolls sideways; the page does not. */}
-      <div className="flex items-end gap-2 overflow-x-auto border-b">
-        <div
-          role="tablist"
-          aria-label="Terminals"
-          className="flex shrink-0 items-end"
-        >
-          {tabs.map((tab, index) => {
-            const isActive = tab.id === activeId
-            const state = states[tab.id] ?? "connecting"
-            const name = `Terminal ${tab.number}`
+      {/* On a phone the row scrolls sideways; the page does not. The line
+          under the row belongs to the box around it: the shown tab's
+          underline lies on that line, and inside the scrolling row it stuck
+          out below and brought a scrollbar. */}
+      <div className="border-b">
+        <div className="-mb-px flex items-end gap-2 overflow-x-auto pb-px">
+          <div
+            role="tablist"
+            aria-label="Terminals"
+            className="flex shrink-0 items-end"
+          >
+            {tabs.map((tab, index) => {
+              const isActive = tab.id === activeId
+              const state = states[tab.id] ?? "connecting"
+              const name = `Terminal ${tab.number}`
 
-            return (
-              <div
-                key={tab.id}
-                className={cn(
-                  "relative flex items-center",
-                  // The shown tab is underlined, as the page's own tabs are.
-                  isActive &&
-                    "after:absolute after:inset-x-0 after:-bottom-px after:h-0.5 after:bg-foreground"
-                )}
-              >
-                <button
-                  ref={(node) => {
-                    if (node) {
-                      tabButtons.current.set(tab.id, node)
-                    } else {
-                      tabButtons.current.delete(tab.id)
-                    }
-                  }}
-                  type="button"
-                  role="tab"
-                  id={`terminal-tab-${tab.id}`}
-                  aria-selected={isActive}
-                  aria-controls={`terminal-panel-${tab.id}`}
-                  tabIndex={isActive ? 0 : -1}
-                  onClick={() => setActiveId(tab.id)}
-                  onKeyDown={(event) => onKeyDown(event, index)}
+              return (
+                <div
+                  key={tab.id}
                   className={cn(
-                    "flex h-10 items-center gap-2 pr-1 pl-3 text-xs font-semibold tracking-wider whitespace-nowrap uppercase outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 max-sm:h-11",
-                    isActive ? "text-foreground" : "text-foreground/60"
+                    "relative flex items-center",
+                    // The shown tab is underlined, as the page's own tabs are.
+                    isActive &&
+                      "after:absolute after:inset-x-0 after:-bottom-px after:h-0.5 after:bg-foreground"
                   )}
                 >
-                  {name}
-                  <TabMark state={state} />
-                </button>
-                <Button
-                  variant="ghost"
-                  size="icon-xs"
-                  className="mr-1"
-                  aria-label={`Close ${name}`}
-                  title="Close this terminal and end its shell"
-                  onClick={() => close(tab.id)}
-                >
-                  <XIcon />
-                </Button>
-              </div>
-            )
-          })}
+                  <button
+                    ref={(node) => {
+                      if (node) {
+                        tabButtons.current.set(tab.id, node)
+                      } else {
+                        tabButtons.current.delete(tab.id)
+                      }
+                    }}
+                    type="button"
+                    role="tab"
+                    id={`terminal-tab-${tab.id}`}
+                    aria-selected={isActive}
+                    aria-controls={`terminal-panel-${tab.id}`}
+                    tabIndex={isActive ? 0 : -1}
+                    onClick={() => setActiveId(tab.id)}
+                    onKeyDown={(event) => onKeyDown(event, index)}
+                    className={cn(
+                      "flex h-10 items-center gap-2 pr-1 pl-3 text-xs font-semibold tracking-wider whitespace-nowrap uppercase outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 max-sm:h-11",
+                      isActive ? "text-foreground" : "text-foreground/60"
+                    )}
+                  >
+                    {name}
+                    <TabMark state={state} />
+                  </button>
+                  <Button
+                    variant="ghost"
+                    size="icon-xs"
+                    className="mr-1"
+                    aria-label={`Close ${name}`}
+                    title="Close this terminal and end its shell"
+                    onClick={() => close(tab.id)}
+                  >
+                    <XIcon />
+                  </Button>
+                </div>
+              )
+            })}
+          </div>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            className="mb-1 shrink-0"
+            aria-label="Open another terminal"
+            title={
+              isFull
+                ? `At most ${MAX_TABS} terminals can be open on this page.`
+                : "Open another terminal"
+            }
+            disabled={isFull}
+            onClick={open}
+          >
+            <PlusIcon />
+          </Button>
         </div>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          className="mb-1 shrink-0"
-          aria-label="Open another terminal"
-          title={
-            isFull
-              ? `At most ${MAX_TABS} terminals can be open on this page.`
-              : "Open another terminal"
-          }
-          disabled={isFull}
-          onClick={open}
-        >
-          <PlusIcon />
-        </Button>
       </div>
 
       {tabs.map((tab) => (
@@ -332,8 +337,12 @@ function TerminalSession({
   const { path, unopened } = target
   const host = useRef<HTMLDivElement>(null)
   const [status, setStatus] = useState<Status>({ kind: "connecting" })
-  // Seconds until the shell closes for lack of activity, once Kaze warned.
-  const [warning, setWarning] = useState<number | null>(null)
+  // Once Kaze warned that the shell closes for lack of activity: the
+  // seconds it gave, and how many of them are left.
+  const [warning, setWarning] = useState<{
+    total: number
+    left: number
+  } | null>(null)
   const xterm = useRef<Xterm | null>(null)
 
   useMountEffect(() => {
@@ -384,20 +393,26 @@ function TerminalSession({
     let wasOpen = false
     // Kept here too, so output does not cause a render per piece.
     let isWarned = false
+    // Counts the seconds of the warning down on screen.
+    let countdown: number | undefined
+
+    const stopWarning = () => {
+      isWarned = false
+      window.clearInterval(countdown)
+      setWarning(null)
+    }
 
     // Typing and output both keep the shell open; the warning goes.
     const clearWarning = () => {
       if (isWarned) {
-        isWarned = false
-        setWarning(null)
+        stopWarning()
         onStateChange("open")
       }
     }
 
     const end = (next: Status) => {
       hasEnded = true
-      isWarned = false
-      setWarning(null)
+      stopWarning()
       setStatus(next)
       onStateChange("ended")
     }
@@ -436,8 +451,19 @@ function TerminalSession({
             "Closed because nothing happened in it for a long time. An open shell that nobody watches is a risk.",
         })
       } else if (message.type === "idle_warning") {
+        const total = message.seconds ?? 60
+        // Worked out from the clock: a browser slows the timers of a page
+        // that is not in front.
+        const closesAt = Date.now() + total * 1000
+
         isWarned = true
-        setWarning(message.seconds ?? 60)
+        window.clearInterval(countdown)
+        setWarning({ total, left: total })
+        countdown = window.setInterval(() => {
+          const left = Math.ceil((closesAt - Date.now()) / 1000)
+
+          setWarning({ total, left: Math.max(1, left) })
+        }, 1000)
         onStateChange("closing")
       }
     }
@@ -471,6 +497,7 @@ function TerminalSession({
     observer.observe(element)
 
     return () => {
+      window.clearInterval(countdown)
       observer.disconnect()
       typed.dispose()
       resized.dispose()
@@ -485,24 +512,53 @@ function TerminalSession({
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
-        <p
-          className="flex items-center gap-2 text-sm text-muted-foreground"
-          // A hidden tab does not speak up.
-          role={isShown ? "status" : undefined}
-        >
-          {status.kind === "connecting" ? (
-            <>
-              <Spinner /> Opening a shell
-            </>
-          ) : status.kind === "open" ? (
-            target.connected
-          ) : status.kind === "exited" ? (
-            `The shell ended with exit code ${status.code}.`
-          ) : (
-            status.reason
-          )}
-        </p>
+      {/* As tall as the warning, so the terminal does not move when the
+          warning takes the place of the line about the shell. */}
+      <div className="flex min-h-9 flex-wrap items-center justify-between gap-x-6 gap-y-2">
+        {warning !== null ? (
+          // Above the terminal, not over it: there it hid a line of output.
+          // Inside the frame it would change the terminal's size, and a
+          // new size counts as activity.
+          <p
+            // A hidden tab does not speak up.
+            role={isShown ? "alert" : undefined}
+            // Dark text on the dark theme's brighter amber, in both themes.
+            className="dark w-full bg-warning px-3 py-2 text-sm font-medium text-background"
+            // A click on the notice is not a key; the terminal keeps focus.
+            onMouseDown={(event) => {
+              event.preventDefault()
+              xterm.current?.focus()
+            }}
+          >
+            {/* Read out once, with the seconds Kaze gave: the seconds
+                counting down would be read out every second. */}
+            <span className="sr-only">
+              {`Closing in ${secondsText(warning.total)}. `}
+            </span>
+            <span aria-hidden="true">
+              {`Closing in ${secondsText(warning.left)}. `}
+            </span>
+            Press any key to keep it open.
+          </p>
+        ) : (
+          <p
+            className="flex items-center gap-2 text-sm text-muted-foreground"
+            // A hidden tab does not speak up.
+            role={isShown ? "status" : undefined}
+          >
+            {status.kind === "connecting" ? (
+              <>
+                <Spinner /> Opening a shell
+              </>
+            ) : status.kind === "open" ? (
+              target.connected
+            ) : status.kind === "exited" ? (
+              `The shell ended with exit code ${status.code}.`
+            ) : (
+              status.reason
+            )}
+          </p>
+        )}
         {isOver ? (
           <Button variant="outline" size="sm" onClick={onStartAgain}>
             <RefreshCwIcon data-icon="inline-start" />
@@ -511,26 +567,16 @@ function TerminalSession({
         ) : null}
       </div>
       <div
-        className="terminal-frame relative h-[60svh] min-h-64 overflow-hidden p-2"
+        className="terminal-frame h-[60svh] min-h-64 overflow-hidden p-2"
         style={{ backgroundColor: THEME.background }}
       >
         <div ref={host} className="size-full" aria-label={target.label} />
-        {warning !== null ? (
-          <p
-            role={isShown ? "alert" : undefined}
-            // Dark like the terminal under it, in both themes: dark text on
-            // the dark theme's brighter amber reads well.
-            className="dark absolute inset-x-0 top-0 bg-warning px-3 py-2 text-sm font-medium text-background"
-            // A click on the notice is not a key; the terminal keeps focus.
-            onMouseDown={(event) => {
-              event.preventDefault()
-              xterm.current?.focus()
-            }}
-          >
-            {`Closing in ${warning} seconds. Press any key to keep it open.`}
-          </p>
-        ) : null}
       </div>
     </div>
   )
+}
+
+/** "1 second", "30 seconds". */
+function secondsText(count: number): string {
+  return count === 1 ? "1 second" : `${count} seconds`
 }
