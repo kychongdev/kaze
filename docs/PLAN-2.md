@@ -55,7 +55,18 @@ Today only the exit code of a deploy is kept (PLAN.md, phase 7). With hooks nobo
 
 ### Schema
 
-`compose_hooks` (`id`, `project_id`, `name`, `secret_hash`, `is_enabled`, `channel_ids`, `created_by`, `created_at`) and `compose_runs` (`id`, `project_id`, `hook_id` or `user_id`, `command`, `started_at`, `ended_at`, `exit_code`, `output` compressed). Needs a human review.
+In `internal/store/migration/00010_compose_hooks.sql`. Needs a human review.
+
+- `compose_hooks`: `id`, `project_id`, `name` (unique in the project), `secret_hash` (SHA-256, unique), `is_enabled`, `created_by`, `created_at`, `updated_at`.
+- `compose_hook_channels`: the alert channels a hook notifies, as a table of its own like `alert_rule_channels`, so a removed channel leaves no dangling ID.
+- `compose_runs`: `id`, `project_id`, `action` (`deploy`, `rollback`, `pull`, `restart`, `down`, `hook_deploy`), `hook_id` with a copy of `hook_name`, or `user_id`, `version_id`, `requested_at`, `started_at`, `ended_at`, `exit_code`, `error`, `output` (gzip, 1 MiB before compression), `is_truncated`.
+- A hook's run is written before it starts, with `started_at` NULL, so a call is not lost when Kaze restarts. A unique index allows one waiting run per project, so ten calls give one more run; another allows one running run. Kaze ends with an error a run that was running when it stopped.
+
+Decided (2026-12-10):
+
+- The output is stored compressed, not encrypted. Compose prints image names and progress, rarely a value from `.env`; whoever may see the project may read it.
+- The dashboard's Deploy, Rollback, Pull, Restart and Down write runs too, so their output is kept the same way.
+- While a hook's run runs, the dashboard's actions on the project are refused as they are today when two overlap ("another action is running for this project").
 
 ### Open questions
 
