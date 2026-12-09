@@ -223,11 +223,6 @@ func TestTerminal_ClosesWhenIdle(t *testing.T) {
 
 	term := &shellClient{t: t, conn: conn}
 
-	// What the shell prints does not keep the terminal open: only what the
-	// user sends does.
-	term.send("while :; do echo still-printing; sleep 0.2; done\n")
-	term.readUntil("still-printing")
-
 	started := time.Now()
 	message := term.readExit()
 
@@ -235,6 +230,10 @@ func TestTerminal_ClosesWhenIdle(t *testing.T) {
 	assert.Nil(t, message.Code)
 	assert.Equal(t, websocket.StatusNormalClosure, term.readClose())
 	assert.Less(t, time.Since(started), waitFor)
+
+	// The user was warned first, half way with so short a limit.
+	require.Len(t, term.warnings, 1)
+	assert.Equal(t, 1, term.warnings[0].Seconds)
 
 	h.awaitEnded(h.server.ID, 1)
 }
@@ -252,17 +251,40 @@ func TestTerminal_InputKeepsItOpen(t *testing.T) {
 
 	term := &shellClient{t: t, conn: conn}
 
-	// Typing every second for longer than the limit.
-	for round := range 4 {
-		time.Sleep(time.Second)
+	// Typing every half second, for longer than the limit.
+	for round := range 6 {
+		time.Sleep(500 * time.Millisecond)
 		term.send("echo round-" + string(rune('a'+round)) + "-done\n")
 	}
 
-	term.readUntil("round-d-done")
+	term.readUntil("round-f-done")
 	term.send("exit\n")
 
 	exit := term.readExit()
 	assert.Equal(t, execMessageExit, exit.Type)
+}
+
+// A long build that prints as it goes is not cut off.
+func TestTerminal_OutputKeepsItOpen(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness(t)
+	h.api.terminalIdle = 2 * time.Second
+
+	_, admin := h.superadmin()
+
+	conn, _, err := admin.dialExec(terminalRoute(h.server.ID), nil)
+	require.NoError(t, err)
+
+	term := &shellClient{t: t, conn: conn}
+
+	// Prints for twice the limit, then ends by itself.
+	term.send("for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do echo tick-$i; sleep 0.2; done; exit\n")
+
+	exit := term.readExit()
+	assert.Equal(t, execMessageExit, exit.Type, "the terminal was closed while it printed")
+	assert.Contains(t, term.output.String(), "tick-20")
+	assert.Empty(t, term.warnings)
 }
 
 func TestDocker_ExecIsRecordedAsASession(t *testing.T) {

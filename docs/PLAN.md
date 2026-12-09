@@ -493,7 +493,7 @@ Event streams (SSE) send named messages with a JSON body:
 
 A failure before the first message is a normal error response. After that it is a last message named `error` with a problem body. A quiet stream gets a `: ping` comment every 15 seconds. A pull is written to the audit log when it ends, with its real outcome.
 
-Exec (WebSocket): binary messages are terminal bytes in both directions. The browser may send the text message `{"type":"resize","cols":120,"rows":40}`. The server sends `{"type":"exit","code":0}` and closes when the command ends, and `{"type":"idle"}` and closes after `KAZE_TERMINAL_IDLE` without a message from the browser (what the shell prints does not count). Anything else closes the connection. The host terminal speaks the same messages. A browser on another site is refused by its `Origin`.
+Exec (WebSocket): binary messages are terminal bytes in both directions. The browser may send the text message `{"type":"resize","cols":120,"rows":40}`. The server sends `{"type":"exit","code":0}` and closes when the command ends, and `{"type":"idle"}` and closes after `KAZE_TERMINAL_IDLE` without activity: a message from the browser or output from the shell. A minute before, it sends `{"type":"idle_warning","seconds":60}` (half the limit when the limit is shorter than two minutes); any activity starts the wait over. Anything else closes the connection. The host terminal speaks the same messages. A browser on another site is refused by its `Origin`.
 
 ### Previews
 

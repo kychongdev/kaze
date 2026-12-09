@@ -45,10 +45,16 @@ const (
 const (
 	execMessageResize = "resize"
 	execMessageExit   = "exit"
-	// execMessageIdle is sent before the server closes a terminal that got
-	// no input for too long.
+	// execMessageIdle is sent before the server closes a terminal that saw
+	// no activity for too long.
 	execMessageIdle = "idle"
+	// execMessageIdleWarning is sent a while before that, with the seconds
+	// left. Any key, or any output, keeps the terminal open.
+	execMessageIdleWarning = "idle_warning"
 )
+
+// idleWarning is how long before an idle terminal closes the user is told.
+const idleWarning = time.Minute
 
 // recordTimeout bounds writing down that a terminal session ended, which
 // happens after its request is over.
@@ -74,6 +80,9 @@ type execMessage struct {
 	Rows uint `json:"rows,omitempty"`
 	// Code is the command's exit code in an exit message, from the server.
 	Code *int `json:"code,omitempty"`
+	// Seconds is how long until an idle terminal closes, in an idle_warning
+	// message, from the server.
+	Seconds int `json:"seconds,omitempty"`
 }
 
 // execResponse is the response of the exec operation: it turns the request
@@ -240,34 +249,34 @@ func (s *Server) runTerminal(ctx context.Context, conn *websocket.Conn, session 
 
 	conn.SetReadLimit(execReadLimit)
 
+	// Typing and output both count as activity, so a long build that
+	// prints as it goes is not cut off. Each only marks it; the watch does
+	// the timing.
+	activity := make(chan struct{}, 1)
+	touch := func() {
+		select {
+		case activity <- struct{}{}:
+		default:
+		}
+	}
+
 	var pumps sync.WaitGroup
 
 	pumps.Go(func() {
 		defer cancel()
 
-		s.pumpOutput(ctx, conn, session)
+		s.pumpOutput(ctx, conn, session, touch)
 	})
 	pumps.Go(func() {
 		defer cancel()
 
 		keepAlive(ctx, conn)
 	})
-
-	// The timer runs out when the user has sent nothing for too long. What
-	// the shell prints does not count: a forgotten `tail -f` would keep a
-	// root shell open for ever.
-	idle := time.NewTimer(s.terminalIdle)
-	defer idle.Stop()
-
 	pumps.Go(func() {
-		select {
-		case <-ctx.Done():
-		case <-idle.C:
-			closeIdle(ctx, conn)
-		}
+		s.watchIdle(ctx, conn, activity)
 	})
 
-	pumpInput(ctx, conn, session, func() { idle.Reset(s.terminalIdle) })
+	pumpInput(ctx, conn, session, touch)
 	cancel()
 	// Closing the session is what makes the output pump's read return.
 	s.closeShell(ctx, session)
@@ -278,14 +287,55 @@ func (s *Server) runTerminal(ctx context.Context, conn *websocket.Conn, session 
 	_ = conn.CloseNow()
 }
 
-// pumpOutput sends what the command prints to the client. When the command
-// ends it sends the exit code and closes the WebSocket.
-func (s *Server) pumpOutput(ctx context.Context, conn *websocket.Conn, session shell) {
+// watchIdle closes the terminal once nothing happened in it for
+// terminalIdle. A while before, it warns the user; any activity starts the
+// wait over.
+func (s *Server) watchIdle(ctx context.Context, conn *websocket.Conn, activity <-chan struct{}) {
+	warning := idleWarning
+	if warning >= s.terminalIdle {
+		// A limit shorter than the warning, as in tests, warns half way.
+		warning = s.terminalIdle / 2
+	}
+
+	timer := time.NewTimer(s.terminalIdle - warning)
+	defer timer.Stop()
+
+	hasWarned := false
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-activity:
+			hasWarned = false
+
+			timer.Reset(s.terminalIdle - warning)
+		case <-timer.C:
+			if hasWarned {
+				closeIdle(ctx, conn)
+
+				return
+			}
+
+			hasWarned = true
+
+			sendControl(ctx, conn, execMessage{Type: execMessageIdleWarning, Seconds: int(warning.Round(time.Second).Seconds())})
+			timer.Reset(warning)
+		}
+	}
+}
+
+// pumpOutput sends what the command prints to the client, and calls
+// onOutput for each piece. When the command ends it sends the exit code and
+// closes the WebSocket.
+func (s *Server) pumpOutput(ctx context.Context, conn *websocket.Conn, session shell, onOutput func()) {
 	buffer := make([]byte, execOutputChunk)
 
 	for {
 		count, err := session.Read(buffer)
 		if count > 0 {
+			onOutput()
+
 			if writeErr := writeMessage(ctx, conn, websocket.MessageBinary, buffer[:count]); writeErr != nil {
 				return
 			}
@@ -386,19 +436,25 @@ func applyControl(ctx context.Context, session shell, data []byte) bool {
 }
 
 // closeIdle tells the client that the terminal is closed because nothing
-// was typed for too long, and closes the WebSocket.
+// happened in it for too long, and closes the WebSocket.
 func closeIdle(ctx context.Context, conn *websocket.Conn) {
-	body, err := json.Marshal(execMessage{Type: execMessageIdle})
-	if err != nil {
-		return
-	}
-
-	if err := writeMessage(ctx, conn, websocket.MessageText, body); err != nil {
+	if !sendControl(ctx, conn, execMessage{Type: execMessageIdle}) {
 		return
 	}
 
 	// A close error means the client was already gone.
 	_ = conn.Close(websocket.StatusNormalClosure, "idle")
+}
+
+// sendControl sends a text message of the protocol. It reports whether the
+// client got it; a client that did not is gone.
+func sendControl(ctx context.Context, conn *websocket.Conn, message execMessage) bool {
+	body, err := json.Marshal(message)
+	if err != nil {
+		return false
+	}
+
+	return writeMessage(ctx, conn, websocket.MessageText, body) == nil
 }
 
 // keepAlive pings the client until the context ends or a ping fails.

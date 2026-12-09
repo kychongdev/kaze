@@ -394,6 +394,8 @@ type shellClient struct {
 	conn *websocket.Conn
 	// output is everything the command printed so far.
 	output strings.Builder
+	// warnings are the idle warnings readExit passed over.
+	warnings []execMessage
 }
 
 // readUntil reads terminal output until it contains text.
@@ -406,7 +408,17 @@ func (term *shellClient) readUntil(text string) {
 	for !strings.Contains(term.output.String(), text) {
 		kind, data, err := term.conn.Read(ctx)
 		require.NoError(term.t, err, "waiting for %q, got so far: %q", text, term.output.String())
-		require.Equal(term.t, websocket.MessageBinary, kind, "unexpected text message: %s", data)
+
+		if kind == websocket.MessageText {
+			var message execMessage
+
+			require.NoError(term.t, json.Unmarshal(data, &message))
+			require.Equal(term.t, execMessageIdleWarning, message.Type, "unexpected text message: %s", data)
+
+			term.warnings = append(term.warnings, message)
+
+			continue
+		}
 
 		term.output.Write(data)
 	}
@@ -432,6 +444,13 @@ func (term *shellClient) readExit() execMessage {
 		var message execMessage
 
 		require.NoError(term.t, json.Unmarshal(data, &message))
+
+		// A warning comes before an idle terminal closes; the end is next.
+		if message.Type == execMessageIdleWarning {
+			term.warnings = append(term.warnings, message)
+
+			continue
+		}
 
 		return message
 	}

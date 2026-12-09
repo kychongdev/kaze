@@ -64,7 +64,7 @@ const (
 	// readyTimeout bounds the database check behind /readyz.
 	readyTimeout = 2 * time.Second
 
-	// defaultTerminalIdle closes a terminal that got no input for this long.
+	// defaultTerminalIdle closes a terminal that saw no typing and no output for this long.
 	defaultTerminalIdle = 30 * time.Minute
 )
 
@@ -91,7 +91,7 @@ type Config struct {
 	// TrustedProxies lists the reverse proxies in front of Kaze. The
 	// X-Forwarded-For header is believed only on connections from them.
 	TrustedProxies []netip.Prefix
-	// TerminalIdle closes a terminal that got no input for this long. Zero
+	// TerminalIdle closes a terminal that saw no typing and no output for this long. Zero
 	// means defaultTerminalIdle.
 	TerminalIdle time.Duration
 }
@@ -167,7 +167,7 @@ type Server struct {
 	compose  *compose.Service
 	alerts   *alerts.Service
 	upgrades *upgrade.Service
-	// terminalIdle closes a terminal that got no input for this long.
+	// terminalIdle closes a terminal that saw no typing and no output for this long.
 	terminalIdle time.Duration
 	ui           fs.FS
 	logger       *slog.Logger
