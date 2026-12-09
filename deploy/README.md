@@ -13,18 +13,28 @@ All commands below are run in this folder (`deploy/`).
 
 ## 1. Settings
 
+Copy the example, then let these commands write the domain, a database
+password and the secret key into it. Put your own domain in the first one:
+
 ```bash
 cp .env.example .env
+
+sed -i '/^KAZE_DOMAIN=/d; /^POSTGRES_PASSWORD=/d; /^KAZE_SECRET_KEY=/d' .env
+echo "KAZE_DOMAIN=kaze.example.com" >> .env
+echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)" >> .env
+echo "KAZE_SECRET_KEY=$(openssl rand -base64 32)" >> .env
 ```
 
-Edit `.env`:
+- `KAZE_DOMAIN`: your domain. Its DNS record must point at this machine.
+- `POSTGRES_PASSWORD`: a long random password for the database.
+- `KAZE_SECRET_KEY`: 32 random bytes in base64, which is what
+  `openssl rand -base64 32` prints (44 characters).
 
-- `KAZE_DOMAIN`: your domain.
-- `POSTGRES_PASSWORD`: a long random password. `openssl rand -hex 24` makes one.
-- `KAZE_SECRET_KEY`: 32 random bytes in base64. `openssl rand -base64 32` makes one.
-
-Keep a copy of `KAZE_SECRET_KEY` somewhere safe. Without it the stored TOTP
-secrets and registry passwords cannot be read.
+Generate them once. Running the commands again on a Kaze that has already
+started gives it a new database password and a new key, and it no longer
+starts. Show the key with `grep '^KAZE_SECRET_KEY=' .env` and keep a copy
+somewhere safe, away from this machine: without it the stored TOTP secrets
+and registry passwords cannot be read.
 
 ## 2. Start
 
