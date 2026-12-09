@@ -1,6 +1,6 @@
 # Kaze: dashboard enhancements
 
-Status: agreed, 2026-12-09. Items 1, 3, 5, 6, 7 and 8 and step A of item 2
+Status: agreed, 2026-12-09. Items 1, 3, 4, 5, 6, 7 and 8 and step A of item 2
 are built; the others are not yet. These are smaller changes than the phases in [PLAN-2.md](PLAN-2.md);
 each item can be built and shipped on its own. Each says what is there today and what was decided. The
 rules of [PLAN.md](PLAN.md) hold: every new operation declares its access and
@@ -158,6 +158,19 @@ Paging asks Docker for timestamps whether or not they are shown, and drops
 lines at the edge that are already on screen (same timestamp and text).
 
 ## 4. Editing containers, and an Images page
+
+**Status: built** (2026-12-09). The form is a page of its own
+(`/servers/{id}/containers/{name}/edit`), and the Images page is at
+`/servers/{id}/images`. Four things the plan did not say:
+
+- An account without `container.view_env` gets the environment as `********`
+  from the API, so for it the environment is shown but not editable: saving
+  the stars would overwrite the real values.
+- Without `container.publish_ports`, ports can still be bound to 127.0.0.1.
+- A container with a tmpfs or another kind of mount keeps its mounts as they
+  are: the form shows volumes and server folders only.
+- An image with several names loses them one by one, and is deleted with the
+  last: Docker refuses to delete such an image by its ID without force.
 
 A Docker image cannot be changed: it is read-only, and a changed image is a
 new build. What can be changed is a **container**. Docker does not change a

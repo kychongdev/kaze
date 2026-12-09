@@ -6,7 +6,7 @@ import {
   useSuspenseQuery,
 } from "@tanstack/react-query"
 import { Link, useNavigate } from "@tanstack/react-router"
-import { Trash2Icon } from "lucide-react"
+import { PencilIcon, Trash2Icon } from "lucide-react"
 import { toast } from "sonner"
 
 import { api, can, isStatus, messageOf, unwrap } from "@/api/client"
@@ -41,7 +41,7 @@ import {
   BreadcrumbPage,
   BreadcrumbSeparator,
 } from "@/components/ui/breadcrumb"
-import { Button } from "@/components/ui/button"
+import { Button, buttonVariants } from "@/components/ui/button"
 import {
   Empty,
   EmptyDescription,
@@ -54,6 +54,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { ContainerActions } from "@/features/container-actions"
 import { LogViewer } from "@/features/log-viewer"
 import { OpenPreview } from "@/features/open-preview"
+import { composeProjectOf } from "@/lib/container-edit"
 import { dateTime, shortId, timeAgo } from "@/lib/format"
 import type { LogView } from "@/lib/log-view"
 import { usePageTitle } from "@/lib/use-page-title"
@@ -176,6 +177,8 @@ export function ContainerPage({
   const canReadLogs = can(me, "container.logs", groupId)
   const canExec = can(me, "container.exec", groupId)
   const canPreview = can(me, "preview.create", groupId)
+  const canEdit = can(me, "container.edit", groupId)
+  const project = composeProjectOf(details)
 
   return (
     <>
@@ -204,6 +207,29 @@ export function ContainerPage({
                 container={name}
                 ports={tcpPorts(details.Config?.ExposedPorts)}
               />
+            ) : null}
+            {canEdit ? (
+              // A Compose container is changed in its project's files: its
+              // next deploy would undo a change made to it here.
+              project !== "" ? (
+                <Link
+                  to="/servers/$serverId/compose/$name"
+                  params={{ serverId, name: project }}
+                  className={buttonVariants({ variant: "outline", size: "sm" })}
+                >
+                  <PencilIcon data-icon="inline-start" />
+                  Edit in {project}
+                </Link>
+              ) : (
+                <Link
+                  to="/servers/$serverId/containers/$containerId/edit"
+                  params={{ serverId, containerId: name }}
+                  className={buttonVariants({ variant: "outline", size: "sm" })}
+                >
+                  <PencilIcon data-icon="inline-start" />
+                  Edit
+                </Link>
+              )
             ) : null}
             {canRemove ? (
               <RemoveContainer

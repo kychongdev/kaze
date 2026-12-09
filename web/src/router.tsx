@@ -30,7 +30,9 @@ import {
 import { ComposeNewPage } from "@/pages/compose-new"
 import { ComposeProjectPage } from "@/pages/compose-project"
 import { ComposeProjectsPage } from "@/pages/compose-projects"
+import { ContainerEditPage } from "@/pages/container-edit"
 import { GroupsPage } from "@/pages/groups"
+import { ImagesPage } from "@/pages/images"
 import { LoginPage } from "@/pages/login"
 import { PreviewsPage } from "@/pages/previews"
 import { RolePage } from "@/pages/role"
@@ -287,6 +289,32 @@ const containerRoute = createRoute({
   },
 })
 
+const containerEditRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/servers/$serverId/containers/$containerId/edit",
+  component: function ContainerEditRoute() {
+    const { serverId, containerId } = containerEditRoute.useParams()
+
+    return (
+      <ContainerEditPage
+        key={`${serverId}/${containerId}`}
+        serverId={serverId}
+        containerId={containerId}
+      />
+    )
+  },
+})
+
+const imagesRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/servers/$serverId/images",
+  component: function ImagesRoute() {
+    const { serverId } = imagesRoute.useParams()
+
+    return <ImagesPage key={serverId} serverId={serverId} />
+  },
+})
+
 const previewsRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/previews",
@@ -416,6 +444,8 @@ const routeTree = rootRoute.addChildren([
     composeNewRoute,
     composeProjectRoute,
     containerRoute,
+    containerEditRoute,
+    imagesRoute,
     previewsRoute,
     alertsRoute,
     auditRoute,

@@ -8,7 +8,7 @@ import { splitEnvEntry } from "@/lib/environment"
  * What stands in for a hidden value. Always the same length, so it says
  * nothing about the value.
  */
-const MASK = "••••••"
+export const MASK = "••••••"
 
 /**
  * The button that shows or hides values that may be secret. Hidden is

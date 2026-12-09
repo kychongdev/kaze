@@ -124,6 +124,19 @@ export function containerQuery(serverId: string, containerId: string) {
   })
 }
 
+export function imagesQuery(serverId: string) {
+  return queryOptions({
+    queryKey: ["servers", serverId, "images"],
+    queryFn: () =>
+      unwrap(
+        api.GET("/servers/{id}/docker/images", {
+          params: { path: { id: serverId } },
+        })
+      ),
+    refetchInterval: 2 * REFRESH_MS,
+  })
+}
+
 export function composeProjectsQuery(serverId: string) {
   return queryOptions({
     queryKey: ["servers", serverId, "compose"],
@@ -211,6 +224,13 @@ export type ContainerDetails = {
   }
   HostConfig?: {
     RestartPolicy?: { Name?: string; MaximumRetryCount?: number }
+    /** The published ports as asked for, keyed like "80/tcp". */
+    PortBindings?: Record<
+      string,
+      { HostIp?: string; HostPort?: string }[] | null
+    > | null
+    /** Removed by Docker when it stops (docker run --rm). */
+    AutoRemove?: boolean
   }
   Mounts?: {
     Type?: string

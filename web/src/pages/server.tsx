@@ -1,7 +1,12 @@
 import { useState } from "react"
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
-import { ChartLineIcon, LayersIcon, SquareTerminalIcon } from "lucide-react"
+import {
+  ChartLineIcon,
+  DiscIcon,
+  LayersIcon,
+  SquareTerminalIcon,
+} from "lucide-react"
 
 import { can, isStatus, type Container, type Server } from "@/api/client"
 import { containersQuery, meQuery, serverQuery } from "@/api/queries"
@@ -116,6 +121,16 @@ export function ServerPage({ serverId }: { serverId: string }) {
               >
                 <LayersIcon data-icon="inline-start" />
                 Compose
+              </Link>
+            ) : null}
+            {can(me, "image.view", server.data.group_id) ? (
+              <Link
+                to="/servers/$serverId/images"
+                params={{ serverId }}
+                className={buttonVariants({ variant: "outline" })}
+              >
+                <DiscIcon data-icon="inline-start" />
+                Images
               </Link>
             ) : null}
             {server.data.status === "online" &&
