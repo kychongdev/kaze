@@ -134,7 +134,10 @@ export function ServerPage({ serverId }: { serverId: string }) {
         }
       />
       {server.data.status === "online" &&
-      !server.data.is_kaze_host &&
+      // Kaze's own host is upgraded like any other server. Only the
+      // development server, which Kaze reaches without an agent, has no
+      // agent version and nothing to upgrade.
+      server.data.agent_version !== "" &&
       server.data.agent_version !== me.kaze_version &&
       can(me, "server.upgrade_agent", server.data.group_id) ? (
         <UpgradeAgent server={server.data} kazeVersion={me.kaze_version} />
