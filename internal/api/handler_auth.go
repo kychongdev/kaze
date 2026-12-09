@@ -16,11 +16,15 @@ func (s *Server) Login(ctx context.Context, request openapi.LoginRequestObject) 
 	email := string(request.Body.Email)
 
 	user, err := s.identity.CheckPassword(ctx, email, request.Body.Password)
-	// The email makes a login of a real account useful in the audit log.
-	// What was typed for an account that does not exist is not recorded:
-	// it may be a typo, someone else's address, or a password typed into
-	// the wrong field. The password is never recorded.
-	if err == nil || errors.Is(err, identity.ErrWrongPassword) {
+	// The email makes a login of a real account useful in the audit log,
+	// also once the account is throttled: that is when someone is guessing
+	// at it. What was typed for an account that does not exist is not
+	// recorded: it may be a typo, someone else's address, or a password
+	// typed into the wrong field. The password is never recorded.
+	isRealAccount := err == nil ||
+		errors.Is(err, identity.ErrWrongPassword) ||
+		errors.Is(err, identity.ErrAccountThrottled)
+	if isRealAccount {
 		auditDetail(ctx, "email", email)
 	}
 

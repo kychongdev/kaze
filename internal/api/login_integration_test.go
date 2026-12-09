@@ -79,3 +79,49 @@ func TestServer_Login_AuditsEmailOnlyOfRealAccounts(t *testing.T) {
 	require.Equal(t, 1, withoutEmail, "the failed login of an unknown account names nobody")
 	assert.NotContains(t, string(admin.get("/audit").body), "nobody-here@example.com")
 }
+
+func TestServer_Login_AuditsEmailOfThrottledRealAccount(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness(t)
+	// admin is logged in already, so throttling root does not lock the
+	// test out.
+	root, admin := h.superadmin()
+
+	// Five failures throttle an account, whether it exists or not. The
+	// sixth attempt is refused before the password is looked at.
+	for _, email := range []string{root.email, "nobody-here@example.com"} {
+		visitor := h.newClient()
+
+		for range 5 {
+			visitor.post("/auth/login", loginBody(email, "not the right password")).
+				problem(http.StatusUnauthorized)
+		}
+
+		visitor.post("/auth/login", loginBody(email, "not the right password")).
+			problem(http.StatusTooManyRequests)
+	}
+
+	var entries []openapi.AuditEntry
+
+	admin.get("/audit?action=auth.login").expect(http.StatusOK).decode(&entries)
+
+	var named, unnamed int
+
+	for _, entry := range entries {
+		if entry.Result != openapi.Denied {
+			continue
+		}
+
+		if email, hasEmail := entry.Detail["email"]; hasEmail {
+			assert.Equal(t, root.email, email)
+
+			named++
+		} else {
+			unnamed++
+		}
+	}
+
+	assert.Equal(t, 6, named, "the throttled attempt at a real account names it too")
+	assert.Equal(t, 6, unnamed, "no attempt at an unknown account names anybody")
+}

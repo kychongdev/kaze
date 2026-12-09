@@ -15,12 +15,14 @@ import (
 //
 // It returns ErrInvalidCredentials for an unknown email, a wrong password or
 // an account that cannot log in (not set up, or disabled), and
-// ErrTooManyAttempts while the account is throttled.
+// ErrTooManyAttempts while the account is throttled. Two of these say more
+// to errors.Is, for the audit log only: ErrWrongPassword and
+// ErrAccountThrottled mean the account exists.
 func (s *Service) CheckPassword(ctx context.Context, email, password string) (User, error) {
 	now := s.now()
 
 	if s.guard.isBlocked(email, now) {
-		return User{}, ErrTooManyAttempts
+		return User{}, s.throttled(ctx, email)
 	}
 
 	row, err := s.queries.GetUserByEmail(ctx, email)
@@ -53,6 +55,21 @@ func (s *Service) CheckPassword(ctx context.Context, email, password string) (Us
 	}
 
 	return toUser(row), nil
+}
+
+// throttled returns the error for a login that is refused for too many
+// failed attempts: ErrAccountThrottled when the email is that of an account
+// that can sign in, plain ErrTooManyAttempts otherwise. The account is
+// looked up for an unknown email too, so the two take the same time.
+func (s *Service) throttled(ctx context.Context, email string) error {
+	row, err := s.queries.GetUserByEmail(ctx, email)
+	if err != nil || !canLogIn(row) {
+		// Unknown, switched off, or the database did not answer: the
+		// attempt is refused either way, and names nobody.
+		return ErrTooManyAttempts
+	}
+
+	return ErrAccountThrottled
 }
 
 // CheckTOTP is step two of a login. It returns the user when the code is

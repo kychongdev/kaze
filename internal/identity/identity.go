@@ -56,6 +56,12 @@ var (
 	// ErrInvalidCredentials, and callers must answer it the same way; it
 	// only lets the audit log name an account that exists.
 	ErrWrongPassword = fmt.Errorf("%w: wrong password", ErrInvalidCredentials)
+	// ErrAccountThrottled is returned by CheckPassword while an account
+	// that exists and can sign in has too many failed attempts. It is an
+	// ErrTooManyAttempts, and callers must answer it the same way; like
+	// ErrWrongPassword it only lets the audit log name an account that
+	// exists.
+	ErrAccountThrottled = fmt.Errorf("%w: the account exists", ErrTooManyAttempts)
 	// ErrLoginStale is returned by CheckTOTP when the account's sessions
 	// were ended after the password step, for example by a password change.
 	// The login has to start again from the password.
