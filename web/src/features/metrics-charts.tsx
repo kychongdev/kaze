@@ -86,7 +86,10 @@ export function MetricsCharts({
         </Alert>
       ) : null}
       {range === "live" ? (
+        // The key gives each server its own LiveMetrics: what one server's
+        // stream showed before a retry must not start another's charts.
         <LiveMetrics
+          key={serverId}
           serverId={serverId}
           isOnline={isOnline}
           hasWrongClock={clockAheadSeconds !== undefined}
