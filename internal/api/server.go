@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"sync"
 	"time"
 
 	"github.com/alexedwards/scs/pgxstore"
@@ -141,6 +142,14 @@ func WithClock(now func() time.Time) Option {
 // Server serves the Kaze API. Create one with New and use it as an
 // http.Handler.
 type Server struct {
+	// agentConns counts agent tunnels whose handler has not returned. A
+	// tunnel is a hijacked connection, so http.Server.Shutdown does not
+	// wait for it; Close does. Once agentsClosed is set no tunnel is
+	// counted in, so Close never waits on a group that is still growing.
+	agentMu      sync.Mutex
+	agentsClosed bool
+	agentConns   sync.WaitGroup
+
 	publicURL      *url.URL
 	isSecure       bool
 	trustedProxies []netip.Prefix
@@ -277,10 +286,33 @@ func (s *Server) newSessionManager(cfg Config) *scs.SessionManager {
 	return sessions
 }
 
-// Close stops the background work of the Server. Call it once, after the
-// HTTP server has shut down.
+// Close stops the background work of the Server and waits for the
+// handlers of agent tunnels to finish, so what they record when an agent
+// goes away ("agent disconnected", the time it was last seen) is written
+// before the caller closes the database. Call it once, after the hub was
+// closed and the HTTP server has shut down: those end the tunnels.
 func (s *Server) Close() {
 	s.sessionStore.StopCleanup()
+
+	s.agentMu.Lock()
+	s.agentsClosed = true
+	s.agentMu.Unlock()
+
+	s.agentConns.Wait()
+}
+
+// beginAgentConn counts an agent tunnel in, unless Kaze is shutting down.
+func (s *Server) beginAgentConn() bool {
+	s.agentMu.Lock()
+	defer s.agentMu.Unlock()
+
+	if s.agentsClosed {
+		return false
+	}
+
+	s.agentConns.Add(1)
+
+	return true
 }
 
 // ServeHTTP implements http.Handler.

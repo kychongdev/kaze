@@ -183,6 +183,15 @@ func (s *Server) ConnectAgent(
 	agentVersion := valueOr(request.Params.XKazeAgentVersion, "")
 
 	return agentResponse{serve: func(w http.ResponseWriter) error {
+		if !s.beginAgentConn() {
+			s.writeProblem(w, httpRequest, http.StatusServiceUnavailable,
+				"Kaze is shutting down. The agent connects again when it is back.")
+
+			return nil
+		}
+
+		defer s.agentConns.Done()
+
 		s.serveAgent(ctx, w, httpRequest, server, agentVersion)
 
 		return nil
