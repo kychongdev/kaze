@@ -31,7 +31,8 @@ services:
         VERSION: ${KAZE_VERSION:-dev}
         COMMIT: ${KAZE_COMMIT:-unknown}
         DATE: ${KAZE_DATE:-unknown}
-    image: kaze:local
+    # KAZE_IMAGE in .env runs an image from a registry instead of building.
+    image: ${KAZE_IMAGE:-kaze:local}
     restart: unless-stopped
     depends_on:
       postgres:

@@ -1,5 +1,6 @@
 #!/bin/sh
-# Builds Kaze from the newest code of this checkout and (re)starts it. Use it
+# Builds Kaze from the newest code of this checkout, or pulls the image
+# named by KAZE_IMAGE in .env, and (re)starts it. Use it
 # for the first start and for every update. Run it from anywhere.
 #
 # The build is named after the commit (git describe), so the dashboard can
@@ -7,6 +8,17 @@
 set -eu
 
 cd "$(dirname "$0")"
+
+# KAZE_IMAGE in .env means "run the image CI pushed": pull it, build nothing.
+KAZE_IMAGE=$(sed -n 's/^KAZE_IMAGE=//p' .env 2>/dev/null | tail -n 1)
+
+if [ -n "$KAZE_IMAGE" ]; then
+	echo "Pulling $KAZE_IMAGE"
+	docker compose pull kaze
+	docker compose up -d --no-build
+	echo "Kaze is running $KAZE_IMAGE. Upgrade agents from each server's page."
+	exit 0
+fi
 
 if [ "${1:-}" != "--no-pull" ]; then
 	git pull --ff-only

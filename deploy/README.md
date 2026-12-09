@@ -122,6 +122,26 @@ data stay. Kaze applies new database migrations as it starts. Take a backup
 first, as in "Backups" below. `./update.sh --no-pull` rebuilds the
 code as it is checked out, for example after `git checkout v0.3.0`.
 
+### From the DigitalOcean registry instead
+
+Every push to the `release` branch runs `.github/workflows/image.yml`, which
+builds the image for amd64 and pushes it to
+`registry.digitalocean.com/<registry>/kaze` as `:latest` and as its version.
+It needs, in the GitHub repository's settings, the secret
+`DIGITALOCEAN_ACCESS_TOKEN` (an API token with registry write access) and
+the variable `DO_REGISTRY` (the registry's name).
+
+To run that image on this machine instead of building here:
+
+```bash
+docker login registry.digitalocean.com   # the API token as user name and password
+echo 'KAZE_IMAGE=registry.digitalocean.com/<registry>/kaze:latest' >> .env
+./update.sh
+```
+
+`./update.sh` then pulls the newest image and restarts Kaze. Pin a version
+tag instead of `:latest` to stay on one build.
+
 ## Upgrading agents
 
 After Kaze itself is updated, a server whose agent is of another version
