@@ -22,6 +22,9 @@ const (
 	sessionPendingID = "pending_uid"
 	// sessionPendingAt holds when the password step was passed, in Unix seconds.
 	sessionPendingAt = "pending_at"
+	// sessionPendingEpoch holds the user's session epoch at the password
+	// step. A password change since then ends the pending login.
+	sessionPendingEpoch = "pending_epoch"
 )
 
 // pendingTimeout is how long a user has to enter their TOTP code after the
@@ -40,36 +43,45 @@ func (s *Server) startPending(ctx context.Context, user identity.User) error {
 	s.sessions.Remove(ctx, sessionEpoch)
 	s.sessions.Put(ctx, sessionPendingID, user.ID.String())
 	s.sessions.Put(ctx, sessionPendingAt, s.now().Unix())
+	s.sessions.Put(ctx, sessionPendingEpoch, user.SessionEpoch)
 
 	return nil
 }
 
-// pendingUser returns the user who passed the password step in this session.
-// hasPending is false when there is none or it has timed out.
-func (s *Server) pendingUser(ctx context.Context) (id uuid.UUID, hasPending bool) {
+// pendingUser returns the user who passed the password step in this
+// session and their session epoch at that moment. hasPending is false when
+// there is none or it has timed out.
+func (s *Server) pendingUser(ctx context.Context) (id uuid.UUID, epoch int, hasPending bool) {
 	rawID := s.sessions.GetString(ctx, sessionPendingID)
 	if rawID == "" {
-		return uuid.Nil, false
+		return uuid.Nil, 0, false
 	}
 
 	startedAt := time.Unix(s.sessions.GetInt64(ctx, sessionPendingAt), 0)
 	if s.now().Sub(startedAt) > pendingTimeout {
-		return uuid.Nil, false
+		return uuid.Nil, 0, false
 	}
 
 	id, err := uuid.Parse(rawID)
 	if err != nil {
 		// A value this package did not write: treat it as no pending login.
-		return uuid.Nil, false
+		return uuid.Nil, 0, false
 	}
 
-	return id, true
+	// A pending login from before Kaze stored the epoch has none: it
+	// counts as no pending login, and the user signs in again.
+	if !s.sessions.Exists(ctx, sessionPendingEpoch) {
+		return uuid.Nil, 0, false
+	}
+
+	return id, s.sessions.GetInt(ctx, sessionPendingEpoch), true
 }
 
 // clearPending forgets the password step.
 func (s *Server) clearPending(ctx context.Context) {
 	s.sessions.Remove(ctx, sessionPendingID)
 	s.sessions.Remove(ctx, sessionPendingAt)
+	s.sessions.Remove(ctx, sessionPendingEpoch)
 }
 
 // startSession logs the user in.

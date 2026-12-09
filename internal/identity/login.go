@@ -49,19 +49,21 @@ func (s *Service) CheckPassword(ctx context.Context, email, password string) (Us
 	if !isMatch {
 		s.guard.fail(email, now)
 
-		return User{}, ErrInvalidCredentials
+		return User{}, ErrWrongPassword
 	}
 
 	return toUser(row), nil
 }
 
 // CheckTOTP is step two of a login. It returns the user when the code is
-// right and has not been used before.
+// right and has not been used before. epoch is the user's SessionEpoch as
+// it was at the password step.
 //
 // It returns ErrInvalidCode for a wrong or reused code, ErrInvalidCredentials
-// when the account can no longer log in, and ErrTooManyAttempts while the
-// account is throttled.
-func (s *Service) CheckTOTP(ctx context.Context, userID uuid.UUID, code string) (User, error) {
+// when the account can no longer log in, ErrLoginStale when the account's
+// sessions were ended since the password step, and ErrTooManyAttempts while
+// the account is throttled.
+func (s *Service) CheckTOTP(ctx context.Context, userID uuid.UUID, epoch int, code string) (User, error) {
 	now := s.now()
 
 	row, err := s.queries.GetUser(ctx, userID)
@@ -72,6 +74,13 @@ func (s *Service) CheckTOTP(ctx context.Context, userID uuid.UUID, code string) 
 	isKnown := err == nil
 	if !isKnown || !canLogIn(row) {
 		return User{}, ErrInvalidCredentials
+	}
+
+	// A password change or an account recovery since the password step
+	// ends this login too: the password that was checked may be the old
+	// one.
+	if int(row.SessionEpoch) != epoch {
+		return User{}, ErrLoginStale
 	}
 
 	if s.guard.isBlocked(row.Email, now) {
@@ -153,8 +162,20 @@ func (s *Service) ChangePassword(ctx context.Context, userID uuid.UUID, current,
 		return User{}, err
 	}
 
-	epoch, err := s.queries.SetPasswordHash(ctx, store.SetPasswordHashParams{ID: row.ID, PasswordHash: &hash})
+	// Written only if the sessions were not ended while the old password
+	// was checked and the new one hashed. Otherwise an account recovery in
+	// that time would be overwritten with a password the recovery meant to
+	// replace.
+	epoch, err := s.queries.SetPasswordHash(ctx, store.SetPasswordHashParams{
+		ID:           row.ID,
+		PasswordHash: &hash,
+		SessionEpoch: row.SessionEpoch,
+	})
 	if err != nil {
+		if store.IsNotFound(err) {
+			return User{}, ErrSessionInvalid
+		}
+
 		return User{}, fmt.Errorf("saving password: %w", err)
 	}
 

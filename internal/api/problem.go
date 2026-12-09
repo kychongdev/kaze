@@ -68,6 +68,7 @@ var knownProblems = []struct {
 	{err: identity.ErrSetupLinkInvalid, status: http.StatusNotFound, detail: "This setup link is not valid or has expired."},
 	{err: identity.ErrLastSuperadmin, status: http.StatusConflict, detail: "This is the last active superadmin. Make another one first."},
 	{err: identity.ErrSessionInvalid, status: http.StatusUnauthorized, detail: "Log in first."},
+	{err: identity.ErrLoginStale, status: http.StatusUnauthorized, detail: "Start again with your email and password."},
 	{err: access.ErrRoleNotFound, status: http.StatusNotFound, detail: "No such role."},
 	{err: access.ErrGroupNotFound, status: http.StatusNotFound, detail: detailNoGroup},
 	{err: access.ErrNameTaken, status: http.StatusConflict, detail: "This name is already in use."},

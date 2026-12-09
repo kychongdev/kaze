@@ -52,11 +52,13 @@ SET password_hash     = @password_hash,
 WHERE id = @id;
 
 -- name: SetPasswordHash :one
+-- Only when the sessions were not ended since the caller read the user: no
+-- row comes back otherwise.
 UPDATE users
 SET password_hash = @password_hash,
     session_epoch = session_epoch + 1,
     updated_at    = now()
-WHERE id = @id
+WHERE id = @id AND session_epoch = @session_epoch
 RETURNING session_epoch;
 
 -- name: AdvanceTOTPStep :execrows

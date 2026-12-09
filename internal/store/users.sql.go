@@ -262,17 +262,20 @@ UPDATE users
 SET password_hash = $1,
     session_epoch = session_epoch + 1,
     updated_at    = now()
-WHERE id = $2
+WHERE id = $2 AND session_epoch = $3
 RETURNING session_epoch
 `
 
 type SetPasswordHashParams struct {
 	PasswordHash *string
 	ID           uuid.UUID
+	SessionEpoch int32
 }
 
+// Only when the sessions were not ended since the caller read the user: no
+// row comes back otherwise.
 func (q *Queries) SetPasswordHash(ctx context.Context, arg SetPasswordHashParams) (int32, error) {
-	row := q.db.QueryRow(ctx, setPasswordHash, arg.PasswordHash, arg.ID)
+	row := q.db.QueryRow(ctx, setPasswordHash, arg.PasswordHash, arg.ID, arg.SessionEpoch)
 	var session_epoch int32
 	err := row.Scan(&session_epoch)
 	return session_epoch, err

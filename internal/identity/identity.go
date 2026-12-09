@@ -9,6 +9,7 @@ package identity
 
 import (
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -50,6 +51,15 @@ var (
 	// ErrSessionInvalid is returned when a session no longer belongs to an
 	// active user, or was issued before the user's sessions were ended.
 	ErrSessionInvalid = errors.New("identity: session is no longer valid")
+	// ErrWrongPassword is returned by CheckPassword when the account exists
+	// and can sign in but the password is wrong. It is an
+	// ErrInvalidCredentials, and callers must answer it the same way; it
+	// only lets the audit log name an account that exists.
+	ErrWrongPassword = fmt.Errorf("%w: wrong password", ErrInvalidCredentials)
+	// ErrLoginStale is returned by CheckTOTP when the account's sessions
+	// were ended after the password step, for example by a password change.
+	// The login has to start again from the password.
+	ErrLoginStale = errors.New("identity: login started before the account changed")
 	// ErrInvalidOption is returned by New when an option has a bad value.
 	ErrInvalidOption = errors.New("identity: invalid option")
 )

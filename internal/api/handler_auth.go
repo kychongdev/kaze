@@ -14,11 +14,16 @@ import (
 // is logged in until LoginTotp succeeds in the same session.
 func (s *Server) Login(ctx context.Context, request openapi.LoginRequestObject) (openapi.LoginResponseObject, error) {
 	email := string(request.Body.Email)
-	// The email is not a secret and is what makes a failed login useful in
-	// the audit log. The password is never recorded.
-	auditDetail(ctx, "email", email)
 
 	user, err := s.identity.CheckPassword(ctx, email, request.Body.Password)
+	// The email makes a login of a real account useful in the audit log.
+	// What was typed for an account that does not exist is not recorded:
+	// it may be a typo, someone else's address, or a password typed into
+	// the wrong field. The password is never recorded.
+	if err == nil || errors.Is(err, identity.ErrWrongPassword) {
+		auditDetail(ctx, "email", email)
+	}
+
 	if err != nil {
 		return nil, err
 	}
@@ -38,14 +43,14 @@ func (s *Server) LoginTotp(
 	ctx context.Context,
 	request openapi.LoginTotpRequestObject,
 ) (openapi.LoginTotpResponseObject, error) {
-	userID, hasPending := s.pendingUser(ctx)
+	userID, epoch, hasPending := s.pendingUser(ctx)
 	if !hasPending {
 		s.clearPending(ctx)
 
 		return nil, newProblem(http.StatusUnauthorized, "Start again with your email and password.")
 	}
 
-	user, err := s.identity.CheckTOTP(ctx, userID, request.Body.Code)
+	user, err := s.identity.CheckTOTP(ctx, userID, epoch, request.Body.Code)
 	if err != nil {
 		// A wrong code may be retried. Anything else ends the attempt.
 		if !errors.Is(err, identity.ErrInvalidCode) {

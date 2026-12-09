@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/kychongdev/kaze/internal/secret"
+	"github.com/kychongdev/kaze/internal/store"
 	"github.com/kychongdev/kaze/internal/testdb"
 )
 
@@ -142,4 +143,31 @@ func TestSetup_RacingAReissueDoesNotDeadlock(t *testing.T) {
 	}
 
 	assert.Equal(t, 1, openSetupLinks(t, service, user.ID))
+}
+
+// A password change whose check ran before the sessions were ended, by an
+// account recovery for example, must not be written over the recovery.
+func TestSetPasswordHash_RefusedAfterSessionsEnded(t *testing.T) {
+	t.Parallel()
+
+	service := newTestService(t)
+	user, _ := createTestUser(t, service)
+
+	seen, err := service.queries.GetUser(t.Context(), user.ID)
+	require.NoError(t, err)
+
+	// Something ends the user's sessions in between.
+	_, err = service.pool.Exec(t.Context(),
+		"UPDATE users SET session_epoch = session_epoch + 1 WHERE id = $1", user.ID)
+	require.NoError(t, err)
+
+	hash := "not a real hash"
+	_, err = service.queries.SetPasswordHash(t.Context(), store.SetPasswordHashParams{
+		ID: user.ID, PasswordHash: &hash, SessionEpoch: seen.SessionEpoch,
+	})
+	require.True(t, store.IsNotFound(err), "got %v", err)
+
+	after, err := service.queries.GetUser(t.Context(), user.ID)
+	require.NoError(t, err)
+	assert.Nil(t, after.PasswordHash, "the stale change must not be written")
 }
