@@ -1,7 +1,9 @@
 name: Image
 
 # Every push to the release branch builds the Kaze image and pushes it to
-# the DigitalOcean Container Registry. It does not deploy: the server pulls
+# the DigitalOcean Container Registry, as its version and as "latest". Run
+# by hand from another branch, it pushes the version alone: "latest" is
+# always the release branch. It does not deploy: the server pulls
 # the new image when someone runs `./update.sh` there (see deploy/README.md).
 #
 # Needs, in the repository's settings:
@@ -81,12 +83,20 @@ jobs:
             VERSION=${{ steps.version.outputs.version }}
             COMMIT=${{ steps.version.outputs.commit }}
             DATE=${{ steps.version.outputs.date }}
+          # An empty line is no tag: only the release branch moves "latest".
           tags: |
             registry.digitalocean.com/${{ vars.DO_REGISTRY }}/kaze:${{ steps.version.outputs.version }}
-            registry.digitalocean.com/${{ vars.DO_REGISTRY }}/kaze:latest
+            ${{ github.ref == 'refs/heads/release' && format('registry.digitalocean.com/{0}/kaze:latest', vars.DO_REGISTRY) || '' }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
       - name: Say what was pushed
+        env:
+          IMAGE: registry.digitalocean.com/${{ vars.DO_REGISTRY }}/kaze:${{ steps.version.outputs.version }}
+          IS_RELEASE: ${{ github.ref == 'refs/heads/release' }}
         run: |
-          echo "Pushed registry.digitalocean.com/${{ vars.DO_REGISTRY }}/kaze:${{ steps.version.outputs.version }} (also :latest)" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$IS_RELEASE" = "true" ]; then
+            echo "Pushed $IMAGE (also :latest)" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Pushed $IMAGE. Not :latest: this is not the release branch." >> "$GITHUB_STEP_SUMMARY"
+          fi
