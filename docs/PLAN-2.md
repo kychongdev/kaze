@@ -59,7 +59,7 @@ Today only the exit code of a deploy is kept (PLAN.md, phase 7). With hooks nobo
 
 ### Open questions
 
-- Whether a hook may name the image tag to deploy (for example `?tag=1.4.2`, written into `.env` as a new version). Recommendation: not in phase 10. Projects that use `:latest` or a tag in `.env` changed by hand work as they are; pinning by hook can come after.
+- ~~Whether a hook may name the image tag to deploy.~~ Decided (2026-12-10): no. A hook always pulls the images exactly as the project's Compose file names them, and takes no tag or other input. To deploy a new version, the CI pushes it under the tag the file names (such as `:latest`), or the tag is changed in the project's files.
 - Whether Swarm stacks get hooks too. Recommendation: yes, in phase 9, with the same tables.
 
 Done when: a GitHub Actions job pushes an image and calls the hook, and the project runs the new image, with the run and its output on the project page.
