@@ -30,6 +30,9 @@ const (
 	senders = 4
 	// pruneInterval is how often old events are deleted.
 	pruneInterval = time.Hour
+	// sampleMaxAge is the oldest metrics sample a rule is judged by. Agents
+	// send one every 5 seconds.
+	sampleMaxAge = time.Minute
 )
 
 // defaultRetryDelays are the waits before the second and third attempt to
@@ -353,7 +356,9 @@ func (s *Service) read(rule Rule, server fleet.Server) reading {
 		return reading{}
 	}
 
-	sample, hasSample := s.samples.Latest(server.ID)
+	// An old sample says nothing about now either: a server whose samples
+	// stopped while its agent stays connected is not judged by them.
+	sample, hasSample := s.samples.LatestWithin(server.ID, sampleMaxAge)
 	if !hasSample {
 		return reading{}
 	}

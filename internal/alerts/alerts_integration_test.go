@@ -76,7 +76,7 @@ func (f *fakeServers) Status(id uuid.UUID) hub.Status {
 	return hub.StatusOffline
 }
 
-func (f *fakeServers) Latest(id uuid.UUID) (tunnel.MetricsSample, bool) {
+func (f *fakeServers) LatestWithin(id uuid.UUID, _ time.Duration) (tunnel.MetricsSample, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 

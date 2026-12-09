@@ -353,3 +353,30 @@ func TestClockAhead_IsForgottenAfterAWhile(t *testing.T) {
 	_, isOff := service.ClockAhead(serverID)
 	assert.False(t, isOff, "an agent that went away says nothing about its clock any more")
 }
+
+// A rule is judged only by a sample Kaze received lately, by its own clock:
+// not by one from an agent whose samples stopped while it stays connected.
+func TestLatestWithin_OnlyRecentlyReceived(t *testing.T) {
+	t.Parallel()
+
+	now := testNow
+	service := New(nil, testRetention, slog.New(slog.DiscardHandler), WithClock(func() time.Time { return now }))
+	serverID := uuid.New()
+
+	_, hasSample := service.LatestWithin(serverID, time.Minute)
+	assert.False(t, hasSample, "nothing received yet")
+
+	service.add(serverID, sampleAt(now, 40))
+
+	latest, hasSample := service.LatestWithin(serverID, time.Minute)
+	require.True(t, hasSample)
+	assert.InDelta(t, 40.0, latest.CPUPercent, 0.001)
+
+	now = now.Add(2 * time.Minute)
+
+	_, hasSample = service.LatestWithin(serverID, time.Minute)
+	assert.False(t, hasSample, "two minutes without a sample")
+
+	_, hasSample = service.Latest(serverID)
+	assert.True(t, hasSample, "Latest still has it, for views that show its age")
+}

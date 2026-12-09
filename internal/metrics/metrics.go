@@ -102,6 +102,9 @@ type Service struct {
 	// recent holds each server's samples of the last liveWindow, oldest
 	// first.
 	recent map[uuid.UUID][]Sample
+	// received holds when Kaze took each server's newest sample, by its own
+	// clock: the sample's time is the agent's, which may be off.
+	received map[uuid.UUID]time.Time
 	// watchers holds the live viewers of each server.
 	watchers map[uuid.UUID]map[*watcher]struct{}
 	// clocks holds the servers whose samples were skipped for their time.
@@ -166,6 +169,7 @@ func New(pool *pgxpool.Pool, retention Retention, logger *slog.Logger, opts ...O
 		retention: retention,
 		now:       time.Now,
 		recent:    map[uuid.UUID][]Sample{},
+		received:  map[uuid.UUID]time.Time{},
 		watchers:  map[uuid.UUID]map[*watcher]struct{}{},
 		clocks:    map[uuid.UUID]clockNote{},
 		minGap:    defaultMinGap,
@@ -273,6 +277,7 @@ func (s *Service) add(serverID uuid.UUID, sample Sample) {
 	}
 
 	s.recent[serverID] = slices.Clone(recent[start:])
+	s.received[serverID] = s.now()
 
 	for viewer := range s.watchers[serverID] {
 		select {
@@ -296,6 +301,21 @@ func (s *Service) Latest(serverID uuid.UUID) (Sample, bool) {
 
 	recent := s.recent[serverID]
 	if len(recent) == 0 {
+		return Sample{}, false
+	}
+
+	return recent[len(recent)-1], true
+}
+
+// LatestWithin returns the newest sample of a server if Kaze received it
+// no longer than maxAge ago. Samples of a server that stopped sending, or
+// whose samples are skipped for its clock, are not used to judge it now.
+func (s *Service) LatestWithin(serverID uuid.UUID, maxAge time.Duration) (Sample, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	recent := s.recent[serverID]
+	if len(recent) == 0 || s.now().Sub(s.received[serverID]) > maxAge {
 		return Sample{}, false
 	}
 

@@ -108,9 +108,10 @@ type StatusSource interface {
 	Status(serverID uuid.UUID) hub.Status
 }
 
-// SampleSource gives the newest metrics sample of a server.
+// SampleSource gives the newest metrics sample of a server, if it arrived
+// no longer than maxAge ago.
 type SampleSource interface {
-	Latest(serverID uuid.UUID) (tunnel.MetricsSample, bool)
+	LatestWithin(serverID uuid.UUID, maxAge time.Duration) (tunnel.MetricsSample, bool)
 }
 
 // Mailer sends email.
