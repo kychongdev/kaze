@@ -65,6 +65,9 @@ const (
 	// client's terminal answers to the output before it is not for the
 	// shell.
 	execMessageReplayed = "replayed"
+	// execMessageExpired is sent before the server closes a terminal that
+	// was open for terminal.MaxAge, busy or not.
+	execMessageExpired = "expired"
 )
 
 // auditKindTerminal is the audit target kind of a kept shell.
@@ -100,6 +103,9 @@ type execMessage struct {
 	// ID and Kept are set in the opened message, from the server.
 	ID   string `json:"id,omitempty"`
 	Kept *bool  `json:"kept,omitempty"`
+	// ExpiresAt is set in the opened message of a kept shell: when it is
+	// ended however busy it is.
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 }
 
 // keptShell is a shell its agent may keep: the agent then does the idle
@@ -111,6 +117,8 @@ type keptShell interface {
 	IsKept() bool
 	OnIdleWarning(warn func(seconds int))
 	OnReplayed(replayed func())
+	// HasExpired reports whether it was open as long as it may be.
+	HasExpired() bool
 }
 
 // execResponse is the response of the exec operation: it turns the request
@@ -173,11 +181,12 @@ func (s *Server) ExecContainer(
 			}
 
 			return s.openKeptShell(ctx, w, terminal.OpenParams{
-				Record:  record,
-				Cols:    params.Cols,
-				Rows:    params.Rows,
-				Command: params.Command,
-				User:    params.User,
+				Record:       record,
+				Cols:         params.Cols,
+				Rows:         params.Rows,
+				DetachedIdle: idleMinutes(request.Params.IdleMinutes),
+				Command:      params.Command,
+				User:         params.User,
 			}, finishAudit)
 		}
 
@@ -282,7 +291,11 @@ func (s *Server) serveKeptShell(
 
 	finishAudit(nil)
 
-	if sendControl(ctx, conn, execMessage{Type: execMessageOpened, ID: session.ID().String(), Kept: new(true)}) {
+	opened := execMessage{
+		Type: execMessageOpened, ID: session.ID().String(), Kept: new(true), ExpiresAt: new(session.ExpiresAt().UTC()),
+	}
+
+	if sendControl(ctx, conn, opened) {
 		s.runTerminal(ctx, conn, session)
 	} else {
 		s.closeShell(ctx, session)
@@ -403,17 +416,30 @@ func (s *Server) runTerminal(ctx context.Context, conn *websocket.Conn, session 
 // watchIdle closes the terminal once nothing happened in it for
 // terminalIdle. A while before, it warns the user; any activity starts the
 // wait over.
+//
+// It also closes it once it was open for terminal.MaxAge, busy or not; the
+// agent keeps no shell then, so its shell ends with the connection.
 func (s *Server) watchIdle(ctx context.Context, conn *websocket.Conn, activity <-chan struct{}) {
 	warning := terminal.IdleWarning(s.terminalIdle)
 
 	timer := time.NewTimer(s.terminalIdle - warning)
 	defer timer.Stop()
 
+	expiry := time.NewTimer(s.terminal.MaxAge())
+	defer expiry.Stop()
+
 	hasWarned := false
 
 	for {
 		select {
 		case <-ctx.Done():
+			return
+		case <-expiry.C:
+			if sendControl(ctx, conn, execMessage{Type: execMessageExpired}) {
+				// A close error means the client was already gone.
+				_ = conn.Close(websocket.StatusNormalClosure, execMessageExpired)
+			}
+
 			return
 		case <-activity:
 			hasWarned = false
@@ -461,7 +487,8 @@ func (s *Server) pumpOutput(ctx context.Context, conn *websocket.Conn, session s
 		}
 
 		if closed, isClosed := errors.AsType[*terminal.ClosedError](err); isClosed {
-			sendClosed(ctx, conn, closed.Reason)
+			kept, isKept := session.(keptShell)
+			sendClosed(ctx, conn, closed.Reason, isKept && kept.HasExpired())
 		}
 
 		return
@@ -550,7 +577,9 @@ func applyControl(ctx context.Context, session shell, data []byte) bool {
 
 // sendClosed tells the client why the agent closed a kept shell's stream,
 // and closes the WebSocket.
-func sendClosed(ctx context.Context, conn *websocket.Conn, reason tunnel.ClosedReason) {
+//
+// A shell ended from elsewhere that hasExpired was ended for its age.
+func sendClosed(ctx context.Context, conn *websocket.Conn, reason tunnel.ClosedReason, hasExpired bool) {
 	message := execMessageEnded
 
 	switch reason {
@@ -560,7 +589,11 @@ func sendClosed(ctx context.Context, conn *websocket.Conn, reason tunnel.ClosedR
 		return
 	case tunnel.ClosedTakenOver:
 		message = execMessageTakenOver
-	case tunnel.ClosedEnded, tunnel.ClosedAgentStopping:
+	case tunnel.ClosedEnded:
+		if hasExpired {
+			message = execMessageExpired
+		}
+	case tunnel.ClosedAgentStopping:
 	}
 
 	if !sendControl(ctx, conn, execMessage{Type: message}) {

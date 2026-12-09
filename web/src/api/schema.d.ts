@@ -1054,13 +1054,17 @@ export interface paths {
          *       programs that asked got theirs long ago.
          *     - `{"type":"idle_warning","seconds":60}` a while before an idle shell
          *       is closed. Typing, or output, keeps it open.
+         *
+         *       A kept shell's `opened` message also carries `expires_at`: a shell
+         *       is ended 24 hours after it was opened, busy or not.
          *     - Then one of these, and the connection closes:
          *       `{"type":"exit","code":0}` when the shell ended by itself,
          *       `{"type":"idle"}` after 30 minutes without input or output
          *       (`KAZE_TERMINAL_IDLE`), `{"type":"ended"}` when it was ended from
          *       elsewhere (closed in another window, by a superadmin, or because
-         *       its owner lost the permission), or `{"type":"taken_over"}` when it
-         *       was opened in another window and goes on there.
+         *       its owner lost the permission), `{"type":"expired"}` when it was
+         *       open for 24 hours, or `{"type":"taken_over"}` when it was opened in
+         *       another window and goes on there.
          *
          *     A user may have 5 kept shells open on one server, container shells
          *     included; one more is refused with 409.
@@ -2221,6 +2225,11 @@ export interface components {
             started_at: string;
             /**
              * Format: date-time
+             * @description When it is ended however busy it is, 24 hours after it was opened.
+             */
+            expires_at: string;
+            /**
+             * Format: date-time
              * @description When something was last typed or printed in it.
              */
             last_activity_at: string;
@@ -2854,6 +2863,14 @@ export interface components {
         RegistryId: string;
         /** @description A Compose project name. */
         ProjectName: string;
+        /**
+         * @description For an agent that keeps shells: end the shell once nothing was typed
+         *     or printed for this many minutes while no browser is connected to
+         *     it. While one is, the limit is this or `KAZE_TERMINAL_IDLE`,
+         *     whichever is longer. The default is `KAZE_TERMINAL_DETACHED_IDLE`
+         *     (10 minutes). Ignored by older agents.
+         */
+        IdleMinutes: number;
         /** @description The ID of an open terminal. */
         TerminalId: string;
         /** @description A container ID or name. */
@@ -4356,6 +4373,14 @@ export interface operations {
                 user?: string;
                 cols?: number;
                 rows?: number;
+                /**
+                 * @description For an agent that keeps shells: end the shell once nothing was typed
+                 *     or printed for this many minutes while no browser is connected to
+                 *     it. While one is, the limit is this or `KAZE_TERMINAL_IDLE`,
+                 *     whichever is longer. The default is `KAZE_TERMINAL_DETACHED_IDLE`
+                 *     (10 minutes). Ignored by older agents.
+                 */
+                idle_minutes?: components["parameters"]["IdleMinutes"];
             };
             header?: never;
             path: {
@@ -4382,6 +4407,14 @@ export interface operations {
             query?: {
                 cols?: number;
                 rows?: number;
+                /**
+                 * @description For an agent that keeps shells: end the shell once nothing was typed
+                 *     or printed for this many minutes while no browser is connected to
+                 *     it. While one is, the limit is this or `KAZE_TERMINAL_IDLE`,
+                 *     whichever is longer. The default is `KAZE_TERMINAL_DETACHED_IDLE`
+                 *     (10 minutes). Ignored by older agents.
+                 */
+                idle_minutes?: components["parameters"]["IdleMinutes"];
             };
             header?: never;
             path: {

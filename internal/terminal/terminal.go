@@ -80,10 +80,19 @@ type Service struct {
 	serverLocks sync.Map
 	// nudge asks Run to sweep now.
 	nudge chan struct{}
+	// maxAge is how long a terminal may be open; MaxAge but in tests.
+	maxAge time.Duration
 }
 
 // Option changes how a Service behaves.
 type Option func(*Service)
+
+// WithMaxAge replaces MaxAge. Tests use it.
+func WithMaxAge(maxAge time.Duration) Option {
+	return func(s *Service) {
+		s.maxAge = maxAge
+	}
+}
 
 // WithClock replaces the clock. Tests use it to move time forward.
 func WithClock(now func() time.Time) Option {
@@ -114,6 +123,9 @@ const DefaultIdle = 30 * time.Minute
 // nobody is connected to it, by default.
 const DefaultDetachedIdle = 10 * time.Minute
 
+// MaxAge is how long a terminal may be open, busy or not.
+const MaxAge = 24 * time.Hour
+
 // IdleWarning is how long before an idle terminal closes its user is
 // warned: a minute, or half the limit when that is shorter.
 func IdleWarning(idle time.Duration) time.Duration {
@@ -132,6 +144,7 @@ func New(pool *pgxpool.Pool, opener Opener, opts ...Option) *Service {
 		now:     time.Now,
 		logger:  slog.New(slog.DiscardHandler),
 		nudge:   make(chan struct{}, 1),
+		maxAge:  MaxAge,
 	}
 
 	for _, opt := range opts {
@@ -139,6 +152,11 @@ func New(pool *pgxpool.Pool, opener Opener, opts ...Option) *Service {
 	}
 
 	return s
+}
+
+// MaxAge is how long a terminal may be open, busy or not.
+func (s *Service) MaxAge() time.Duration {
+	return s.maxAge
 }
 
 // Open starts a shell on the server itself, in a terminal of the given
@@ -246,6 +264,11 @@ type Session struct {
 	// closedReason is set when the agent closed a kept shell's stream
 	// without an exit code.
 	closedReason atomic.Uint32
+
+	// expiresAt is when a kept shell is ended however busy it is; zero for
+	// one that is not kept. now is the service's clock.
+	expiresAt time.Time
+	now       func() time.Time
 }
 
 func newSession(stream net.Conn, id uuid.UUID, isKept bool) *Session {
@@ -262,6 +285,18 @@ func (s *Session) ID() uuid.UUID {
 // session is closed.
 func (s *Session) IsKept() bool {
 	return s.isKept
+}
+
+// ExpiresAt is when a kept shell is ended however busy it is. It is zero
+// for one that is not kept.
+func (s *Session) ExpiresAt() time.Time {
+	return s.expiresAt
+}
+
+// HasExpired reports whether a kept shell has been open as long as it may.
+// A shell ended from elsewhere that has expired was ended for that.
+func (s *Session) HasExpired() bool {
+	return !s.expiresAt.IsZero() && !s.now().Before(s.expiresAt)
 }
 
 // OnIdleWarning sets what is told the seconds left when the agent warns

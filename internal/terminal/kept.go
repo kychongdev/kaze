@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"math"
+	"net"
 	"sync"
 	"time"
 
@@ -129,6 +130,8 @@ func (s *Service) OpenKept(ctx context.Context, params OpenParams) (*Session, er
 	}
 
 	header.ID = id.String()
+	// Before the record's start, so never later than the sweep's end.
+	expiresAt := s.now().Add(s.maxAge)
 
 	stream, err := s.opener.OpenShell(ctx, serverID, header)
 	if err != nil {
@@ -149,7 +152,16 @@ func (s *Service) OpenKept(ctx context.Context, params OpenParams) (*Session, er
 		return nil, err
 	}
 
-	return newSession(stream, id, true), nil
+	return s.newKeptSession(stream, id, expiresAt), nil
+}
+
+// newKeptSession is the session of a stream attached to a kept shell.
+func (s *Service) newKeptSession(stream net.Conn, id uuid.UUID, expiresAt time.Time) *Session {
+	session := newSession(stream, id, true)
+	session.expiresAt = expiresAt
+	session.now = s.now
+
+	return session
 }
 
 func (s *Service) openHeader(params OpenParams) (tunnel.ShellHeader, error) {
@@ -241,7 +253,9 @@ func (s *Service) isTooOld(serverID uuid.UUID) bool {
 // It returns ErrNotFound when the shell has ended; its record is then
 // ended too. It returns ErrNotKept when the agent does not keep shells,
 // and the opener's errors as they are, as when the server is offline.
-func (s *Service) Attach(ctx context.Context, serverID, id uuid.UUID, cols, rows uint) (*Session, error) {
+func (s *Service) Attach(ctx context.Context, serverID uuid.UUID, shell OpenShell, cols, rows uint) (*Session, error) {
+	id := shell.ID
+
 	if s.isTooOld(serverID) {
 		return nil, ErrNotKept
 	}
@@ -265,7 +279,7 @@ func (s *Service) Attach(ctx context.Context, serverID, id uuid.UUID, cols, rows
 		return nil, err //nolint:wrapcheck // callers match the opener's errors
 	}
 
-	return newSession(stream, id, true), nil
+	return s.newKeptSession(stream, id, shell.StartedAt.Add(s.maxAge)), nil
 }
 
 // EndKept ends a kept shell and its record. It returns once the agent says
@@ -529,8 +543,9 @@ func (s *Service) Run(ctx context.Context) {
 }
 
 // Sweep brings the records of every server whose agent keeps shells up to
-// date with the agent, and ends the shells whose owner may no longer have
-// them: their account was disabled or deleted, or they lost the permission.
+// date with the agent, and ends the shells that were open for MaxAge and
+// those whose owner may no longer have them: their account was disabled or
+// deleted, or they lost the permission.
 // Problems are logged; the next sweep tries again.
 func (s *Service) Sweep(ctx context.Context) {
 	servers, err := s.queries.ListServersWithOpenTerminalSessions(ctx)
@@ -564,6 +579,8 @@ func (s *Service) sweepServer(ctx context.Context, serverID uuid.UUID) error {
 		return err
 	}
 
+	shells = s.endExpired(ctx, serverID, shells)
+
 	if s.allowed == nil {
 		return nil
 	}
@@ -587,6 +604,33 @@ func (s *Service) sweepServer(ctx context.Context, serverID uuid.UUID) error {
 	}
 
 	return nil
+}
+
+// endExpired ends the shells that have been open for maxAge, and returns
+// the others. A shell that cannot be ended now is tried again next time.
+func (s *Service) endExpired(ctx context.Context, serverID uuid.UUID, shells []OpenShell) []OpenShell {
+	remaining := shells[:0]
+
+	for _, shell := range shells {
+		if s.now().Sub(shell.StartedAt) < s.maxAge {
+			remaining = append(remaining, shell)
+
+			continue
+		}
+
+		if err := s.EndKept(ctx, serverID, shell.ID); err != nil {
+			s.logger.WarnContext(ctx, "ending a terminal that was open too long",
+				slog.String("server_id", serverID.String()), slog.String("shell", shell.ID.String()),
+				slog.Any("error", err))
+
+			continue
+		}
+
+		s.logger.InfoContext(ctx, "ended a terminal that was open as long as it may be",
+			slog.String("server_id", serverID.String()), slog.String("shell", shell.ID.String()))
+	}
+
+	return remaining
 }
 
 func toOpenShell(row store.TerminalSession) OpenShell {

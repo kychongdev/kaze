@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/coder/websocket"
 	"github.com/google/uuid"
@@ -28,7 +29,14 @@ func attachRoute(serverID, id uuid.UUID) string {
 func openKept(t *testing.T, browser *client, serverID uuid.UUID) (*shellClient, uuid.UUID) {
 	t.Helper()
 
-	conn, status, err := browser.dialExec(terminalRoute(serverID), nil)
+	return openKeptAt(t, browser, terminalRoute(serverID))
+}
+
+// openKeptAt opens a kept terminal at the route, which may carry a query.
+func openKeptAt(t *testing.T, browser *client, route string) (*shellClient, uuid.UUID) {
+	t.Helper()
+
+	conn, status, err := browser.dialExec(route, nil)
 	require.NoError(t, err)
 	require.Equal(t, http.StatusSwitchingProtocols, status)
 
@@ -346,6 +354,74 @@ func TestKeptTerminal_AgentRestart(t *testing.T) {
 
 	h.stopAgent = h.startAgent(h.agentConfig)
 	h.awaitStatus(h.server.ID, hub.StatusOnline)
+
+	h.awaitEnded(h.server.ID, 1)
+}
+
+func TestKeptTerminal_IdleMinutes(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness(t)
+	_, admin := h.superadmin()
+
+	for _, minutes := range []string{"0", "1441"} {
+		_, status, err := admin.dialExec(terminalRoute(h.server.ID)+"?idle_minutes="+minutes, nil)
+		require.Error(t, err)
+		assert.Equal(t, http.StatusBadRequest, status, "idle_minutes=%s", minutes)
+	}
+
+	asked, _ := openKeptAt(t, admin, terminalRoute(h.server.ID)+"?idle_minutes=90")
+	require.NoError(t, asked.conn.Close(websocket.StatusNormalClosure, ""))
+
+	byDefault, _ := openKept(t, admin, h.server.ID)
+	require.NoError(t, byDefault.conn.Close(websocket.StatusNormalClosure, ""))
+
+	var minutes []any
+
+	require.Eventually(t, func() bool {
+		minutes = minutes[:0]
+
+		for _, entry := range h.auditEntries(admin, "terminal.open") {
+			minutes = append(minutes, entry.Detail["idle_minutes"])
+		}
+
+		return len(minutes) == 2
+	}, waitFor, waitCheck)
+
+	assert.Equal(t, []any{"10", "90"}, minutes, "newest first")
+}
+
+func TestKeptTerminal_EndsAfterADay(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness(t)
+	_, admin := h.superadmin()
+
+	term, id := openKept(t, admin, h.server.ID)
+	require.NotNil(t, term.opened.ExpiresAt)
+	assert.WithinDuration(t, time.Now().Add(terminal.MaxAge), *term.opened.ExpiresAt, time.Minute)
+
+	listed := listTerminals(admin, h.server.ID, false)
+	require.Len(t, listed, 1)
+	assert.Equal(t, listed[0].StartedAt.Add(terminal.MaxAge), listed[0].ExpiresAt)
+
+	require.NoError(t, term.conn.Close(websocket.StatusNormalClosure, ""))
+
+	// As if it was opened a day ago, then reconnected to.
+	_, err := h.pool.Exec(t.Context(),
+		"UPDATE terminal_sessions SET started_at = started_at - interval '25 hours' WHERE id = $1", id)
+	require.NoError(t, err)
+
+	conn, status, err := admin.dialExec(attachRoute(h.server.ID, id), nil)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusSwitchingProtocols, status)
+
+	again := &shellClient{t: t, conn: conn}
+	again.readReplayed()
+
+	// Busy or not, the check ends it.
+	h.api.terminal.Sweep(t.Context())
+	assert.Equal(t, execMessageExpired, again.readMessage().Type)
 
 	h.awaitEnded(h.server.ID, 1)
 }

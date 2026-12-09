@@ -1,9 +1,12 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net/http"
+	"strconv"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -54,7 +57,9 @@ func (s *Server) OpenTerminal(
 
 	return terminalResponse{serve: func(w http.ResponseWriter) error {
 		if s.terminal.KeepsShells(server.ID) {
-			return s.openKeptShell(ctx, w, terminal.OpenParams{Record: record, Cols: cols, Rows: rows}, finishAudit)
+			return s.openKeptShell(ctx, w, terminal.OpenParams{
+				Record: record, Cols: cols, Rows: rows, DetachedIdle: idleMinutes(request.Params.IdleMinutes),
+			}, finishAudit)
 		}
 
 		session, err := s.terminal.Open(ctx, server.ID, cols, rows)
@@ -81,8 +86,12 @@ func (s *Server) openKeptShell(
 	params.Record.UserID = user.ID
 	params.Record.UserEmail = user.Email
 	params.Record.ClientIP = clientIP(ctx)
-	params.Idle = s.terminalIdle
-	params.DetachedIdle = s.terminalDetachedIdle
+	// A user who asks for longer than KAZE_TERMINAL_IDLE gets it whether a
+	// browser is connected or not. Without asking, the shorter default
+	// applies only while none is.
+	params.Idle = max(s.terminalIdle, params.DetachedIdle)
+	params.DetachedIdle = min(cmp.Or(params.DetachedIdle, s.terminalDetachedIdle), params.Idle)
+	auditDetail(ctx, "idle_minutes", strconv.Itoa(int(params.DetachedIdle/time.Minute)))
 
 	session, err := s.terminal.OpenKept(ctx, params)
 	if err != nil {
@@ -95,6 +104,12 @@ func (s *Server) openKeptShell(
 	auditDetail(ctx, "terminal", session.ID().String())
 
 	return s.serveKeptShell(ctx, w, session, finishAudit)
+}
+
+// idleMinutes is the idle limit a user asked for, in minutes; zero when
+// they did not ask.
+func idleMinutes(minutes *int) time.Duration {
+	return time.Duration(valueOr(minutes, 0)) * time.Minute
 }
 
 // ListTerminals lists the caller's kept shells on the server, or, for a
@@ -129,6 +144,7 @@ func (s *Server) ListTerminals(
 			Kind:           openapi.OpenTerminalKind(shell.Kind),
 			ContainerId:    shell.ContainerID,
 			StartedAt:      shell.StartedAt,
+			ExpiresAt:      shell.StartedAt.Add(s.terminal.MaxAge()),
 			LastActivityAt: shell.LastActivityAt,
 			IsAttached:     shell.IsAttached,
 			UserEmail:      shell.UserEmail,
@@ -185,7 +201,7 @@ func (s *Server) AttachTerminal(
 	finishAudit := s.deferAudit(ctx)
 
 	return terminalResponse{serve: func(w http.ResponseWriter) error {
-		session, err := s.terminal.Attach(ctx, server.ID, request.Tid, cols, rows)
+		session, err := s.terminal.Attach(ctx, server.ID, shell, cols, rows)
 		if err != nil {
 			err = refusalProblem(err)
 			finishAudit(err)

@@ -754,7 +754,7 @@ CI (GitHub Actions, `.github/workflows/`): `go mod tidy` and generated code are 
 | `KAZE_LOG_FORMAT`, `KAZE_LOG_LEVEL` | `json` or `text`; `debug`, `info`, `warn`, `error`. Logs go to stderr | `json`, `info` |
 | `KAZE_DEV_DOCKER_HOST` | Development only: a Docker daemon (`unix://...` or `tcp://...`) that Kaze controls directly, shown as a server named `local`. Refused unless `KAZE_PUBLIC_URL` is plain `http://localhost` | off |
 | `KAZE_TERMINAL_IDLE` | Terminal idle timeout | 30 minutes |
-| `KAZE_TERMINAL_DETACHED_IDLE` | Shorter idle timeout for a terminal the agent keeps while nobody is connected to it. Never more than `KAZE_TERMINAL_IDLE`; agents from before it use `KAZE_TERMINAL_IDLE` | 10 minutes |
+| `KAZE_TERMINAL_DETACHED_IDLE` | Idle timeout for a terminal the agent keeps while nobody is connected to it, unless its owner chose another number of minutes (1 to 1440, `idle_minutes`) when opening it. A chosen number longer than `KAZE_TERMINAL_IDLE` applies while connected too. Agents from before it use `KAZE_TERMINAL_IDLE`. Every terminal also ends 24 hours after it was opened, busy or not | 10 minutes |
 | `KAZE_AUDIT_RETENTION` | Audit log retention | 1 year |
 | `KAZE_METRICS_RAW`, `KAZE_METRICS_1M`, `KAZE_METRICS_1H` | Metrics retention | 24 hours, 14 days, 1 year |
 | `KAZE_SMTP_HOST`, `KAZE_SMTP_PORT`, `KAZE_SMTP_SECURITY`, `KAZE_SMTP_USERNAME`, `KAZE_SMTP_PASSWORD`, `KAZE_SMTP_FROM` | The mail server for email alerts. Security is `starttls`, `tls` or `none` (only without a password). Username and password go together | none: no email; port 587, `starttls` |
