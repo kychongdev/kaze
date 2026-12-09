@@ -85,6 +85,11 @@ type ShellHeader struct {
 	// WarnSeconds, for ShellOpen, is how long before that an attached
 	// stream gets FrameIdleWarning. It is less than IdleSeconds.
 	WarnSeconds uint32 `json:"warn_seconds,omitempty"`
+	// DetachedIdleSeconds, for ShellOpen, ends the shell sooner while no
+	// stream is attached: once nothing was typed or printed for this long.
+	// Zero means IdleSeconds. Agents from before it ignore it and keep
+	// IdleSeconds.
+	DetachedIdleSeconds uint32 `json:"detached_idle_seconds,omitempty"`
 }
 
 // Validate checks what an agent must not take on trust. It returns an error

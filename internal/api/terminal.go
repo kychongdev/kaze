@@ -82,6 +82,7 @@ func (s *Server) openKeptShell(
 	params.Record.UserEmail = user.Email
 	params.Record.ClientIP = clientIP(ctx)
 	params.Idle = s.terminalIdle
+	params.DetachedIdle = s.terminalDetachedIdle
 
 	session, err := s.terminal.OpenKept(ctx, params)
 	if err != nil {

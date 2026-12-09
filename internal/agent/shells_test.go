@@ -332,6 +332,33 @@ func TestAgent_Shells_EndWhenIdle(t *testing.T) {
 	require.Eventually(t, func() bool { return len(listKept(t, session)) == 0 }, waitFor, 50*time.Millisecond)
 }
 
+func TestAgent_Shells_EndSoonerWhenDetached(t *testing.T) {
+	t.Parallel()
+
+	kaze := newFakeKaze(t)
+	startAgent(t, kaze, fakeDaemon(t, ""), asSelf(t))
+	session := kaze.nextSession()
+
+	id := uuid.NewString()
+	conn, err := session.Open(t.Context(), tunnel.StreamShell, tunnel.ShellHeader{
+		Action: tunnel.ShellOpen, ID: id, Cols: 80, Rows: 24,
+		IdleSeconds: 60, WarnSeconds: 10, DetachedIdleSeconds: 1,
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+
+	// Attached, the detached limit does not count.
+	time.Sleep(1500 * time.Millisecond)
+
+	shells := listKept(t, session)
+	require.Len(t, shells, 1)
+	assert.True(t, shells[0].IsAttached)
+
+	// Detached, it does: the shell ends without anyone typing.
+	require.NoError(t, conn.Close())
+	require.Eventually(t, func() bool { return len(listKept(t, session)) == 0 }, waitFor, 50*time.Millisecond)
+}
+
 func TestAgent_Shells_SurviveTheConnection(t *testing.T) {
 	t.Parallel()
 

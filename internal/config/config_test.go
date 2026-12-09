@@ -23,28 +23,29 @@ func setEnv(t *testing.T, overrides map[string]string) {
 	t.Helper()
 
 	env := map[string]string{
-		"KAZE_DATABASE_URL":    "postgres://kaze:pw@127.0.0.1:5432/kaze",
-		"KAZE_PUBLIC_URL":      "https://kaze.example.com",
-		"KAZE_SECRET_KEY":      validKey,
-		"KAZE_DB_MAX_CONNS":    "10",
-		"KAZE_AUTO_MIGRATE":    "true",
-		"KAZE_LISTEN_ADDR":     "127.0.0.1:8080",
-		"KAZE_SESSION_IDLE":    "12h",
-		"KAZE_SESSION_MAX":     "168h",
-		"KAZE_SETUP_LINK_TTL":  "24h",
-		"KAZE_AUDIT_RETENTION": "8760h",
-		"KAZE_TERMINAL_IDLE":   "30m",
-		"KAZE_PREVIEW_DOMAIN":  "",
-		"KAZE_TRUSTED_PROXIES": "",
-		"KAZE_LOG_FORMAT":      "json",
-		"KAZE_LOG_LEVEL":       "info",
-		"KAZE_DEV_DOCKER_HOST": "",
-		"KAZE_SMTP_HOST":       "",
-		"KAZE_SMTP_PORT":       "587",
-		"KAZE_SMTP_SECURITY":   "starttls",
-		"KAZE_SMTP_USERNAME":   "",
-		"KAZE_SMTP_PASSWORD":   "",
-		"KAZE_SMTP_FROM":       "",
+		"KAZE_DATABASE_URL":           "postgres://kaze:pw@127.0.0.1:5432/kaze",
+		"KAZE_PUBLIC_URL":             "https://kaze.example.com",
+		"KAZE_SECRET_KEY":             validKey,
+		"KAZE_DB_MAX_CONNS":           "10",
+		"KAZE_AUTO_MIGRATE":           "true",
+		"KAZE_LISTEN_ADDR":            "127.0.0.1:8080",
+		"KAZE_SESSION_IDLE":           "12h",
+		"KAZE_SESSION_MAX":            "168h",
+		"KAZE_SETUP_LINK_TTL":         "24h",
+		"KAZE_AUDIT_RETENTION":        "8760h",
+		"KAZE_TERMINAL_IDLE":          "30m",
+		"KAZE_TERMINAL_DETACHED_IDLE": "10m",
+		"KAZE_PREVIEW_DOMAIN":         "",
+		"KAZE_TRUSTED_PROXIES":        "",
+		"KAZE_LOG_FORMAT":             "json",
+		"KAZE_LOG_LEVEL":              "info",
+		"KAZE_DEV_DOCKER_HOST":        "",
+		"KAZE_SMTP_HOST":              "",
+		"KAZE_SMTP_PORT":              "587",
+		"KAZE_SMTP_SECURITY":          "starttls",
+		"KAZE_SMTP_USERNAME":          "",
+		"KAZE_SMTP_PASSWORD":          "",
+		"KAZE_SMTP_FROM":              "",
 	}
 
 	maps.Copy(env, overrides)
@@ -76,6 +77,7 @@ func TestLoad(t *testing.T) { //nolint:paralleltest // changes environment varia
 	assert.Equal(t, 24*time.Hour, cfg.SetupLinkTTL)
 	assert.Equal(t, 365*24*time.Hour, cfg.AuditRetention)
 	assert.Equal(t, 30*time.Minute, cfg.TerminalIdle)
+	assert.Equal(t, 10*time.Minute, cfg.TerminalDetachedIdle)
 	assert.Equal(t, MetricsRetention{Raw: 24 * time.Hour, Minutes: 14 * 24 * time.Hour, Hours: 365 * 24 * time.Hour}, cfg.Metrics)
 	assert.Equal(t, LogFormatText, cfg.Log.Format)
 	assert.Equal(t, slog.LevelDebug, cfg.Log.Level)
@@ -142,6 +144,7 @@ func TestLoad_Invalid(t *testing.T) { //nolint:paralleltest // changes environme
 		{name: "zero setup link ttl", overrides: map[string]string{"KAZE_SETUP_LINK_TTL": "0s"}, mentions: "KAZE_SETUP_LINK_TTL"},
 		{name: "audit retention too short", overrides: map[string]string{"KAZE_AUDIT_RETENTION": "1h"}, mentions: "KAZE_AUDIT_RETENTION"},
 		{name: "terminal idle too short", overrides: map[string]string{"KAZE_TERMINAL_IDLE": "5s"}, mentions: "KAZE_TERMINAL_IDLE"},
+		{name: "detached terminal idle too short", overrides: map[string]string{"KAZE_TERMINAL_DETACHED_IDLE": "5s"}, mentions: "KAZE_TERMINAL_DETACHED_IDLE"},
 		{name: "raw metrics kept too briefly", overrides: map[string]string{"KAZE_METRICS_RAW": "30m"}, mentions: "KAZE_METRICS_RAW"},
 		{name: "minute metrics kept too briefly", overrides: map[string]string{"KAZE_METRICS_1M": "2h"}, mentions: "KAZE_METRICS_1M"},
 		{name: "hour metrics kept too briefly", overrides: map[string]string{"KAZE_METRICS_1H": "1h"}, mentions: "KAZE_METRICS_1H"},

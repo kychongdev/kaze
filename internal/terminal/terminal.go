@@ -110,6 +110,10 @@ func WithLogger(logger *slog.Logger) Option {
 // DefaultIdle is how long a terminal may see no activity by default.
 const DefaultIdle = 30 * time.Minute
 
+// DefaultDetachedIdle is how long a kept shell may see no activity while
+// nobody is connected to it, by default.
+const DefaultDetachedIdle = 10 * time.Minute
+
 // IdleWarning is how long before an idle terminal closes its user is
 // warned: a minute, or half the limit when that is shorter.
 func IdleWarning(idle time.Duration) time.Duration {

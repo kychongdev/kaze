@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -76,6 +77,8 @@ type shellOptions struct {
 	container string
 	idle      time.Duration
 	warn      time.Duration
+	// detachedIdle is the limit while no stream is attached.
+	detachedIdle time.Duration
 }
 
 // add starts keeping a shell whose process has started, and runs it until
@@ -91,8 +94,10 @@ func (k *shellKeeper) add(options shellOptions, process shellProcess) (*keptShel
 		process:   process,
 		idle:      options.idle,
 		warn:      options.warn,
-		activity:  make(chan struct{}, 1),
-		done:      make(chan struct{}),
+		// A limit longer than the attached one is never what Kaze meant.
+		detachedIdle: min(cmp.Or(options.detachedIdle, options.idle), options.idle),
+		activity:     make(chan struct{}, 1),
+		done:         make(chan struct{}),
 	}
 	shell.lastActivity.Store(now.UnixNano())
 
@@ -182,11 +187,15 @@ type keptShell struct {
 	process   shellProcess
 	idle      time.Duration
 	warn      time.Duration
+	// detachedIdle is the limit while no stream is attached. It is at most
+	// idle.
+	detachedIdle time.Duration
 
 	// lastActivity is when something was last typed or printed, in Unix
 	// nanoseconds.
 	lastActivity atomic.Int64
-	// activity nudges the idle watch.
+	// activity nudges the idle watch: something happened, or a stream
+	// attached or went away.
 	activity chan struct{}
 	// done is closed once the shell is gone and its stream told so.
 	done    chan struct{}
@@ -222,7 +231,11 @@ func (s *keptShell) info() tunnel.ShellInfo {
 // touch records activity: typing, output, or a stream attaching.
 func (s *keptShell) touch() {
 	s.lastActivity.Store(time.Now().UnixNano())
+	s.nudge()
+}
 
+// nudge has the idle watch look again, without counting as activity.
+func (s *keptShell) nudge() {
 	select {
 	case s.activity <- struct{}{}:
 	default:
@@ -322,6 +335,7 @@ func (s *keptShell) writeLocked(write func(conn net.Conn) error) {
 	if err := write(conn); err != nil {
 		_ = conn.Close()
 		s.attached = nil
+		s.nudge()
 
 		return
 	}
@@ -373,6 +387,7 @@ func (s *keptShell) attach(conn net.Conn, cols, rows uint16) bool {
 	s.mu.Lock()
 	if s.attached == conn {
 		s.attached = nil
+		s.nudge()
 	}
 	s.mu.Unlock()
 
@@ -421,39 +436,60 @@ func (s *keptShell) end(reason tunnel.ClosedReason) {
 	s.keeper.running.Go(func() { s.endOnce.Do(s.process.End) })
 }
 
-// watchIdle ends the shell once nothing was typed or printed for s.idle,
-// whether a stream is attached or not. A while before, it warns the
-// attached stream; any activity starts the wait over.
+// watchIdle ends the shell once nothing was typed or printed for s.idle
+// while a stream is attached, or for s.detachedIdle while none is. A while
+// before the attached limit, it warns the stream; nobody is there to warn
+// while none is attached. Any activity starts the wait over.
 func (s *keptShell) watchIdle() {
-	timer := time.NewTimer(s.idle - s.warn)
+	timer := time.NewTimer(0)
 	defer timer.Stop()
 
-	hasWarned := false
+	// warnedAt is the lastActivity the warning was sent for; a new
+	// activity needs a new warning.
+	var warnedAt int64
 
 	for {
 		select {
 		case <-s.done:
 			return
 		case <-s.activity:
-			hasWarned = false
-
-			timer.Reset(s.idle - s.warn)
 		case <-timer.C:
-			if hasWarned {
-				s.end(tunnel.ClosedIdle)
+		}
 
-				return
+		last := s.lastActivity.Load()
+		idleFor := time.Since(time.Unix(0, last))
+
+		s.mu.Lock()
+		isAttached := s.attached != nil
+		s.mu.Unlock()
+
+		var wait time.Duration
+
+		switch {
+		case !isAttached && idleFor >= s.detachedIdle, idleFor >= s.idle:
+			s.end(tunnel.ClosedIdle)
+
+			return
+		case !isAttached:
+			wait = s.detachedIdle - idleFor
+		case idleFor < s.idle-s.warn:
+			wait = s.idle - s.warn - idleFor
+		default:
+			if warnedAt != last {
+				warnedAt = last
+				seconds := uint32((s.idle - idleFor).Round(time.Second) / time.Second) // #nosec G115 -- at most the limit Kaze sent, a uint32
+
+				s.mu.Lock()
+				s.writeLocked(func(conn net.Conn) error { return tunnel.WriteIdleWarning(conn, seconds) })
+				s.mu.Unlock()
 			}
 
-			hasWarned = true
-			seconds := uint32(s.warn.Round(time.Second) / time.Second) // #nosec G115 -- at most the limit Kaze sent, a uint32
-
-			s.mu.Lock()
-			s.writeLocked(func(conn net.Conn) error { return tunnel.WriteIdleWarning(conn, seconds) })
-			s.mu.Unlock()
-
-			timer.Reset(s.warn)
+			wait = s.idle - idleFor
 		}
+
+		// The timer has fired or is stopped here, so Reset needs no drain
+		// (Go 1.23 timers).
+		timer.Reset(wait)
 	}
 }
 
@@ -565,10 +601,11 @@ func (a *Agent) openShell(ctx context.Context, stream *tunnel.Incoming, header t
 	}
 
 	shell, err := a.shells.add(shellOptions{
-		id:        header.ID,
-		container: header.Container,
-		idle:      time.Duration(header.IdleSeconds) * time.Second,
-		warn:      time.Duration(header.WarnSeconds) * time.Second,
+		id:           header.ID,
+		container:    header.Container,
+		idle:         time.Duration(header.IdleSeconds) * time.Second,
+		warn:         time.Duration(header.WarnSeconds) * time.Second,
+		detachedIdle: time.Duration(header.DetachedIdleSeconds) * time.Second,
 	}, process)
 	if err != nil {
 		process.End()
