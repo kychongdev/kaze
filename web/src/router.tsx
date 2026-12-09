@@ -9,7 +9,7 @@ import {
   redirect,
 } from "@tanstack/react-router"
 
-import { ApiError, isStatus } from "@/api/client"
+import { api, ApiError, isStatus } from "@/api/client"
 import { meQuery } from "@/api/queries"
 import { AppShell } from "@/components/app-shell"
 import { AuthFrame } from "@/components/auth-frame"
@@ -17,6 +17,7 @@ import { LoadError } from "@/components/states"
 import { buttonVariants } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { dayOf, type AuditFilter } from "@/lib/audit"
+import { safePath } from "@/lib/safe-path"
 import { usePageTitle } from "@/lib/use-page-title"
 import { ALERT_TABS, AlertsPage, type AlertTab } from "@/pages/alerts"
 import { AuditPage } from "@/pages/audit"
@@ -96,6 +97,21 @@ const loginRoute = createRoute({
     redirect: typeof search.redirect === "string" ? search.redirect : undefined,
     ready: search.ready === true || search.ready === "true" ? true : undefined,
   }),
+  // Someone already signed in has nothing to do here. Asked directly, not
+  // through the query cache: its "session ended" handler must not see the
+  // 401 of someone who is not signed in. Any failure shows the form, so a
+  // broken server never hides the sign-in page.
+  beforeLoad: async ({ context, search }) => {
+    const me = await api
+      .GET("/auth/me")
+      .then(({ data }) => data)
+      .catch(() => undefined)
+
+    if (me) {
+      context.queryClient.setQueryData(meQuery.queryKey, me)
+      throw redirect({ href: safePath(search.redirect), replace: true })
+    }
+  },
   component: function LoginRoute() {
     const search = loginRoute.useSearch()
 
