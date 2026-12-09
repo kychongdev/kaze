@@ -15,7 +15,9 @@ and UI work follows `web/DESIGN.md`.
 2. Item 3 (log lines and range) with item 6 (Calendar and the audit filters).
 3. Item 2, step A (terminal tabs and the timeout).
 4. Item 4 (Edit container and the Images page).
-5. Item 2, step B (terminals that survive a reload): the largest change.
+5. Item 9 (agents of older versions keep working), before item 2 step B:
+   step B is the first change to the protocol, and needs it.
+6. Item 2, step B (terminals that survive a reload): the largest change.
 
 ## 1. A signed-in user who opens /login goes to the dashboard
 
@@ -258,3 +260,34 @@ has focus, jumps to it.
 - It searches the lines on screen, up to the limit of item 3, and says how
   many it searched. To search further back, load more lines (Previous 1000)
   or pick a range first. Docker cannot search a log for Kaze.
+
+## 9. Agents of older versions keep working
+
+**Not needed before the first release:** no agent is in the field yet, so
+the protocol can still change freely. It must be in place before the first
+change to the protocol after the release, which is item 2 step B.
+
+**Today.** Every agent sends its `tunnel.ProtocolVersion` when it connects.
+Kaze accepts only its own version and turns any other away with "Upgrade
+the agent" (`internal/api/handler_agent.go`). Upgrades travel over that
+same connection, so an agent that is turned away cannot be upgraded from
+the dashboard: someone has to replace the binary on every server by hand.
+
+**Decided.**
+
+- Kaze accepts a range of protocol versions, from a lowest one it still
+  supports up to its own. It keeps the version each connected agent speaks.
+- A feature that needs a newer protocol checks the agent's version first.
+  With an older agent Kaze keeps the old behaviour, and the dashboard says
+  what an upgrade would add ("Upgrade the agent to keep terminals open
+  across reloads.").
+- The upgrade stream never changes in a way an older agent cannot follow,
+  so every agent that can connect can be upgraded with one click.
+- Kaze stops supporting an old version only on purpose, by raising the
+  lowest version in a release whose notes say so. Only agents below it are
+  turned away.
+
+**Not this item:** an agent whose new binary passes the checks of an
+upgrade and then fails to run. It never connects, so the versions Kaze
+accepts do not help it. That needs the old binary kept as `kaze.old`, and
+possibly put back on its own when the new one does not connect.
