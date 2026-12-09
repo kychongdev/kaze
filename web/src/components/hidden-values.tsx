@@ -29,7 +29,8 @@ export function RevealButton({
       type="button"
       variant="outline"
       size="sm"
-      aria-pressed={isShown}
+      // No aria-pressed: the label already changes with the state, and
+      // "Hide values, pressed" says it twice, in two ways.
       onClick={onToggle}
     >
       {isShown ? (
