@@ -18,6 +18,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/mount"
+	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/client"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -692,6 +693,46 @@ func TestRecreateContainer(t *testing.T) {
 
 	_, err = f.raw.ContainerInspect(ctx, old.ID, client.ContainerInspectOptions{})
 	require.Error(t, err)
+}
+
+// A container started on the default bridge and connected to another
+// network later keeps that network, and its alias there, when it is
+// edited.
+func TestRecreateContainer_KeepsNetworksJoinedLater(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	ctx := t.Context()
+	name := unique("joined")
+	networkName := unique("n")
+
+	networkID, err := f.service.CreateNetwork(ctx, f.serverID, NetworkSpec{Name: networkName})
+	require.NoError(t, err)
+
+	t.Cleanup(func() {
+		cleanupCtx := context.WithoutCancel(ctx)
+
+		_, _ = f.raw.ContainerRemove(cleanupCtx, name, client.ContainerRemoveOptions{Force: true})
+		assert.NoError(t, f.service.RemoveNetwork(cleanupCtx, f.serverID, networkID))
+	})
+
+	old := f.create(ContainerSpec{Name: name, Command: idle, ShouldStart: true})
+
+	_, err = f.raw.NetworkConnect(ctx, networkID, client.NetworkConnectOptions{
+		Container:      old.ID,
+		EndpointConfig: &network.EndpointSettings{Aliases: []string{"db"}},
+	})
+	require.NoError(t, err)
+
+	restart := RestartPolicy{Name: "unless-stopped"}
+
+	_, err = f.service.RecreateContainer(ctx, f.serverID, name, Edit{Restart: &restart})
+	require.NoError(t, err)
+
+	replaced := f.inspect(name)
+	assert.Contains(t, replaced.NetworkSettings.Networks, network.NetworkBridge, "the main network stays")
+	require.Contains(t, replaced.NetworkSettings.Networks, networkName, "the network joined later stays")
+	assert.Contains(t, replaced.NetworkSettings.Networks[networkName].Aliases, "db")
 }
 
 // unnamedVolumes creates a container with two volumes without a name: one

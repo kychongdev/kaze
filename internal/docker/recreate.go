@@ -348,11 +348,19 @@ func dropImageDefaults(config *container.Config, image *ocispec.ImageConfig) {
 }
 
 // networkingConfig rebuilds how the old container was attached to its
-// networks. Only what the user chose is kept; addresses Docker handed out
-// are left for Docker to hand out again.
+// networks: its main network and every network it was connected to later.
+// Only what the user chose is kept; addresses Docker handed out are left
+// for Docker to hand out again.
 func networkingConfig(old container.InspectResponse) *network.NetworkingConfig {
-	isOwnNetwork := old.HostConfig.NetworkMode.IsUserDefined()
-	if !isOwnNetwork || old.NetworkSettings == nil {
+	mode := old.HostConfig.NetworkMode
+	if old.NetworkSettings == nil {
+		return nil
+	}
+
+	// A container on the host's network, on none, or on another
+	// container's network has no networks of its own to rebuild.
+	isOnBridge := mode.IsBridge() || mode.IsDefault()
+	if !mode.IsUserDefined() && !isOnBridge {
 		return nil
 	}
 
@@ -360,6 +368,15 @@ func networkingConfig(old container.InspectResponse) *network.NetworkingConfig {
 
 	for name, endpoint := range old.NetworkSettings.Networks {
 		if endpoint == nil {
+			continue
+		}
+
+		// Listed with nothing set: the default bridge takes no aliases,
+		// and once other networks are listed Docker attaches a container
+		// to the listed ones only.
+		if isOnBridge && name == network.NetworkBridge {
+			endpoints[name] = &network.EndpointSettings{}
+
 			continue
 		}
 
@@ -375,6 +392,12 @@ func networkingConfig(old container.InspectResponse) *network.NetworkingConfig {
 			Aliases:    aliases,
 			DriverOpts: endpoint.DriverOpts,
 		}
+	}
+
+	// Nothing, or the default bridge alone: Docker does that by itself.
+	_, hasBridge := endpoints[network.NetworkBridge]
+	if len(endpoints) == 0 || (len(endpoints) == 1 && hasBridge) {
+		return nil
 	}
 
 	return &network.NetworkingConfig{EndpointsConfig: endpoints}
