@@ -108,6 +108,12 @@ function LiveMetrics({
   hasWrongClock: boolean
 }) {
   const [attempt, setAttempt] = useState(0)
+  // What the stopped stream had shown, so a retry keeps the charts on
+  // screen while the new stream starts.
+  const [carried, setCarried] = useState<Carried>({
+    samples: [],
+    receivedAt: 0,
+  })
 
   // Another server or a new attempt opens a fresh stream: the key mounts
   // one instead of an effect starting it over. The stream begins with the
@@ -118,25 +124,34 @@ function LiveMetrics({
       serverId={serverId}
       isOnline={isOnline}
       hasWrongClock={hasWrongClock}
-      onRetry={() => setAttempt((count) => count + 1)}
+      carried={carried}
+      onRetry={(shown) => {
+        setCarried(shown)
+        setAttempt((count) => count + 1)
+      }}
     />
   )
 }
+
+/** The samples a live stream showed, and when the newest arrived. */
+type Carried = { samples: MetricsSample[]; receivedAt: number }
 
 function LiveStream({
   serverId,
   isOnline,
   hasWrongClock,
+  carried,
   onRetry,
 }: {
   serverId: string
   isOnline: boolean
   hasWrongClock: boolean
-  onRetry: () => void
+  carried: Carried
+  onRetry: (shown: Carried) => void
 }) {
-  const [samples, setSamples] = useState<MetricsSample[]>([])
+  const [samples, setSamples] = useState(carried.samples)
   // When the newest sample arrived, by this browser's clock.
-  const [receivedAt, setReceivedAt] = useState(0)
+  const [receivedAt, setReceivedAt] = useState(carried.receivedAt)
   const [failure, setFailure] = useState<unknown>(null)
   const [now, setNow] = useState(() => Date.now())
 
@@ -208,7 +223,7 @@ function LiveStream({
       <LoadError
         title="The live metrics stopped"
         error={failure}
-        onRetry={onRetry}
+        onRetry={() => onRetry({ samples, receivedAt })}
       />
     )
   }
