@@ -34,7 +34,7 @@ Checks on the tree at `f9d736f`: `make lint`, `make test-integration`, `make aud
 - The event is saved first, then the notification waits in memory, with retries of up to 35 seconds.
 - If Kaze stops in that time, nothing is sent. After the restart Kaze sees the open event and, by design, does not notify again.
 - Fix: mark an event as notified in the database and send the missing ones at start. This needs a new column, so a migration that needs a human review.
-- **Open:** waits for the owner to agree to the migration.
+- **Fixed**: migration `00009_alert_notified.sql` records when each notification was finished, and Kaze sends the unfinished ones when it starts.
 
 ## Small
 
