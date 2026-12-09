@@ -38,12 +38,16 @@ func (s *Service) NewSetupLink(ctx context.Context, userID uuid.UUID, createdBy 
 	var link SetupLink
 
 	err := store.InTx(ctx, s.pool, func(q *store.Queries) error {
-		if _, err := q.GetUser(ctx, userID); err != nil {
+		// Locked, so two reissues for the same user run one after the
+		// other: the second then closes the link the first made. Without
+		// it, both would close the older links and each add one, leaving
+		// two valid links.
+		if _, err := q.GetUserForUpdate(ctx, userID); err != nil {
 			if store.IsNotFound(err) {
 				return ErrNotFound
 			}
 
-			return fmt.Errorf("getting user: %w", err)
+			return fmt.Errorf("locking user: %w", err)
 		}
 
 		err := q.CloseSetupLinksForUser(ctx, store.CloseSetupLinksForUserParams{
@@ -208,15 +212,42 @@ func (s *Service) finishSetup(
 	return toUser(updated), nil
 }
 
-// openSetupLink finds a usable link by its token and locks it, so the same
-// link cannot be completed twice at once.
+// openSetupLink finds a usable link by its token and locks its user and
+// then the link, so the same link cannot be completed twice at once and a
+// reissue for the same user waits. The user comes first, as in
+// NewSetupLink: the same order everywhere means no deadlock.
 func (s *Service) openSetupLink(
 	ctx context.Context,
 	q *store.Queries,
 	token string,
 ) (store.SetupLink, store.User, error) {
+	tokenHash := secret.HashToken(token)
+
+	userID, err := q.GetOpenSetupLinkUserID(ctx, store.GetOpenSetupLinkUserIDParams{
+		TokenHash: tokenHash,
+		Now:       s.now(),
+	})
+	if err != nil {
+		if store.IsNotFound(err) {
+			return store.SetupLink{}, store.User{}, ErrSetupLinkInvalid
+		}
+
+		return store.SetupLink{}, store.User{}, fmt.Errorf("finding setup link: %w", err)
+	}
+
+	user, err := q.GetUserForUpdate(ctx, userID)
+	if err != nil {
+		if store.IsNotFound(err) {
+			return store.SetupLink{}, store.User{}, ErrSetupLinkInvalid
+		}
+
+		return store.SetupLink{}, store.User{}, fmt.Errorf("locking user of setup link: %w", err)
+	}
+
+	// Asked again under the lock: a reissue may have closed the link
+	// while this request waited for the user.
 	link, err := q.GetOpenSetupLinkForUpdate(ctx, store.GetOpenSetupLinkForUpdateParams{
-		TokenHash: secret.HashToken(token),
+		TokenHash: tokenHash,
 		Now:       s.now(),
 	})
 	if err != nil {
@@ -227,12 +258,7 @@ func (s *Service) openSetupLink(
 		return store.SetupLink{}, store.User{}, fmt.Errorf("getting setup link: %w", err)
 	}
 
-	user, err := q.GetUser(ctx, link.UserID)
-	if err != nil {
-		return store.SetupLink{}, store.User{}, fmt.Errorf("getting user of setup link: %w", err)
-	}
-
-	if user.DisabledAt != nil {
+	if link.UserID != user.ID || user.DisabledAt != nil {
 		return store.SetupLink{}, store.User{}, ErrSetupLinkInvalid
 	}
 

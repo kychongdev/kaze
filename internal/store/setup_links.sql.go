@@ -90,6 +90,26 @@ func (q *Queries) GetOpenSetupLinkForUpdate(ctx context.Context, arg GetOpenSetu
 	return i, err
 }
 
+const getOpenSetupLinkUserID = `-- name: GetOpenSetupLinkUserID :one
+SELECT user_id FROM setup_links
+WHERE token_hash = $1 AND used_at IS NULL AND expires_at > $2
+`
+
+type GetOpenSetupLinkUserIDParams struct {
+	TokenHash []byte
+	Now       time.Time
+}
+
+// Whose open link this is, without a lock. Callers lock the user next and
+// the link after it: every path that changes setup links takes the user's
+// row first, so they wait for each other instead of deadlocking.
+func (q *Queries) GetOpenSetupLinkUserID(ctx context.Context, arg GetOpenSetupLinkUserIDParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, getOpenSetupLinkUserID, arg.TokenHash, arg.Now)
+	var user_id uuid.UUID
+	err := row.Scan(&user_id)
+	return user_id, err
+}
+
 const markSetupLinkUsed = `-- name: MarkSetupLinkUsed :execrows
 UPDATE setup_links SET used_at = $1 WHERE id = $2 AND used_at IS NULL
 `
