@@ -60,6 +60,10 @@ export function EnvironmentEditor({
   isDisabled: boolean
 }) {
   const [isShown, setIsShown] = useState(false)
+  // The row whose value is being typed. It stays a field until the typing
+  // is over: a value that became the mark at its first character took the
+  // field away, and every key after the first was lost.
+  const [typingAt, setTypingAt] = useState<number | null>(null)
   const problem = envDraftProblem(draft)
   const rows = envOfDraft(draft)
   const canUseText = fitsOnALine(rows)
@@ -160,13 +164,15 @@ export function EnvironmentEditor({
                     placeholder="NAME"
                     className="font-mono text-xs md:text-xs"
                   />
-                  {isShown || row.value === "" ? (
+                  {isShown || row.value === "" || typingAt === index ? (
                     <Input
                       aria-label={`Value of ${row.name || `variable ${index + 1}`}`}
                       value={row.value}
                       onChange={(event) =>
                         setRow(index, { ...row, value: event.target.value })
                       }
+                      onFocus={() => setTypingAt(index)}
+                      onBlur={() => setTypingAt(null)}
                       disabled={isDisabled}
                       spellCheck={false}
                       {...NOT_A_LOGIN}
