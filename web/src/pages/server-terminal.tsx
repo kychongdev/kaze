@@ -87,7 +87,13 @@ export function ServerTerminalPage({ serverId }: { serverId: string }) {
       </Breadcrumb>
       <PageHeader
         title={`Terminal on ${server.data.name}`}
-        description="A shell on the server itself, as root unless the server's agent names another account. Kaze records who opened one and when, not what is typed."
+        description={
+          "A shell on the server itself, as root unless the server's agent names another account. " +
+          (server.data.keeps_terminals
+            ? "It keeps running when you leave or reload this page, until you close its tab or it is idle too long. "
+            : "") +
+          "Kaze records who opened one and when, not what is typed."
+        }
         actions={<ServerStatus status={server.data.status} />}
       />
 
@@ -109,7 +115,10 @@ export function ServerTerminalPage({ serverId }: { serverId: string }) {
             </p>
           }
         >
-          <HostTerminal serverId={serverId} />
+          <HostTerminal
+            serverId={serverId}
+            keepsTerminals={server.data.keeps_terminals}
+          />
         </Suspense>
       )}
     </>

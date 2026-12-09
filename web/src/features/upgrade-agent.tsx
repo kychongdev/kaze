@@ -146,6 +146,14 @@ export function UpgradeAgent({
               seconds: open terminals and log views end, containers keep
               running. An agent that runs a Compose deploy says so and waits.
             </AlertDialogDescription>
+            {server.open_terminals > 0 ? (
+              // Said on its own line: these are other people's shells too.
+              <p className="text-sm font-medium">
+                {server.open_terminals === 1
+                  ? "1 open terminal on this server will end."
+                  : `${server.open_terminals} open terminals on this server will end.`}
+              </p>
+            ) : null}
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel disabled={upgrade.isPending}>

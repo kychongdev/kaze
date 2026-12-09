@@ -43,6 +43,7 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { ContainerActions } from "@/features/container-actions"
+import { OpenTerminals } from "@/features/open-terminals"
 import { UpgradeAgent } from "@/features/upgrade-agent"
 import { usePageTitle } from "@/lib/use-page-title"
 
@@ -156,6 +157,12 @@ export function ServerPage({ serverId }: { serverId: string }) {
       server.data.agent_version !== me.kaze_version &&
       can(me, "server.upgrade_agent", server.data.group_id) ? (
         <UpgradeAgent server={server.data} kazeVersion={me.kaze_version} />
+      ) : null}
+      {server.data.status === "online" &&
+      server.data.keeps_terminals &&
+      server.data.open_terminals > 0 &&
+      me.user.is_superadmin ? (
+        <OpenTerminals server={server.data} />
       ) : null}
       {server.data.status === "online" ? (
         <Containers server={server.data} />

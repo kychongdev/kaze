@@ -1,7 +1,6 @@
 # Kaze: dashboard enhancements
 
-Status: agreed, 2026-12-09. Items 1, 3, 4, 5, 6, 7, 8 and 9 and step A of
-item 2 are built; step B of item 2 is not yet. These are smaller changes than the phases in [PLAN-2.md](PLAN-2.md);
+Status: agreed, 2026-12-09. Every item is built. These are smaller changes than the phases in [PLAN-2.md](PLAN-2.md);
 each item can be built and shipped on its own. Each says what is there today and what was decided. The
 rules of [PLAN.md](PLAN.md) hold: every new operation declares its access and
 audit, schema changes go in a new migration and need a human review, a
@@ -68,6 +67,39 @@ terminal that got no **input** for `KAZE_TERMINAL_IDLE` (default 30 minutes,
   the timer.
 
 ### Step B: shells that survive a reload
+
+**Status: built** (2026-12-09), with `tunnel.ProtocolVersion` 2
+(`tunnel.ProtocolKeepsShells`). No schema change: the shell's ID is the ID
+of its `terminal_sessions` record. What the plan did not say:
+
+- **The agent does the timing.** Kaze sends the idle limit when it opens a
+  shell; the agent warns the attached window and ends the shell, attached
+  or not. Typing and output both count as activity, as in step A.
+- **Container shells run on the agent too**, through its Docker, so they
+  survive the same way. Docker cannot end an exec, so the agent signals
+  its process, after checking that the process belongs to the container.
+- **One window at a time.** Opening a shell in a second window takes it
+  over; the first says "This terminal was opened in another window" and
+  offers "Reconnect here".
+- **How Kaze keeps its list right.** It compares its records with the
+  agent's list when an agent connects, when a user lists their shells,
+  before it counts them for the limit, and once a minute. A record whose
+  shell is gone is ended; a shell Kaze has no record of is ended on the
+  agent. The once-a-minute check also ends the shells of owners who lost
+  the permission or were disabled or deleted, and it runs at once after
+  any change to a user, their access or a role.
+- **A refused shell leaves no record.** The record is written once the
+  agent has the shell, so a server with the terminal turned off still
+  records nothing.
+- **When Kaze starts** it no longer ends every open record: only those of
+  removed servers and of the development server, whose shells run inside
+  Kaze. An agent of protocol 1 that connects has all its records ended.
+- **Removing a server** ends its shells first.
+- **Superadmins** find everyone's open terminals on the server's page, with
+  an End button. `GET /servers/{id}/terminals?everyone=true` lists them.
+- **Closing a tab** ends its shell (`DELETE /servers/{id}/terminals/{tid}`);
+  leaving the page or reloading does not. A lost connection offers
+  "Reconnect here".
 
 A reload, leaving the page or a dropped connection no longer ends a shell. A
 shell ends only when it times out, when its tab is closed, or for the
@@ -296,9 +328,8 @@ has focus, jumps to it.
 ## 9. Agents of older versions keep working
 
 **Status: built** (2026-12-09). The range is `tunnel.MinProtocolVersion` to
-`tunnel.ProtocolVersion`, both 1 for now, and `hub.Protocol` gives the
-version of a connected agent. No feature checks it yet: step B of item 2 is
-the first. A test pins the bytes of an upgrade stream, so a change that an
+`tunnel.ProtocolVersion`, and `hub.Protocol` gives the version of a
+connected agent. Step B of item 2 is the first feature that checks it. A test pins the bytes of an upgrade stream, so a change that an
 older agent could not follow fails. Two things the plan did not say:
 
 - An agent **newer** than Kaze is turned away too. Kaze and the agent both

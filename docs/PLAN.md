@@ -329,7 +329,7 @@ All IDs are UUIDv7 unless noted. All tables have `created_at`; mutable ones have
 | Table | Columns | Notes |
 |---|---|---|
 | `audit_log` | `id` (bigint identity), `at`, `user_id`, `ip`, `action`, `server_id`, `target`, `detail` (jsonb), `result` (`ok`, `denied`, `error`) | Append only; partitioned by month; partitions older than 1 year are dropped |
-| `terminal_sessions` | `id`, `user_id`, `user_email`, `server_id`, `server_name`, `kind` (`host` or `exec`), `container_id`, `client_ip`, `started_at`, `ended_at` | Who had a shell, where and when. Content is not recorded. The email and the server name are kept so the row still says who and where after the user or the server is deleted. A shell is not opened when its row cannot be written. Rows still open when Kaze starts are ended then |
+| `terminal_sessions` | `id`, `user_id`, `user_email`, `server_id`, `server_name`, `kind` (`host` or `exec`), `container_id`, `client_ip`, `started_at`, `ended_at` | Who had a shell, where and when. Content is not recorded. The email and the server name are kept so the row still says who and where after the user or the server is deleted. A shell is not opened when its row cannot be written. A kept shell's ID is its row's ID. Open rows are checked against the agent's list when it connects and once a minute |
 
 ### Metrics
 
@@ -369,7 +369,7 @@ The agent only talks to an `https://` address. Plain `http://` is accepted for t
 
 ### Connection
 
-- The agent opens `wss://<server>/api/v1/agent/connect` with `Authorization: Bearer <credential>`, plus its agent version (`X-Kaze-Agent-Version`) and protocol version (`X-Kaze-Protocol`, now `1`).
+- The agent opens `wss://<server>/api/v1/agent/connect` with `Authorization: Bearer <credential>`, plus its agent version (`X-Kaze-Agent-Version`) and protocol version (`X-Kaze-Protocol`, now `2`).
 - The server checks the credential and protocol version, upgrades to WebSocket and wraps the connection in a yamux session. Either side can then open streams.
 - One session per server. A new connection from the same server replaces the old one.
 - The server marks the server offline the moment the session closes. Each side pings the other every 30 seconds and gives the connection up when no answer comes within 10, so a server that lost power is noticed in under a minute.
@@ -383,7 +383,7 @@ The agent only talks to an `https://` address. Plain `http://` is accepted for t
 
 Every stream starts with a 1-byte type and a length-prefixed JSON header (4 bytes of length, at most 64 KiB). The other side answers with one byte: `0` to accept, or `1` followed by a length-prefixed reason to refuse. So a stream that cannot be served fails with words ("Docker is not reachable on this server"), not with a connection that just closes.
 
-`docker`, `terminal`, `tcp`, `command` and `upgrade` (opened by Kaze) and `metrics` (opened by the agent) are served. An agent refuses a type it does not know and says that it must be upgraded; Kaze refuses every stream an agent opens except `metrics`.
+`docker`, `terminal`, `tcp`, `command`, `upgrade` and `shell` (opened by Kaze) and `metrics` (opened by the agent) are served. An agent refuses a type it does not know and says that it must be upgraded; Kaze refuses every stream an agent opens except `metrics`.
 
 Serving `terminal` and `metrics` did not need a new protocol version: version 1 already described the stream, and an agent from before phase 4 refuses it with words ("upgrade the agent") while its Docker streams keep working. A new version would have locked those agents out of everything. The same holds for `upgrade` (phase 8), with more reason: a new version would have locked out the very agents that need upgrading.
 
@@ -391,8 +391,9 @@ Serving `terminal` and `metrics` did not need a new protocol version: version 1 
 |---|---|---|
 | `docker` | none | Raw bytes, copied both ways to the Docker socket |
 | `terminal` | `cols`, `rows` | Frames of 1 byte kind, 4 bytes length and a payload of at most 32 KiB: `data` (1, terminal bytes, both ways), `resize` (2, columns and rows as 2 bytes each, from Kaze), `exit` (3, the exit code as 4 bytes, from the agent, last) |
+| `shell` (protocol 2) | `action` (`open`, `attach`, `end`, `list`), `id`, and to open: the size, the idle limit and warning, and for a container shell its `container`, `command` and `user` | A shell the agent keeps when no stream is attached, with its last 256 KiB of output. `open` and `attach` carry the frames of `terminal`, plus `idle_warning` (4, seconds left as 4 bytes) and `closed` (5, why the agent let the stream go as 1 byte: idle, ended, taken over by another stream, agent stopping); `attach` replays the kept output first. `end` closes once the shell is gone. `list` answers one JSON line of the shells it keeps |
 | `tcp` | `container` (a name or an ID), `port` | Raw bytes, copied both ways to that container's port |
-| `command` | `name` (from the allowlist), typed arguments, `project` | Stdin carries the files; frames back: `stdout`, `stderr`, `exit` |
+| `command` | `name` (from the allowlist), typed arguments, `project` | Stdin carries the files; frames back: `stdout`, `stderr`, `exit`, and from protocol 2 `installed` once the project's files are on disk |
 | `metrics` | none | Newline-delimited JSON samples, from the agent, at most 64 KiB each, 64 disks and 64 interfaces |
 | `upgrade` | `version`, and per platform (`linux/amd64`) the binary's `sha256` and `size` | One JSON line from the agent once it is done: empty, or `error` in words |
 
@@ -459,6 +460,7 @@ Everything is under `/api/v1`. Conventions:
 | `POST /servers/{id}/rotate-credential` | Take the agent's credential away and get a token to enroll the server again |
 | `POST /servers/{id}/upgrade-agent` | Upgrade the agent to this Kaze's version; answers once the new binary is in place |
 | `GET /servers/{id}/terminal` | WebSocket host terminal (phase 4) |
+| `GET /servers/{id}/terminals`; `GET /servers/{id}/terminals/{tid}/attach`; `DELETE /servers/{id}/terminals/{tid}` | The caller's open terminals the agent keeps (everyone's for a superadmin who asks), reconnecting to one (owner only), ending one (owner or superadmin) |
 | `POST /agent/enroll` | Called by `kaze agent enroll`. No login: the token is the proof. Rate limited like a login |
 | `GET /agent/connect` | Called by `kaze agent run`. The agent's tunnel (WebSocket) |
 | `GET /agent/binary?os=&arch=` | Called by an upgrading agent, with its credential. The binary for its platform |

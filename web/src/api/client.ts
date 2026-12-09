@@ -23,6 +23,7 @@ export type AlertChannelKind = Schemas["AlertChannelKind"]
 export type AlertRule = Schemas["AlertRule"]
 export type AlertRuleKind = Schemas["AlertRuleKind"]
 export type AlertEvent = Schemas["AlertEvent"]
+export type OpenTerminal = Schemas["OpenTerminal"]
 
 /** Where the API lives. The dashboard is served from the same origin. */
 export const API_BASE = "/api/v1"

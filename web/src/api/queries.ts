@@ -98,6 +98,27 @@ export function serverQuery(serverId: string) {
   })
 }
 
+/**
+ * The caller's open terminals on a server that its agent keeps running,
+ * or, with isEveryone, everyone's (superadmins only).
+ */
+export function terminalsQuery(serverId: string, isEveryone = false) {
+  return queryOptions({
+    queryKey: [
+      "servers",
+      serverId,
+      "terminals",
+      isEveryone ? "everyone" : "own",
+    ],
+    queryFn: () =>
+      unwrap(
+        api.GET("/servers/{id}/terminals", {
+          params: { path: { id: serverId }, query: { everyone: isEveryone } },
+        })
+      ),
+  })
+}
+
 export function containersQuery(serverId: string) {
   return queryOptions({
     queryKey: ["servers", serverId, "containers"],

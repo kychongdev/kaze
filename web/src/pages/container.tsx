@@ -312,10 +312,20 @@ export function ContainerPage({
                 </p>
               }
             >
-              <ContainerTerminal
-                serverId={serverId}
-                containerId={containerId}
-              />
+              {server.data === undefined ? (
+                <p
+                  className="flex items-center gap-2 text-sm text-muted-foreground"
+                  role="status"
+                >
+                  <Spinner /> Loading the terminal
+                </p>
+              ) : (
+                <ContainerTerminal
+                  serverId={serverId}
+                  containerId={containerId}
+                  keepsTerminals={server.data.keeps_terminals}
+                />
+              )}
             </Suspense>
           )}
         </TabsContent>

@@ -1,11 +1,27 @@
 import { useRef, useState, type KeyboardEvent } from "react"
+import { useSuspenseQuery } from "@tanstack/react-query"
 import { FitAddon } from "@xterm/addon-fit"
 import { Terminal as Xterm } from "@xterm/xterm"
-import { PlusIcon, RefreshCwIcon, TerminalIcon, XIcon } from "lucide-react"
+import {
+  PlusIcon,
+  RefreshCwIcon,
+  TerminalIcon,
+  UnplugIcon,
+  XIcon,
+} from "lucide-react"
+import { toast } from "sonner"
 
 import "@xterm/xterm/css/xterm.css"
 
-import { API_BASE } from "@/api/client"
+import {
+  API_BASE,
+  api,
+  isStatus,
+  messageOf,
+  unwrap,
+  type OpenTerminal,
+} from "@/api/client"
+import { terminalsQuery } from "@/api/queries"
 import { Button } from "@/components/ui/button"
 import {
   Empty,
@@ -18,7 +34,11 @@ import { Spinner } from "@/components/ui/spinner"
 import { useMountEffect } from "@/lib/use-mount-effect"
 import { cn } from "@/lib/utils"
 
-/** How many terminals one page may have open. */
+/**
+ * How many terminals one user may have open on one server, container
+ * shells included. Kaze refuses one more. With an agent that does not keep
+ * terminals, it is how many one page may have open.
+ */
 export const MAX_TABS = 5
 
 type Status =
@@ -26,9 +46,11 @@ type Status =
   | { kind: "open" }
   | { kind: "exited"; code: number }
   | { kind: "closed"; reason: string }
+  /** Kept on the server; this window is no longer attached to it. */
+  | { kind: "detached"; reason: string }
 
 /** What the tab row shows about a terminal. */
-type TabState = "connecting" | "open" | "closing" | "ended"
+type TabState = "connecting" | "open" | "closing" | "ended" | "detached"
 
 /** The colors of the terminal. Program output assumes a dark background. */
 const THEME = {
@@ -40,8 +62,11 @@ const THEME = {
 
 /** What differs between a shell in a container and one on a server. */
 type Target = {
-  /** The API path of the WebSocket, without the size. */
+  serverId: string
+  /** The API path of the WebSocket that opens a new shell, without the size. */
   path: string
+  /** Whether an open terminal of the server belongs on this page. */
+  belongs: (terminal: OpenTerminal) => boolean
   /** What the terminal is called for screen readers. */
   label: string
   /** The line shown while the shell is open. */
@@ -58,35 +83,50 @@ type Target = {
 export function ContainerTerminal({
   serverId,
   containerId,
+  keepsTerminals,
 }: {
   serverId: string
   containerId: string
+  /** Whether the server's agent keeps terminals open across reloads. */
+  keepsTerminals: boolean
 }) {
   return (
     <TerminalTabs
+      keepsTerminals={keepsTerminals}
       target={{
+        serverId,
         path:
           `/servers/${encodeURIComponent(serverId)}/docker/containers/` +
           `${encodeURIComponent(containerId)}/exec`,
+        belongs: (terminal) =>
+          terminal.kind === "exec" && terminal.container_id === containerId,
         label: "Container terminal",
         connected: "Connected to /bin/sh. Type exit to close the shell.",
-        unopened:
-          "The terminal could not be opened. The container may have stopped, or you may not be allowed to open one here.",
+        unopened: `The terminal could not be opened. The container may have stopped, you may have ${MAX_TABS} terminals open on this server already, or you may not be allowed to open one here.`,
       }}
     />
   )
 }
 
 /** Shells on the server itself, started by its agent, one per tab. */
-export function HostTerminal({ serverId }: { serverId: string }) {
+export function HostTerminal({
+  serverId,
+  keepsTerminals,
+}: {
+  serverId: string
+  /** Whether the server's agent keeps terminals open across reloads. */
+  keepsTerminals: boolean
+}) {
   return (
     <TerminalTabs
+      keepsTerminals={keepsTerminals}
       target={{
+        serverId,
         path: `/servers/${encodeURIComponent(serverId)}/terminal`,
+        belongs: (terminal) => terminal.kind === "host",
         label: "Server terminal",
         connected: "Connected. Type exit to close the shell.",
-        unopened:
-          "The terminal could not be opened. The server may be offline, its agent may have the terminal turned off or be too old, or you may not be allowed to open one here.",
+        unopened: `The terminal could not be opened. The server may be offline, its agent may have the terminal turned off, you may have ${MAX_TABS} terminals open on this server already, or you may not be allowed to open one here.`,
       }}
     />
   )
@@ -97,20 +137,93 @@ type Tab = {
   id: number
   /** "Terminal 2". The lowest number that is free when it opens. */
   number: number
-  /** Counts "Start again", so the key mounts a fresh shell. */
+  /** Counts reconnects and "Start again", so the key mounts a fresh session. */
   attempt: number
+  /** The shell the server keeps for this tab, once it said which. */
+  shellId?: string
+}
+
+function TerminalTabs({
+  target,
+  keepsTerminals,
+}: {
+  target: Target
+  keepsTerminals: boolean
+}) {
+  // Read once: a server that drops and comes back must not swap the tabs.
+  const [isKept] = useState(keepsTerminals)
+
+  if (!isKept) {
+    return (
+      <div className="flex flex-col gap-3">
+        <p className="text-sm text-muted-foreground">
+          This server&apos;s agent ends a terminal when the page reloads or the
+          connection drops. Upgrade the agent to keep terminals open.
+        </p>
+        <TabRow target={target} kept={[]} elsewhere={0} isKept={false} />
+      </div>
+    )
+  }
+
+  return <KeptTabs target={target} />
+}
+
+/** The tabs of a server whose agent keeps terminals: yours come back. */
+function KeptTabs({ target }: { target: Target }) {
+  // Read once, fresh, when the page opens: the tabs then follow their own
+  // shells.
+  const { data } = useSuspenseQuery({
+    ...terminalsQuery(target.serverId),
+    staleTime: 0,
+    gcTime: 0,
+  })
+  const kept = data.filter(target.belongs)
+
+  return (
+    <TabRow
+      target={target}
+      kept={kept}
+      elsewhere={data.length - kept.length}
+      isKept
+    />
+  )
 }
 
 /**
  * A row of tabs, one shell each. Tabs that are not shown stay mounted and
- * connected; closing a tab ends its shell.
+ * connected; closing a tab ends its shell. When the server keeps shells,
+ * leaving the page or reloading it does not.
  */
-function TerminalTabs({ target }: { target: Target }) {
-  const nextId = useRef(2)
-  const [tabs, setTabs] = useState<Tab[]>([{ id: 1, number: 1, attempt: 0 }])
+function TabRow({
+  target,
+  kept,
+  elsewhere,
+  isKept,
+}: {
+  target: Target
+  /** Your open shells that belong on this page, oldest first. */
+  kept: OpenTerminal[]
+  /** How many of your open shells on this server belong elsewhere. */
+  elsewhere: number
+  isKept: boolean
+}) {
+  const nextId = useRef(kept.length + 2)
+  const [tabs, setTabs] = useState<Tab[]>(() =>
+    kept.length > 0
+      ? kept.map((terminal, index) => ({
+          id: index + 1,
+          number: index + 1,
+          attempt: 0,
+          shellId: terminal.id,
+        }))
+      : [{ id: 1, number: 1, attempt: 0 }]
+  )
   const [activeId, setActiveId] = useState(1)
   const [states, setStates] = useState<Record<number, TabState>>({})
   const tabButtons = useRef(new Map<number, HTMLButtonElement>())
+  // Tabs closed by the user: their shells end. Any other unmount, such as
+  // leaving the page, only lets go of a kept shell.
+  const closed = useRef(new Set<number>())
 
   function open() {
     const used = new Set(tabs.map((tab) => tab.number))
@@ -130,6 +243,7 @@ function TerminalTabs({ target }: { target: Target }) {
     const index = tabs.findIndex((tab) => tab.id === id)
     const rest = tabs.filter((tab) => tab.id !== id)
 
+    closed.current.add(id)
     setTabs(rest)
 
     if (id === activeId && rest.length > 0) {
@@ -138,11 +252,24 @@ function TerminalTabs({ target }: { target: Target }) {
     }
   }
 
-  function startAgain(id: number) {
-    setTabs(
-      tabs.map((tab) =>
-        tab.id === id ? { ...tab, attempt: tab.attempt + 1 } : tab
+  /** A fresh shell in the tab, or, with isReconnect, the same one again. */
+  function restart(id: number, isReconnect: boolean) {
+    setTabs((current) =>
+      current.map((tab) =>
+        tab.id === id
+          ? {
+              ...tab,
+              attempt: tab.attempt + 1,
+              shellId: isReconnect ? tab.shellId : undefined,
+            }
+          : tab
       )
+    )
+  }
+
+  function onOpened(id: number, shellId: string | undefined) {
+    setTabs((current) =>
+      current.map((tab) => (tab.id === id ? { ...tab, shellId } : tab))
     )
   }
 
@@ -178,7 +305,7 @@ function TerminalTabs({ target }: { target: Target }) {
           </EmptyDescription>
         </EmptyHeader>
         <EmptyContent>
-          <Button onClick={open}>
+          <Button onClick={open} disabled={elsewhere >= MAX_TABS}>
             <TerminalIcon data-icon="inline-start" />
             Open a terminal
           </Button>
@@ -187,7 +314,12 @@ function TerminalTabs({ target }: { target: Target }) {
     )
   }
 
-  const isFull = tabs.length >= MAX_TABS
+  const isFull = tabs.length + elsewhere >= MAX_TABS
+  const fullTitle = isKept
+    ? elsewhere > 0
+      ? `Close one of your open terminals on this server first. ${elsewhere} of them ${elsewhere === 1 ? "is" : "are"} on other pages of this server.`
+      : "Close one of your open terminals on this server first."
+    : `At most ${MAX_TABS} terminals can be open on this page.`
 
   return (
     <div className="flex flex-col gap-3">
@@ -260,11 +392,7 @@ function TerminalTabs({ target }: { target: Target }) {
             size="icon-sm"
             className="mb-1 shrink-0"
             aria-label="Open another terminal"
-            title={
-              isFull
-                ? `At most ${MAX_TABS} terminals can be open on this page.`
-                : "Open another terminal"
-            }
+            title={isFull ? fullTitle : "Open another terminal"}
             disabled={isFull}
             onClick={open}
           >
@@ -284,11 +412,15 @@ function TerminalTabs({ target }: { target: Target }) {
           <TerminalSession
             key={tab.attempt}
             target={target}
+            shellId={tab.shellId}
             isShown={tab.id === activeId}
+            isClosed={() => closed.current.has(tab.id)}
+            onOpened={(shellId) => onOpened(tab.id, shellId)}
             onStateChange={(state) =>
               setStates((current) => ({ ...current, [tab.id]: state }))
             }
-            onStartAgain={() => startAgain(tab.id)}
+            onStartAgain={() => restart(tab.id, false)}
+            onReconnect={() => restart(tab.id, true)}
           />
         </div>
       ))}
@@ -296,8 +428,34 @@ function TerminalTabs({ target }: { target: Target }) {
   )
 }
 
+/** Ends a shell the server keeps. One that has ended already is fine. */
+async function endShell(serverId: string, shellId: string) {
+  try {
+    await unwrap(
+      api.DELETE("/servers/{id}/terminals/{tid}", {
+        params: { path: { id: serverId, tid: shellId } },
+      })
+    )
+  } catch (error) {
+    if (!isStatus(error, 404)) {
+      toast.error("The terminal's shell could not be ended", {
+        description: `${messageOf(error)} It goes on running on the server until it times out.`,
+      })
+    }
+  }
+}
+
 /** What the tab says about its shell, beside its name. */
 function TabMark({ state }: { state: TabState }) {
+  if (state === "detached") {
+    return (
+      <span className="flex items-center gap-1.5 font-normal tracking-normal text-muted-foreground normal-case">
+        <UnplugIcon aria-hidden="true" className="size-3" />
+        not connected
+      </span>
+    )
+  }
+
   if (state === "ended") {
     return (
       <span className="flex items-center gap-1.5 font-normal tracking-normal text-muted-foreground normal-case">
@@ -325,16 +483,32 @@ function TabMark({ state }: { state: TabState }) {
 
 function TerminalSession({
   target,
+  shellId,
   isShown,
+  isClosed,
+  onOpened,
   onStateChange,
   onStartAgain,
+  onReconnect,
 }: {
   target: Target
+  /** A shell the server keeps, to reconnect to; none opens a new one. */
+  shellId: string | undefined
   isShown: boolean
+  /** Whether the tab was closed, so its shell must end when this goes. */
+  isClosed: () => boolean
+  /** The server opened the shell; shellId is set when it keeps it. */
+  onOpened: (shellId: string | undefined) => void
   onStateChange: (state: TabState) => void
   onStartAgain: () => void
+  onReconnect: () => void
 }) {
-  const { path, unopened } = target
+  const { serverId, unopened } = target
+  const path =
+    shellId === undefined
+      ? target.path
+      : `/servers/${encodeURIComponent(serverId)}/terminals/` +
+        `${encodeURIComponent(shellId)}/attach`
   const host = useRef<HTMLDivElement>(null)
   const [status, setStatus] = useState<Status>({ kind: "connecting" })
   // Once Kaze warned that the shell closes for lack of activity: the
@@ -391,6 +565,9 @@ function TerminalSession({
     // follows is not reported as a lost connection.
     let hasEnded = false
     let wasOpen = false
+    // The shell the server keeps, once it said so. It survives this
+    // connection.
+    let keptId = shellId
     // Kept here too, so output does not cause a render per piece.
     let isWarned = false
     // Counts the seconds of the warning down on screen.
@@ -414,7 +591,7 @@ function TerminalSession({
       hasEnded = true
       stopWarning()
       setStatus(next)
-      onStateChange("ended")
+      onStateChange(next.kind === "detached" ? "detached" : "ended")
     }
 
     socket.onopen = () => {
@@ -440,9 +617,26 @@ function TerminalSession({
         type?: string
         code?: number
         seconds?: number
+        id?: string
+        kept?: boolean
       }
 
-      if (message.type === "exit") {
+      if (message.type === "opened") {
+        keptId = message.kept ? message.id : undefined
+        onOpened(keptId)
+      } else if (message.type === "ended") {
+        end({
+          kind: "closed",
+          reason:
+            "The shell was ended elsewhere: closed in another window, by an administrator, or because your access changed.",
+        })
+      } else if (message.type === "taken_over") {
+        end({
+          kind: "detached",
+          reason:
+            "This terminal was opened in another window and goes on there.",
+        })
+      } else if (message.type === "exit") {
         end({ kind: "exited", code: message.code ?? 0 })
       } else if (message.type === "idle") {
         end({
@@ -473,9 +667,23 @@ function TerminalSession({
         return
       }
 
+      if (wasOpen && keptId !== undefined) {
+        end({
+          kind: "detached",
+          reason:
+            "The connection was lost. The shell goes on running on the server.",
+        })
+
+        return
+      }
+
       end({
         kind: "closed",
-        reason: wasOpen ? "The connection was lost." : unopened,
+        reason: wasOpen
+          ? "The connection was lost."
+          : shellId !== undefined
+            ? "This terminal could not be reconnected. Its shell may have ended."
+            : unopened,
       })
     }
 
@@ -502,13 +710,54 @@ function TerminalSession({
       typed.dispose()
       resized.dispose()
       socket.onclose = null
-      socket.close()
       terminal.dispose()
       xterm.current = null
+
+      if (!isClosed() || hasEnded) {
+        // Leaving the page only lets go of a kept shell.
+        socket.onmessage = null
+        socket.close()
+
+        return
+      }
+
+      if (keptId !== undefined) {
+        socket.onmessage = null
+        socket.close()
+        void endShell(serverId, keptId)
+
+        return
+      }
+
+      // Closed before the server said which shell it is: wait for that,
+      // so a kept shell is not left running with no tab.
+      socket.onmessage = (event: MessageEvent<ArrayBuffer | string>) => {
+        if (typeof event.data !== "string") {
+          return
+        }
+
+        const message = JSON.parse(event.data) as {
+          type?: string
+          id?: string
+          kept?: boolean
+        }
+
+        if (message.type === "opened") {
+          socket.onmessage = null
+          socket.close()
+
+          if (message.kept && message.id !== undefined) {
+            void endShell(serverId, message.id)
+          }
+        }
+      }
     }
   })
 
-  const isOver = status.kind === "exited" || status.kind === "closed"
+  const isOver =
+    status.kind === "exited" ||
+    status.kind === "closed" ||
+    status.kind === "detached"
 
   return (
     <div className="flex flex-col gap-3">
@@ -548,7 +797,8 @@ function TerminalSession({
           >
             {status.kind === "connecting" ? (
               <>
-                <Spinner /> Opening a shell
+                <Spinner />
+                {shellId === undefined ? "Opening a shell" : "Reconnecting"}
               </>
             ) : status.kind === "open" ? (
               target.connected
@@ -559,7 +809,12 @@ function TerminalSession({
             )}
           </p>
         )}
-        {isOver ? (
+        {status.kind === "detached" ? (
+          <Button variant="outline" size="sm" onClick={onReconnect}>
+            <RefreshCwIcon data-icon="inline-start" />
+            Reconnect here
+          </Button>
+        ) : isOver ? (
           <Button variant="outline" size="sm" onClick={onStartAgain}>
             <RefreshCwIcon data-icon="inline-start" />
             Start again
