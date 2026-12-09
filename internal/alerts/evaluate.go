@@ -94,11 +94,12 @@ func (n Notification) Text() string {
 	return text.String()
 }
 
-// delivery is a notification waiting to be sent to the channels of a rule.
+// delivery is what is waiting to be sent to the channels of a rule about
+// one event: its firing, its recovery, or both in that order.
 type delivery struct {
 	eventID    uuid.UUID
 	channelIDs []uuid.UUID
-	note       Notification
+	notes      []Notification
 }
 
 type watchKey struct {
@@ -134,6 +135,10 @@ type reading struct {
 func (s *Service) Run(ctx context.Context) {
 	if err := s.loadOpen(ctx); err != nil {
 		s.logger.ErrorContext(ctx, "loading open alerts failed", slog.Any("error", err))
+	}
+
+	if err := s.queueUnnotified(ctx); err != nil {
+		s.logger.ErrorContext(ctx, "loading unsent alert notifications failed", slog.Any("error", err))
 	}
 
 	var workers sync.WaitGroup
@@ -208,6 +213,66 @@ func (s *Service) loadOpen(ctx context.Context) error {
 			eventID:   row.ID,
 			startedAt: row.StartedAt,
 		}
+	}
+
+	return nil
+}
+
+// queueUnnotified queues the notifications Kaze had not finished sending
+// when it stopped. A channel that got one just before may get it again:
+// twice is better than never.
+func (s *Service) queueUnnotified(ctx context.Context) error {
+	rows, err := s.queries.ListUnnotifiedAlertEvents(ctx)
+	if err != nil {
+		return fmt.Errorf("listing unsent alert notifications: %w", err)
+	}
+
+	for _, row := range rows {
+		// Without its rule the event has nobody to tell.
+		var channelIDs []uuid.UUID
+
+		if row.RuleID != nil {
+			channelIDs, err = s.queries.ListChannelsOfRule(ctx, *row.RuleID)
+			if err != nil {
+				return fmt.Errorf("listing the channels of rule %s: %w", *row.RuleID, err)
+			}
+		}
+
+		note := Notification{
+			RuleName:   row.RuleName,
+			Kind:       row.Kind,
+			ServerName: row.ServerName,
+			StartedAt:  row.StartedAt,
+		}
+
+		if row.RuleID != nil {
+			note.RuleID = *row.RuleID
+		}
+
+		if row.ServerID != nil {
+			note.ServerID = *row.ServerID
+			note.URL = s.link("/servers/" + row.ServerID.String())
+		}
+
+		var notes []Notification
+
+		if row.FiringNotifiedAt == nil {
+			firing := note
+			firing.State = StateFiring
+			firing.Message = row.Message
+			notes = append(notes, firing)
+		}
+
+		if row.ResolvedAt != nil && row.RecoveryNotifiedAt == nil {
+			recovery := note
+			recovery.State = StateResolved
+			// What was measured at the recovery was not kept.
+			recovery.Message = "back to normal after " + spanWords(row.ResolvedAt.Sub(row.StartedAt))
+			recovery.ResolvedAt = row.ResolvedAt
+			notes = append(notes, recovery)
+		}
+
+		s.queue(ctx, delivery{eventID: row.ID, channelIDs: channelIDs, notes: notes})
 	}
 
 	return nil
@@ -463,7 +528,7 @@ func (s *Service) fire(ctx context.Context, now time.Time, current *watch, rule 
 	s.queue(ctx, delivery{
 		eventID:    row.ID,
 		channelIDs: rule.ChannelIDs,
-		note: Notification{
+		notes: []Notification{{
 			State:      StateFiring,
 			RuleID:     rule.ID,
 			RuleName:   rule.Name,
@@ -473,7 +538,7 @@ func (s *Service) fire(ctx context.Context, now time.Time, current *watch, rule 
 			Message:    message,
 			StartedAt:  row.StartedAt,
 			URL:        s.link("/servers/" + server.ID.String()),
-		},
+		}},
 	})
 }
 
@@ -506,7 +571,7 @@ func (s *Service) recover(ctx context.Context, now time.Time, current *watch, ru
 	s.queue(ctx, delivery{
 		eventID:    eventID,
 		channelIDs: rule.ChannelIDs,
-		note: Notification{
+		notes: []Notification{{
 			State:      StateResolved,
 			RuleID:     rule.ID,
 			RuleName:   rule.Name,
@@ -517,7 +582,7 @@ func (s *Service) recover(ctx context.Context, now time.Time, current *watch, ru
 			StartedAt:  row.StartedAt,
 			ResolvedAt: row.ResolvedAt,
 			URL:        s.link("/servers/" + server.ID.String()),
-		},
+		}},
 	})
 }
 
@@ -538,6 +603,8 @@ func (s *Service) resolveQuietly(ctx context.Context, eventID uuid.UUID) {
 
 func (s *Service) queue(ctx context.Context, item delivery) {
 	if len(item.channelIDs) == 0 {
+		s.markNotified(ctx, item)
+
 		return
 	}
 
@@ -546,6 +613,26 @@ func (s *Service) queue(ctx context.Context, item delivery) {
 	default:
 		s.logger.WarnContext(ctx, "too many alert notifications waiting: one was dropped")
 		s.noteFailure(ctx, item.eventID, "Not sent: too many notifications were waiting.")
+		s.markNotified(ctx, item)
+	}
+}
+
+// markNotified records that Kaze is done with what item says, so a restart
+// does not send it again.
+func (s *Service) markNotified(ctx context.Context, item delivery) {
+	for _, note := range item.notes {
+		var err error
+
+		switch note.State {
+		case StateFiring:
+			err = s.queries.SetAlertFiringNotified(ctx, item.eventID)
+		case StateResolved:
+			err = s.queries.SetAlertRecoveryNotified(ctx, item.eventID)
+		}
+
+		if err != nil {
+			s.logger.ErrorContext(ctx, "recording a sent alert notification failed", slog.Any("error", err))
+		}
 	}
 }
 
@@ -571,11 +658,19 @@ func (s *Service) deliverAll(ctx context.Context, item delivery) {
 
 	for _, row := range rows {
 		config, err := s.openConfig(row.ConfigEnc)
-		if err == nil {
-			err = s.deliverWithRetries(ctx, row.Kind, config, item.note)
+
+		for _, note := range item.notes {
+			if err == nil {
+				err = s.deliverWithRetries(ctx, row.Kind, config, note)
+			}
+
+			if err != nil {
+				break
+			}
 		}
 
 		if err != nil {
+			// Kaze is stopping: what is left is sent at the next start.
 			if ctx.Err() != nil {
 				return
 			}
@@ -588,6 +683,8 @@ func (s *Service) deliverAll(ctx context.Context, item delivery) {
 			s.noteFailure(ctx, item.eventID, fmt.Sprintf("Not sent to %s: %v", row.Name, err))
 		}
 	}
+
+	s.markNotified(ctx, item)
 }
 
 func (s *Service) deliverWithRetries(ctx context.Context, kind string, config channelConfig, note Notification) error {

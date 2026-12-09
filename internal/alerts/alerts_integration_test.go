@@ -526,6 +526,122 @@ func TestRun_RestartDoesNotNotifyAgain(t *testing.T) {
 	assert.Contains(t, received[1]["message"], "after 11 minutes")
 }
 
+// checkWithoutSending runs one round of checks, then drops what it queued,
+// as if Kaze stopped before sending it.
+func (f *fixture) checkWithoutSending(t *testing.T, offset time.Duration) {
+	t.Helper()
+
+	require.NoError(t, f.service.check(t.Context(), f.start.Add(offset)))
+
+	for {
+		select {
+		case <-f.service.outbox:
+		default:
+			return
+		}
+	}
+}
+
+// restart replaces the service with a new one, as a restart of Kaze does,
+// and sends what the new one queues at start.
+func (f *fixture) restart(t *testing.T) {
+	t.Helper()
+
+	sealer, err := secret.NewSealer(bytes.Repeat([]byte{7}, secret.KeySize))
+	require.NoError(t, err)
+
+	f.service = New(f.pool, sealer, fleet.New(f.pool, sealer), f.servers, f.servers, f.mailer, nil,
+		slog.New(slog.DiscardHandler), WithRetryDelays())
+	require.NoError(t, f.service.loadOpen(t.Context()))
+	require.NoError(t, f.service.queueUnnotified(t.Context()))
+
+	for {
+		select {
+		case item := <-f.service.outbox:
+			f.service.deliverAll(t.Context(), item)
+		default:
+			return
+		}
+	}
+}
+
+func TestRun_RestartSendsWhatWasNotSent(t *testing.T) {
+	t.Parallel()
+
+	t.Run("a firing", func(t *testing.T) {
+		t.Parallel()
+
+		f := newFixture(t)
+		channel := f.webhook(t)
+
+		_, err := f.service.CreateRule(t.Context(), RuleParams{
+			Name: "Down", Kind: RuleOffline, Duration: time.Minute,
+			ServerID: &f.server.ID, IsEnabled: true, ChannelIDs: []uuid.UUID{channel.ID},
+		}, &f.user)
+		require.NoError(t, err)
+
+		f.checkAt(t, 0)
+		f.checkWithoutSending(t, 2*time.Minute)
+		require.Empty(t, f.hook.received())
+
+		f.restart(t)
+
+		received := f.hook.received()
+		require.Len(t, received, 1)
+		assert.Equal(t, "alert.firing", received[0]["event"])
+
+		// Sent once: the next start has nothing left.
+		f.restart(t)
+		assert.Len(t, f.hook.received(), 1)
+	})
+
+	t.Run("a firing and its recovery, in that order", func(t *testing.T) {
+		t.Parallel()
+
+		f := newFixture(t)
+		channel := f.webhook(t)
+
+		_, err := f.service.CreateRule(t.Context(), RuleParams{
+			Name: "Down", Kind: RuleOffline, Duration: time.Minute,
+			ServerID: &f.server.ID, IsEnabled: true, ChannelIDs: []uuid.UUID{channel.ID},
+		}, &f.user)
+		require.NoError(t, err)
+
+		f.checkAt(t, 0)
+		f.checkWithoutSending(t, 2*time.Minute)
+		f.servers.set(f.server.ID, hub.StatusOnline, nil)
+		f.checkWithoutSending(t, 5*time.Minute)
+
+		f.restart(t)
+
+		received := f.hook.received()
+		require.Len(t, received, 2)
+		assert.Equal(t, "alert.firing", received[0]["event"])
+		assert.Equal(t, "alert.resolved", received[1]["event"])
+		assert.Contains(t, received[1]["message"], "after 3 minutes")
+	})
+
+	t.Run("not a firing of a rule that changed", func(t *testing.T) {
+		t.Parallel()
+
+		f := newFixture(t)
+		channel := f.webhook(t)
+
+		rule, err := f.service.CreateRule(t.Context(), RuleParams{
+			Name: "Down", Kind: RuleOffline, Duration: time.Minute,
+			ServerID: &f.server.ID, IsEnabled: true, ChannelIDs: []uuid.UUID{channel.ID},
+		}, &f.user)
+		require.NoError(t, err)
+
+		f.checkAt(t, 0)
+		f.checkWithoutSending(t, 2*time.Minute)
+		require.NoError(t, f.service.DeleteRule(t.Context(), rule.ID))
+
+		f.restart(t)
+		assert.Empty(t, f.hook.received())
+	})
+}
+
 func TestDelivery_FailureIsRecorded(t *testing.T) {
 	t.Parallel()
 

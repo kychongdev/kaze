@@ -110,3 +110,20 @@ LIMIT @max_rows;
 
 -- name: DeleteOldAlertEvents :execrows
 DELETE FROM alert_events WHERE resolved_at < @before;
+
+-- name: SetAlertFiringNotified :exec
+UPDATE alert_events SET firing_notified_at = now()
+WHERE id = @id AND firing_notified_at IS NULL;
+
+-- name: SetAlertRecoveryNotified :exec
+UPDATE alert_events SET recovery_notified_at = now()
+WHERE id = @id AND recovery_notified_at IS NULL;
+
+-- name: ListUnnotifiedAlertEvents :many
+-- Events whose notifications Kaze had not finished when it stopped. An
+-- event ended because its rule changed never sends a recovery, and its
+-- firing is no longer news.
+SELECT * FROM alert_events
+WHERE (firing_notified_at IS NULL AND resolved_at IS NULL)
+   OR (resolution = 'recovered' AND recovery_notified_at IS NULL)
+ORDER BY started_at, id;

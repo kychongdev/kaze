@@ -32,18 +32,20 @@ type AlertChannel struct {
 }
 
 type AlertEvent struct {
-	ID            uuid.UUID
-	RuleID        *uuid.UUID
-	RuleName      string
-	Kind          string
-	ServerID      *uuid.UUID
-	ServerName    string
-	GroupID       *uuid.UUID
-	Message       string
-	StartedAt     time.Time
-	ResolvedAt    *time.Time
-	Resolution    *string
-	DeliveryError *string
+	ID                 uuid.UUID
+	RuleID             *uuid.UUID
+	RuleName           string
+	Kind               string
+	ServerID           *uuid.UUID
+	ServerName         string
+	GroupID            *uuid.UUID
+	Message            string
+	StartedAt          time.Time
+	ResolvedAt         *time.Time
+	Resolution         *string
+	DeliveryError      *string
+	FiringNotifiedAt   *time.Time
+	RecoveryNotifiedAt *time.Time
 }
 
 type AlertRule struct {

@@ -189,7 +189,7 @@ func (q *Queries) GetAlertChannel(ctx context.Context, id uuid.UUID) (AlertChann
 }
 
 const getAlertEvent = `-- name: GetAlertEvent :one
-SELECT id, rule_id, rule_name, kind, server_id, server_name, group_id, message, started_at, resolved_at, resolution, delivery_error FROM alert_events WHERE id = $1
+SELECT id, rule_id, rule_name, kind, server_id, server_name, group_id, message, started_at, resolved_at, resolution, delivery_error, firing_notified_at, recovery_notified_at FROM alert_events WHERE id = $1
 `
 
 func (q *Queries) GetAlertEvent(ctx context.Context, id uuid.UUID) (AlertEvent, error) {
@@ -208,6 +208,8 @@ func (q *Queries) GetAlertEvent(ctx context.Context, id uuid.UUID) (AlertEvent, 
 		&i.ResolvedAt,
 		&i.Resolution,
 		&i.DeliveryError,
+		&i.FiringNotifiedAt,
+		&i.RecoveryNotifiedAt,
 	)
 	return i, err
 }
@@ -302,7 +304,7 @@ func (q *Queries) ListAlertChannelsByIDs(ctx context.Context, ids []uuid.UUID) (
 }
 
 const listAlertEvents = `-- name: ListAlertEvents :many
-SELECT id, rule_id, rule_name, kind, server_id, server_name, group_id, message, started_at, resolved_at, resolution, delivery_error FROM alert_events
+SELECT id, rule_id, rule_name, kind, server_id, server_name, group_id, message, started_at, resolved_at, resolution, delivery_error, firing_notified_at, recovery_notified_at FROM alert_events
 WHERE ($1::boolean OR group_id = ANY ($2::uuid[]))
   AND (NOT $3::boolean OR resolved_at IS NULL)
   AND ($4::timestamptz IS NULL
@@ -351,6 +353,8 @@ func (q *Queries) ListAlertEvents(ctx context.Context, arg ListAlertEventsParams
 			&i.ResolvedAt,
 			&i.Resolution,
 			&i.DeliveryError,
+			&i.FiringNotifiedAt,
+			&i.RecoveryNotifiedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -447,7 +451,7 @@ func (q *Queries) ListChannelsOfRule(ctx context.Context, ruleID uuid.UUID) ([]u
 }
 
 const listOpenAlertEvents = `-- name: ListOpenAlertEvents :many
-SELECT id, rule_id, rule_name, kind, server_id, server_name, group_id, message, started_at, resolved_at, resolution, delivery_error FROM alert_events WHERE resolved_at IS NULL
+SELECT id, rule_id, rule_name, kind, server_id, server_name, group_id, message, started_at, resolved_at, resolution, delivery_error, firing_notified_at, recovery_notified_at FROM alert_events WHERE resolved_at IS NULL
 `
 
 func (q *Queries) ListOpenAlertEvents(ctx context.Context) ([]AlertEvent, error) {
@@ -472,6 +476,53 @@ func (q *Queries) ListOpenAlertEvents(ctx context.Context) ([]AlertEvent, error)
 			&i.ResolvedAt,
 			&i.Resolution,
 			&i.DeliveryError,
+			&i.FiringNotifiedAt,
+			&i.RecoveryNotifiedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listUnnotifiedAlertEvents = `-- name: ListUnnotifiedAlertEvents :many
+SELECT id, rule_id, rule_name, kind, server_id, server_name, group_id, message, started_at, resolved_at, resolution, delivery_error, firing_notified_at, recovery_notified_at FROM alert_events
+WHERE (firing_notified_at IS NULL AND resolved_at IS NULL)
+   OR (resolution = 'recovered' AND recovery_notified_at IS NULL)
+ORDER BY started_at, id
+`
+
+// Events whose notifications Kaze had not finished when it stopped. An
+// event ended because its rule changed never sends a recovery, and its
+// firing is no longer news.
+func (q *Queries) ListUnnotifiedAlertEvents(ctx context.Context) ([]AlertEvent, error) {
+	rows, err := q.db.Query(ctx, listUnnotifiedAlertEvents)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AlertEvent{}
+	for rows.Next() {
+		var i AlertEvent
+		if err := rows.Scan(
+			&i.ID,
+			&i.RuleID,
+			&i.RuleName,
+			&i.Kind,
+			&i.ServerID,
+			&i.ServerName,
+			&i.GroupID,
+			&i.Message,
+			&i.StartedAt,
+			&i.ResolvedAt,
+			&i.Resolution,
+			&i.DeliveryError,
+			&i.FiringNotifiedAt,
+			&i.RecoveryNotifiedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -510,7 +561,7 @@ const openAlertEvent = `-- name: OpenAlertEvent :one
 INSERT INTO alert_events (id, rule_id, rule_name, kind, server_id, server_name, group_id, message, started_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 ON CONFLICT (rule_id, server_id) WHERE resolved_at IS NULL DO NOTHING
-RETURNING id, rule_id, rule_name, kind, server_id, server_name, group_id, message, started_at, resolved_at, resolution, delivery_error
+RETURNING id, rule_id, rule_name, kind, server_id, server_name, group_id, message, started_at, resolved_at, resolution, delivery_error, firing_notified_at, recovery_notified_at
 `
 
 type OpenAlertEventParams struct {
@@ -551,6 +602,8 @@ func (q *Queries) OpenAlertEvent(ctx context.Context, arg OpenAlertEventParams) 
 		&i.ResolvedAt,
 		&i.Resolution,
 		&i.DeliveryError,
+		&i.FiringNotifiedAt,
+		&i.RecoveryNotifiedAt,
 	)
 	return i, err
 }
@@ -560,7 +613,7 @@ UPDATE alert_events
 SET resolved_at = $1,
     resolution  = $2
 WHERE id = $3 AND resolved_at IS NULL
-RETURNING id, rule_id, rule_name, kind, server_id, server_name, group_id, message, started_at, resolved_at, resolution, delivery_error
+RETURNING id, rule_id, rule_name, kind, server_id, server_name, group_id, message, started_at, resolved_at, resolution, delivery_error, firing_notified_at, recovery_notified_at
 `
 
 type ResolveAlertEventParams struct {
@@ -585,6 +638,8 @@ func (q *Queries) ResolveAlertEvent(ctx context.Context, arg ResolveAlertEventPa
 		&i.ResolvedAt,
 		&i.Resolution,
 		&i.DeliveryError,
+		&i.FiringNotifiedAt,
+		&i.RecoveryNotifiedAt,
 	)
 	return i, err
 }
@@ -615,6 +670,26 @@ type SetAlertEventDeliveryErrorParams struct {
 
 func (q *Queries) SetAlertEventDeliveryError(ctx context.Context, arg SetAlertEventDeliveryErrorParams) error {
 	_, err := q.db.Exec(ctx, setAlertEventDeliveryError, arg.DeliveryError, arg.ID)
+	return err
+}
+
+const setAlertFiringNotified = `-- name: SetAlertFiringNotified :exec
+UPDATE alert_events SET firing_notified_at = now()
+WHERE id = $1 AND firing_notified_at IS NULL
+`
+
+func (q *Queries) SetAlertFiringNotified(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, setAlertFiringNotified, id)
+	return err
+}
+
+const setAlertRecoveryNotified = `-- name: SetAlertRecoveryNotified :exec
+UPDATE alert_events SET recovery_notified_at = now()
+WHERE id = $1 AND recovery_notified_at IS NULL
+`
+
+func (q *Queries) SetAlertRecoveryNotified(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, setAlertRecoveryNotified, id)
 	return err
 }
 
