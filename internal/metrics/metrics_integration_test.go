@@ -229,6 +229,36 @@ func TestRollup_TakesLateSamples(t *testing.T) {
 	assert.InDelta(t, 20.0, history.Host[0].CPUPercent, 0.001)
 }
 
+// Samples that waited in the queue while the database was away are written
+// long after they were measured. The next rollup must still take them into
+// the minute and hour history.
+func TestRollup_TakesSamplesWrittenAfterAnOutage(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	measured := testNow.Add(-40 * time.Minute)
+
+	f.service.enqueue(queued{serverID: f.server, sample: sampleAt(measured, 10)})
+	f.service.enqueue(queued{serverID: f.server, sample: sampleAt(measured.Add(30*time.Second), 30)})
+	require.NoError(t, f.service.Flush(t.Context()))
+	require.NoError(t, f.service.Rollup(t.Context(), testNow))
+
+	var minutes, hours int
+
+	require.NoError(t, f.pool.QueryRow(t.Context(),
+		"SELECT count(*) FROM metric_host_1m WHERE server_id = $1 AND at = $2",
+		f.server, measured.Truncate(time.Minute)).Scan(&minutes))
+	require.NoError(t, f.pool.QueryRow(t.Context(),
+		"SELECT count(*) FROM metric_host_1h WHERE server_id = $1 AND at = $2",
+		f.server, measured.Truncate(time.Hour)).Scan(&hours))
+
+	assert.Equal(t, 1, minutes, "the late minute is in the minute history")
+	assert.Equal(t, 1, hours, "and in the hour history")
+
+	// Done once: the next rollup looks back the usual window again.
+	assert.True(t, f.service.takeLate().IsZero())
+}
+
 func TestMaintain_DropsExpiredData(t *testing.T) {
 	t.Parallel()
 

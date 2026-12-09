@@ -109,6 +109,13 @@ type Service struct {
 	// minGap is the least time between two kept samples of one server.
 	minGap time.Duration
 
+	lateMu sync.Mutex
+	// lateFrom is the time of the oldest sample written since the last
+	// rollup that was already older than maxSampleAge when it was written,
+	// after waiting in the queue while the database was away. The next
+	// rollup reaches back to it. Zero when there is none.
+	lateFrom time.Time
+
 	queueMu sync.Mutex
 	// queue holds the samples not written yet, oldest first.
 	queue []queued
@@ -543,7 +550,50 @@ func (s *Service) write(ctx context.Context, batch []queued) error {
 		return fmt.Errorf("committing metrics: %w", err)
 	}
 
+	s.noteLate(oldestAt(batch))
+
 	return nil
+}
+
+// oldestAt returns the time of the oldest sample in batch.
+func oldestAt(batch []queued) time.Time {
+	var oldest time.Time
+
+	for _, item := range batch {
+		if at := item.sample.At.UTC(); oldest.IsZero() || at.Before(oldest) {
+			oldest = at
+		}
+	}
+
+	return oldest
+}
+
+// noteLate remembers a sample that was written too late for the usual
+// rollup window: one older than any sample an agent may still send. The
+// margin up to minuteRollupWindow covers the minute until the next rollup.
+func (s *Service) noteLate(at time.Time) {
+	if at.IsZero() || !at.Before(s.now().Add(-maxSampleAge)) {
+		return
+	}
+
+	s.lateMu.Lock()
+	defer s.lateMu.Unlock()
+
+	if s.lateFrom.IsZero() || at.Before(s.lateFrom) {
+		s.lateFrom = at
+	}
+}
+
+// takeLate returns lateFrom and forgets it. A rollup that fails gives it
+// back with noteLate.
+func (s *Service) takeLate() time.Time {
+	s.lateMu.Lock()
+	defer s.lateMu.Unlock()
+
+	late := s.lateFrom
+	s.lateFrom = time.Time{}
+
+	return late
 }
 
 // toInt64 converts a count the protocol already capped at the largest
@@ -553,14 +603,32 @@ func toInt64(value uint64) int64 {
 }
 
 // Rollup makes the minute and hour rollups of the recent past again, with
-// the samples that have arrived since the last time.
+// the samples that have arrived since the last time. After samples were
+// written late, it reaches back far enough to take them in too.
 func (s *Service) Rollup(ctx context.Context, now time.Time) error {
 	now = now.UTC()
+	late := s.takeLate()
+
+	err := s.rollup(ctx, now, late)
+	if err != nil {
+		s.noteLate(late)
+	}
+
+	return err
+}
+
+func (s *Service) rollup(ctx context.Context, now, late time.Time) error {
+	from := now.Add(-minuteRollupWindow)
+	if !late.IsZero() && late.Before(from) {
+		// Not further back than raw samples are kept: before that there
+		// is nothing left to make minutes from.
+		from = maxTime(late, now.Add(-s.retention.Raw))
+	}
 
 	// Up to the end of the current minute and hour: the periods still
 	// going on are shown with what they have so far.
 	minutes := store.RollupHostMinutesParams{
-		FromAt: now.Add(-minuteRollupWindow).Truncate(time.Minute),
+		FromAt: from.Truncate(time.Minute),
 		ToAt:   now.Truncate(time.Minute).Add(time.Minute),
 	}
 
@@ -579,7 +647,7 @@ func (s *Service) Rollup(ctx context.Context, now time.Time) error {
 	// The hours are made from the minutes. The hour before is made again
 	// too, for the late minutes at its end.
 	hours := store.RollupHostHoursParams{
-		FromAt: now.Truncate(time.Hour).Add(-time.Hour),
+		FromAt: minTime(now.Truncate(time.Hour).Add(-time.Hour), from.Truncate(time.Hour)),
 		ToAt:   now.Truncate(time.Hour).Add(time.Hour),
 	}
 
@@ -596,4 +664,20 @@ func (s *Service) Rollup(ctx context.Context, now time.Time) error {
 	}
 
 	return nil
+}
+
+func minTime(a, b time.Time) time.Time {
+	if a.Before(b) {
+		return a
+	}
+
+	return b
+}
+
+func maxTime(a, b time.Time) time.Time {
+	if a.After(b) {
+		return a
+	}
+
+	return b
 }
