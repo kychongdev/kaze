@@ -308,13 +308,17 @@ function LogStream({
                 <ChevronDownIcon />
               </Button>
             </div>
-            <p
-              className="text-sm text-muted-foreground tabular-nums"
-              aria-live="polite"
-            >
-              {matchKeys.length === 0
-                ? `No matches in ${lines.length} ${lines.length === 1 ? "line" : "lines"}`
-                : `${currentIndex === -1 ? "–" : currentIndex + 1} of ${matchKeys.length} ${matchKeys.length === 1 ? "match" : "matches"}, in ${lines.length} ${lines.length === 1 ? "line" : "lines"}`}
+            <p className="text-sm text-muted-foreground tabular-nums">
+              {/* Only the matches are announced. The number of lines grows
+                  with every line of a live log, and would be read out each
+                  time. */}
+              <span aria-live="polite">
+                {matchKeys.length === 0
+                  ? "No matches"
+                  : `${currentIndex === -1 ? "–" : currentIndex + 1} of ${matchKeys.length} ${matchKeys.length === 1 ? "match" : "matches"}`}
+              </span>
+              {matchKeys.length === 0 ? " in " : ", in "}
+              {`${lines.length} ${lines.length === 1 ? "line" : "lines"}`}
             </p>
             <Field orientation="horizontal" className="w-auto">
               <Checkbox
