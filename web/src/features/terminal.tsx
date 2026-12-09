@@ -233,13 +233,16 @@ function TabRow({
           shellId: terminal.id,
           expiresAt: terminal.expires_at,
         }))
-      : [{ id: 1, number: 1, attempt: 0, idleMinutes: DEFAULT_IDLE_MINUTES }]
+      : // None opens by itself: the idle limit is picked first.
+        []
   )
   // Typed as text, so a half-typed number stays as it is.
   const [minutes, setMinutes] = useState(String(DEFAULT_IDLE_MINUTES))
   const pickedMinutes = parseMinutes(minutes)
   const [activeId, setActiveId] = useState(1)
   const [states, setStates] = useState<Record<number, TabState>>({})
+  // Whether a tab was closed here, for what the empty page says.
+  const [hasClosed, setHasClosed] = useState(false)
   const tabButtons = useRef(new Map<number, HTMLButtonElement>())
   // Tabs closed by the user: their shells end. Any other unmount, such as
   // leaving the page, only lets go of a kept shell.
@@ -269,6 +272,7 @@ function TabRow({
 
     closed.current.add(id)
     setTabs(rest)
+    setHasClosed(true)
 
     if (id === activeId && rest.length > 0) {
       // The neighbour to the right, or to the left at the end of the row.
@@ -334,7 +338,11 @@ function TabRow({
         <EmptyHeader>
           <EmptyTitle>No terminal open</EmptyTitle>
           <EmptyDescription>
-            Every terminal on this page was closed, and its shell ended.
+            {hasClosed
+              ? "Every terminal on this page was closed, and its shell ended."
+              : isKept
+                ? "Pick how many minutes it may sit unused while no window is connected, then open one. It ends a day after it opens in any case."
+                : "Open one to start a shell."}
           </EmptyDescription>
         </EmptyHeader>
         <EmptyContent>

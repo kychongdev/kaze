@@ -79,7 +79,9 @@ of its `terminal_sessions` record. What the plan did not say:
   terminal may go without activity while no window is connected, 10 unless
   changed, from 1 to 1440 (`idle_minutes`). More than Kaze's own limit for
   a connected window (30 minutes) raises that one too. A terminal keeps
-  the limit it was opened with; its line under the tabs says it.
+  the limit it was opened with; its line under the tabs says it. So that
+  the limit is picked first, a page with none of your terminals opens
+  none by itself: it shows the field and "Open a terminal".
 - **Every terminal ends 24 hours after it opened**, busy or not. Kaze's
   once-a-minute check ends it and the window says why
   (`{"type":"expired"}`); the line under the tabs says when.
