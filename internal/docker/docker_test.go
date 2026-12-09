@@ -477,3 +477,63 @@ func requireKind(t *testing.T, kind ErrorKind, err error) (message string) {
 
 	return dockerErr.Message
 }
+
+func TestLineRing(t *testing.T) {
+	t.Parallel()
+
+	texts := func(ring *lineRing) []string {
+		var kept []string
+
+		for _, line := range ring.lines() {
+			kept = append(kept, line.Text)
+		}
+
+		return kept
+	}
+
+	t.Run("keeps the newest lines up to its size", func(t *testing.T) {
+		t.Parallel()
+
+		ring := newLineRing(3, 100)
+
+		for _, text := range []string{"a", "b", "c", "d", "e"} {
+			require.NoError(t, ring.add(LogLine{Text: text}))
+		}
+
+		assert.Equal(t, []string{"c", "d", "e"}, texts(ring))
+		assert.False(t, ring.isOverBytes, "dropped for their number, not their size")
+	})
+
+	t.Run("keeps no more text than it may", func(t *testing.T) {
+		t.Parallel()
+
+		ring := newLineRing(10, 10)
+
+		for _, text := range []string{"aaaa", "bbbb", "cccc", "dd"} {
+			require.NoError(t, ring.add(LogLine{Text: text}))
+		}
+
+		// "aaaa" went when "cccc" came: twelve characters are too many.
+		assert.Equal(t, []string{"bbbb", "cccc", "dd"}, texts(ring))
+		assert.True(t, ring.isOverBytes)
+		assert.Equal(t, 10, ring.bytes)
+	})
+
+	t.Run("keeps the newest line however long", func(t *testing.T) {
+		t.Parallel()
+
+		ring := newLineRing(10, 4)
+
+		require.NoError(t, ring.add(LogLine{Text: "short"}))
+		require.NoError(t, ring.add(LogLine{Text: "a line longer than the ring may keep"}))
+
+		assert.Equal(t, []string{"a line longer than the ring may keep"}, texts(ring))
+		assert.True(t, ring.isOverBytes)
+	})
+
+	t.Run("is empty before the first line", func(t *testing.T) {
+		t.Parallel()
+
+		assert.Empty(t, newLineRing(3, 100).lines())
+	})
+}

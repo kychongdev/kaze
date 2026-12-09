@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"slices"
 	"strconv"
 	"time"
 
@@ -34,6 +33,12 @@ const (
 	firstLogWindow  = time.Hour
 	logWindowGrowth = 4
 )
+
+// maxTailBytes is how much text the newest lines before a time may take up
+// in Kaze's memory for one read. A line can be maxLogLine long, so a count
+// of lines alone would let a log of very long lines hold hundreds of
+// megabytes per request.
+const maxTailBytes = 16 << 20
 
 // errLogLimit stops a read once it has seen one line more than it may send.
 var errLogLimit = errors.New("docker: log limit reached")
@@ -123,6 +128,7 @@ func (s *Service) Logs(
 		containerID: containerID,
 		hasTTY:      inspected.Container.Config != nil && inspected.Container.Config.Tty,
 		firstWindow: firstLogWindow,
+		tailBytes:   maxTailBytes,
 	}
 
 	switch {
@@ -146,6 +152,8 @@ type logReader struct {
 	hasTTY      bool
 	// firstWindow is how far back tailBefore looks first.
 	firstWindow time.Duration
+	// tailBytes is how much text tailBefore keeps in memory at most.
+	tailBytes int
 }
 
 // read hands every line params selects to emit. An error from emit is
@@ -235,6 +243,11 @@ func (r logReader) first(ctx context.Context, params LogParams, emit func(LogLin
 // tailBefore sends the newest params.Tail lines up to params.Until. It
 // looks back a while first, and further while it has found too few lines
 // and the container is older than where it looked.
+//
+// The lines wait in memory until the read is over, so they may take up
+// r.tailBytes at most: of very long lines it sends fewer than params.Tail,
+// the newest ones, and says the log was cut. The caller reads on from the
+// oldest line it got.
 func (r logReader) tailBefore(
 	ctx context.Context,
 	params LogParams,
@@ -253,7 +266,7 @@ func (r logReader) tailBefore(
 		}
 
 		// One line more than wanted, to know whether the tail cut the log.
-		kept := newLineRing(params.Tail + 1)
+		kept := newLineRing(params.Tail+1, r.tailBytes)
 
 		read := params
 		read.Since = from
@@ -264,12 +277,15 @@ func (r logReader) tailBefore(
 
 		lines := kept.lines()
 
-		isCut := len(lines) > params.Tail
-		if isCut || reachesStart || from.Equal(params.Since) {
-			if isCut {
-				lines = lines[1:]
-			}
+		hasOneMore := len(lines) > params.Tail
+		if hasOneMore {
+			lines = lines[1:]
+		}
 
+		// Lines left out for their size are older lines too, and looking
+		// further back would only find more to leave out.
+		isCut := hasOneMore || kept.isOverBytes
+		if isCut || reachesStart || from.Equal(params.Since) {
 			for _, line := range lines {
 				if err := emit(line); err != nil {
 					return LogResult{}, err
@@ -283,33 +299,59 @@ func (r logReader) tailBefore(
 	}
 }
 
-// lineRing keeps the newest lines it is given, up to its size.
+// lineRing keeps the newest lines it is given: as many as its size, and
+// no more text than maxBytes. It always keeps the newest line, however
+// long.
 type lineRing struct {
 	buffer []LogLine
-	// next is where the next line goes once the buffer is full.
-	next int
+	// first is where the oldest kept line is, and count how many are kept.
+	first, count int
+	// bytes is the length of the kept lines' text together.
+	bytes, maxBytes int
+	// isOverBytes is true once a line was dropped to stay under maxBytes.
+	// The count of lines then no longer says whether older ones exist.
+	isOverBytes bool
 }
 
-func newLineRing(size int) *lineRing {
-	return &lineRing{buffer: make([]LogLine, 0, size)}
+func newLineRing(size, maxBytes int) *lineRing {
+	return &lineRing{buffer: make([]LogLine, size), maxBytes: maxBytes}
 }
 
+// add never fails; it returns an error to be used as an emit function.
 func (r *lineRing) add(line LogLine) error {
-	if len(r.buffer) < cap(r.buffer) {
-		r.buffer = append(r.buffer, line)
-
-		return nil
+	if r.count == len(r.buffer) {
+		r.dropOldest()
 	}
 
-	r.buffer[r.next] = line
-	r.next = (r.next + 1) % len(r.buffer)
+	r.buffer[(r.first+r.count)%len(r.buffer)] = line
+	r.count++
+	r.bytes += len(line.Text)
+
+	for r.bytes > r.maxBytes && r.count > 1 {
+		r.dropOldest()
+		r.isOverBytes = true
+	}
 
 	return nil
 }
 
+func (r *lineRing) dropOldest() {
+	r.bytes -= len(r.buffer[r.first].Text)
+	// Emptied, so the text can be freed before the slot is used again.
+	r.buffer[r.first] = LogLine{}
+	r.first = (r.first + 1) % len(r.buffer)
+	r.count--
+}
+
 // lines returns the kept lines, the oldest first.
 func (r *lineRing) lines() []LogLine {
-	return append(slices.Clone(r.buffer[r.next:]), r.buffer[:r.next]...)
+	kept := make([]LogLine, 0, r.count)
+
+	for i := range r.count {
+		kept = append(kept, r.buffer[(r.first+i)%len(r.buffer)])
+	}
+
+	return kept
 }
 
 // dockerTime writes a time the way Docker's log options take it: seconds

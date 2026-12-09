@@ -511,7 +511,10 @@ func TestLogs_TailBeforeLooksFurtherBack(t *testing.T) {
 	require.NoError(t, err)
 
 	// A first window too short to hold both lines.
-	reader := logReader{docker: docker, containerID: name, firstWindow: 50 * time.Millisecond}
+	reader := logReader{
+		docker: docker, containerID: name,
+		firstWindow: 50 * time.Millisecond, tailBytes: maxTailBytes,
+	}
 
 	var texts []string
 
@@ -523,6 +526,69 @@ func TestLogs_TailBeforeLooksFurtherBack(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"early", "late"}, texts)
 	assert.False(t, result.IsCut)
+}
+
+func TestLogs_TailBeforeKeepsLittleOfLongLines(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	ctx := t.Context()
+	name := unique("long")
+
+	// Twenty lines of a thousand characters each, numbered in front.
+	f.create(ContainerSpec{
+		Name: name,
+		Command: []string{
+			"sh", "-c",
+			`i=0; while [ $i -lt 20 ]; do i=$((i+1)); printf "%02d " $i; head -c 1000 /dev/zero | tr "\\0" x; echo; done`,
+		},
+		ShouldStart: true,
+	})
+	require.Eventually(t, func() bool { return f.state(name) == "exited" }, waitFor, waitCheck)
+
+	docker, err := f.service.connector.Client(ctx, f.serverID)
+	require.NoError(t, err)
+
+	created, err := time.Parse(time.RFC3339Nano, f.inspect(name).Created)
+	require.NoError(t, err)
+
+	// Room for four of the lines, with their timestamps, and not for five.
+	reader := logReader{docker: docker, containerID: name, firstWindow: time.Hour, tailBytes: 4500}
+
+	// page reads up to fifteen lines before until and returns their
+	// numbers and the time of the oldest.
+	page := func(until time.Time) (numbers []string, oldest time.Time, isCut bool) {
+		params := LogParams{Until: until, Tail: 15, WithTimestamps: true}
+
+		result, err := reader.tailBefore(ctx, params, created, func(line LogLine) error {
+			stamp, text, _ := strings.Cut(line.Text, " ")
+
+			at, err := time.Parse(time.RFC3339Nano, stamp)
+			require.NoError(t, err)
+
+			if len(numbers) == 0 {
+				oldest = at
+			}
+
+			numbers = append(numbers, text[:2])
+
+			return nil
+		})
+		require.NoError(t, err)
+
+		return numbers, oldest, result.IsCut
+	}
+
+	// Fewer lines than asked for, the newest ones, and said to be cut.
+	numbers, oldest, isCut := page(time.Now())
+	assert.Equal(t, []string{"17", "18", "19", "20"}, numbers)
+	assert.True(t, isCut)
+
+	// The next read starts at the oldest line it got, which Docker sends
+	// again, so the pages join without a gap.
+	numbers, _, isCut = page(oldest)
+	assert.Equal(t, []string{"14", "15", "16", "17"}, numbers)
+	assert.True(t, isCut)
 }
 
 func TestLogs_Follow(t *testing.T) {
