@@ -12,16 +12,23 @@ cd "$(dirname "$0")"
 # KAZE_IMAGE in .env means "run the image CI pushed": pull it, build nothing.
 KAZE_IMAGE=$(sed -n 's/^KAZE_IMAGE=//p' .env 2>/dev/null | tail -n 1)
 
+# The checkout is updated in both cases: compose.yaml and the Caddyfile
+# come from it, whichever way the image is made. Only a copy of this folder
+# that is not a git checkout, running a pulled image, is left as it is.
+if [ "${1:-}" != "--no-pull" ]; then
+	if [ -z "$KAZE_IMAGE" ] || git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+		git pull --ff-only
+	else
+		echo "Not a git checkout: compose.yaml and the Caddyfile stay as they are."
+	fi
+fi
+
 if [ -n "$KAZE_IMAGE" ]; then
 	echo "Pulling $KAZE_IMAGE"
 	docker compose pull kaze
 	docker compose up -d --no-build
 	echo "Kaze is running $KAZE_IMAGE. Upgrade agents from each server's page."
 	exit 0
-fi
-
-if [ "${1:-}" != "--no-pull" ]; then
-	git pull --ff-only
 fi
 
 KAZE_VERSION=$(git describe --tags --always --dirty)

@@ -149,8 +149,9 @@ echo 'KAZE_IMAGE=registry.digitalocean.com/<registry>/kaze:latest' >> .env
 ./update.sh
 ```
 
-`./update.sh` then pulls the newest image and restarts Kaze. Pin a version
-tag instead of `:latest` to stay on one build.
+`./update.sh` then updates this checkout (for `compose.yaml` and the
+Caddyfile), pulls the newest image and restarts Kaze. Pin a version tag
+instead of `:latest` to stay on one build.
 
 ## Upgrading agents
 
