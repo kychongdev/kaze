@@ -489,8 +489,24 @@ func TestAgent_Outdated(t *testing.T) {
 	logs, _ := startAgent(t, kaze, fakeDaemon(t, ""))
 
 	require.Eventually(t, func() bool { return kaze.attempts.Load() >= 2 }, waitFor, 5*time.Millisecond)
-	assert.Contains(t, logs.String(), "upgrade the agent")
+	assert.Contains(t, logs.String(), "too old for kaze")
 	assert.Contains(t, logs.String(), "kaze protocol 9")
+}
+
+func TestAgent_NewerThanKaze(t *testing.T) {
+	t.Parallel()
+
+	kaze := newFakeKaze(t)
+	kaze.answerWith(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set(tunnel.HeaderProtocol, "0")
+		w.WriteHeader(http.StatusUpgradeRequired)
+	})
+
+	logs, _ := startAgent(t, kaze, fakeDaemon(t, ""))
+
+	require.Eventually(t, func() bool { return kaze.attempts.Load() >= 2 }, waitFor, 5*time.Millisecond)
+	assert.Contains(t, logs.String(), "newer than kaze; upgrade kaze")
+	assert.Contains(t, logs.String(), "kaze protocol 0")
 }
 
 func TestAgent_StopsWhenCancelled(t *testing.T) {

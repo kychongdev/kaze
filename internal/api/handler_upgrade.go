@@ -37,7 +37,7 @@ func (s *Server) UpgradeAgent(
 
 	if s.hub.Status(server.ID) == hub.StatusOutdated {
 		return nil, newProblem(http.StatusConflict,
-			"This agent speaks an older protocol, so it cannot connect to this Kaze and cannot be upgraded from here. "+
+			"This agent speaks a protocol this Kaze does not, so it cannot connect and cannot be upgraded from here. "+
 				"Replace its binary by hand and restart it.")
 	}
 

@@ -162,22 +162,10 @@ func (s *Server) ConnectAgent(
 		return nil, err
 	}
 
-	if valueOr(request.Params.XKazeProtocol, 0) != tunnel.ProtocolVersion {
-		s.hub.MarkOutdated(server.ID)
-		s.logger.WarnContext(ctx, "agent turned away: it speaks another protocol version",
-			slog.String("server_id", server.ID.String()),
-			slog.Int("agent_protocol", valueOr(request.Params.XKazeProtocol, 0)),
-			slog.Int("protocol", tunnel.ProtocolVersion),
-		)
+	protocol := valueOr(request.Params.XKazeProtocol, 0)
 
-		return agentResponse{serve: func(w http.ResponseWriter) error {
-			// The header tells the agent which version it would need.
-			w.Header().Set(tunnel.HeaderProtocol, strconv.Itoa(tunnel.ProtocolVersion))
-			s.writeProblem(w, httpRequest, http.StatusUpgradeRequired,
-				"This agent is not compatible with this version of Kaze. Upgrade the agent.")
-
-			return nil
-		}}, nil
+	if !tunnel.SupportsProtocol(protocol) {
+		return s.refuseAgentProtocol(ctx, server, protocol), nil
 	}
 
 	agentVersion := valueOr(request.Params.XKazeAgentVersion, "")
@@ -192,10 +180,46 @@ func (s *Server) ConnectAgent(
 
 		defer s.agentConns.Done()
 
-		s.serveAgent(ctx, w, httpRequest, server, agentVersion)
+		s.serveAgent(ctx, w, httpRequest, server, agentConn{version: agentVersion, protocol: protocol})
 
 		return nil
 	}}, nil
+}
+
+// refuseAgentProtocol turns away an agent that speaks a protocol version
+// Kaze does not: one older than tunnel.MinProtocolVersion, or one newer
+// than this Kaze.
+func (s *Server) refuseAgentProtocol(ctx context.Context, server fleet.Server, protocol int) agentResponse {
+	s.hub.MarkOutdated(server.ID)
+	s.logger.WarnContext(ctx, "agent turned away: kaze does not speak its protocol version",
+		slog.String("server_id", server.ID.String()),
+		slog.Int("agent_protocol", protocol),
+		slog.Int("min_protocol", tunnel.MinProtocolVersion),
+		slog.Int("protocol", tunnel.ProtocolVersion),
+	)
+
+	detail := "This agent is too old for this version of Kaze. Replace the agent's binary with Kaze's."
+	if protocol > tunnel.ProtocolVersion {
+		detail = "This agent is newer than this version of Kaze. Upgrade Kaze, or replace the agent's binary with Kaze's."
+	}
+
+	httpRequest := stateFrom(ctx).request
+
+	return agentResponse{serve: func(w http.ResponseWriter) error {
+		// The header tells the agent which version Kaze speaks.
+		w.Header().Set(tunnel.HeaderProtocol, strconv.Itoa(tunnel.ProtocolVersion))
+		s.writeProblem(w, httpRequest, http.StatusUpgradeRequired, detail)
+
+		return nil
+	}}
+}
+
+// agentConn is what an agent says about itself when it connects.
+type agentConn struct {
+	// version is the version of the agent binary.
+	version string
+	// protocol is the tunnel.ProtocolVersion it speaks.
+	protocol int
 }
 
 // serveAgent runs the tunnel of one agent until it ends.
@@ -204,7 +228,7 @@ func (s *Server) serveAgent(
 	w http.ResponseWriter,
 	r *http.Request,
 	server fleet.Server,
-	agentVersion string,
+	agent agentConn,
 ) {
 	// The tunnel stays open for days. The server's read and write timeouts
 	// are meant for short requests, so they are cleared first.
@@ -226,16 +250,17 @@ func (s *Server) serveAgent(
 	attributes := []any{
 		slog.String("server_id", server.ID.String()),
 		slog.String("server", server.Name),
-		slog.String("agent_version", agentVersion),
+		slog.String("agent_version", agent.version),
+		slog.Int("agent_protocol", agent.protocol),
 	}
 
-	if err := s.fleet.RecordAgentConnected(ctx, server.ID, agentVersion); err != nil {
+	if err := s.fleet.RecordAgentConnected(ctx, server.ID, agent.version); err != nil {
 		s.logger.ErrorContext(ctx, "recording agent connection", append(attributes, "error", err)...)
 	}
 
 	s.logger.InfoContext(ctx, "agent connected", attributes...)
 
-	err = s.hub.Serve(ctx, server.ID, websocket.NetConn(ctx, conn, websocket.MessageBinary), func(ctx context.Context) {
+	err = s.hub.Serve(ctx, server.ID, agent.protocol, websocket.NetConn(ctx, conn, websocket.MessageBinary), func(ctx context.Context) {
 		s.recordAgentFacts(ctx, server)
 	})
 

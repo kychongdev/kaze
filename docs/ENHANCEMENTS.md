@@ -1,7 +1,7 @@
 # Kaze: dashboard enhancements
 
-Status: agreed, 2026-12-09. Items 1, 3, 4, 5, 6, 7 and 8 and step A of item 2
-are built; the others are not yet. These are smaller changes than the phases in [PLAN-2.md](PLAN-2.md);
+Status: agreed, 2026-12-09. Items 1, 3, 4, 5, 6, 7, 8 and 9 and step A of
+item 2 are built; step B of item 2 is not yet. These are smaller changes than the phases in [PLAN-2.md](PLAN-2.md);
 each item can be built and shipped on its own. Each says what is there today and what was decided. The
 rules of [PLAN.md](PLAN.md) hold: every new operation declares its access and
 audit, schema changes go in a new migration and need a human review, a
@@ -294,6 +294,18 @@ has focus, jumps to it.
   or pick a range first. Docker cannot search a log for Kaze.
 
 ## 9. Agents of older versions keep working
+
+**Status: built** (2026-12-09). The range is `tunnel.MinProtocolVersion` to
+`tunnel.ProtocolVersion`, both 1 for now, and `hub.Protocol` gives the
+version of a connected agent. No feature checks it yet: step B of item 2 is
+the first. A test pins the bytes of an upgrade stream, so a change that an
+older agent could not follow fails. Two things the plan did not say:
+
+- An agent **newer** than Kaze is turned away too. Kaze and the agent both
+  say which is older, so the log says whether to upgrade Kaze or replace
+  the agent.
+- The dashboard already offers "Upgrade agent" whenever the agent's version
+  differs from Kaze's, so it needed no change.
 
 **Not needed before the first release:** no agent is in the field yet, so
 the protocol can still change freely. It must be in place before the first

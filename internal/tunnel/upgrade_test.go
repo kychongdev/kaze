@@ -70,3 +70,41 @@ func TestUpgradeResult_RoundTrip(t *testing.T) {
 	_, err = ReadUpgradeResult(strings.NewReader("not json\n"))
 	require.Error(t, err)
 }
+
+// TestUpgradeStream_WireFormatStays pins what an upgrade sends and expects
+// on the wire. Every agent that can connect must be upgradable, the oldest
+// one Kaze still speaks included, so none of this may change in a way such
+// an agent cannot read. A new field is fine; a renamed or retyped one is not.
+func TestUpgradeStream_WireFormatStays(t *testing.T) {
+	t.Parallel()
+
+	sum := strings.Repeat("ab", 32)
+	header := UpgradeHeader{Version: "1.2.3", Binaries: map[string]UpgradeBinary{"linux/amd64": {SHA256: sum, Size: 10}}}
+	body := `{"version":"1.2.3","binaries":{"linux/amd64":{"sha256":"` + sum + `","size":10}}}`
+
+	var preamble bytes.Buffer
+
+	require.NoError(t, writePreamble(&preamble, StreamUpgrade, header))
+
+	require.Len(t, body, 134)
+
+	want := append([]byte{6, 0, 0, 0, 134}, body...)
+	assert.Equal(t, want, preamble.Bytes(), "type 6, four bytes of length, the header as JSON")
+
+	// The agent's answer: one line of JSON, with an empty object for success.
+	var result bytes.Buffer
+
+	require.NoError(t, WriteUpgradeResult(&result, UpgradeResult{}))
+	require.NoError(t, WriteUpgradeResult(&result, UpgradeResult{Error: "no space left"}))
+	assert.Equal(t, "{}\n{\"error\":\"no space left\"}\n", result.String())
+}
+
+func TestSupportsProtocol(t *testing.T) {
+	t.Parallel()
+
+	assert.True(t, SupportsProtocol(ProtocolVersion))
+	assert.True(t, SupportsProtocol(MinProtocolVersion))
+	assert.False(t, SupportsProtocol(MinProtocolVersion-1), "older than Kaze still speaks")
+	assert.False(t, SupportsProtocol(ProtocolVersion+1), "newer than this Kaze")
+	assert.False(t, SupportsProtocol(0), "an agent that sent no version")
+}

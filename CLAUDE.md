@@ -21,6 +21,9 @@ Before any Go coding, review, debugging, troubleshooting, or setup task, load th
 - `internal/tunnel` (streams over one connection), `internal/hub` (connected agents, server side),
   `internal/agent` (the agent itself). A change to how a stream starts or what a stream type
   carries needs a new `tunnel.ProtocolVersion`: agents in the field speak the old one.
+  Kaze keeps speaking versions down to `tunnel.MinProtocolVersion`, so new behaviour
+  checks `hub.Protocol` first and keeps the old one for older agents. How a stream
+  starts and the upgrade stream never change in a way an older agent cannot follow.
 - `internal/api/` — HTTP layer. `api/openapi.yaml` is the source of truth: every
   operation must declare `x-kaze-access` and `x-kaze-audit`.
 - `internal/store/` — sqlc queries (`queries/*.sql`) and migrations (`migration/*.sql`).

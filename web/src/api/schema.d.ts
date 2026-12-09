@@ -573,8 +573,10 @@ export interface paths {
          *     yamux streams in binary messages, each stream starting with one byte for
          *     its type and a length-prefixed JSON header.
          *
-         *     An agent whose `X-Kaze-Protocol` differs from the server's is answered
-         *     426, with the server's version in the `X-Kaze-Protocol` response header.
+         *     The server speaks every protocol version from its lowest supported one
+         *     up to its own. An agent whose `X-Kaze-Protocol` is outside that range is
+         *     answered 426, with the server's own version in the `X-Kaze-Protocol`
+         *     response header.
          *     A server has one tunnel: a new connection replaces the old one.
          */
         get: operations["connectAgent"];

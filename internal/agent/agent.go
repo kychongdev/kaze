@@ -40,7 +40,9 @@ const (
 var (
 	errCredentialRefused = errors.New("agent: kaze does not accept this agent's credential; " +
 		"enroll the server again with `kaze agent enroll --force`")
-	errOutdated = errors.New("agent: this agent is not compatible with kaze; upgrade the agent")
+	errOutdated     = errors.New("agent: this agent is too old for kaze; replace its binary with kaze's")
+	errKazeOutdated = errors.New("agent: this agent is newer than kaze; upgrade kaze, " +
+		"or replace the agent's binary with kaze's")
 )
 
 // Agent keeps this server connected to Kaze. Create one with New.
@@ -242,7 +244,7 @@ func (a *Agent) run(ctx context.Context) error {
 		wait := a.backoff(failures)
 		failures++
 
-		isFinal := errors.Is(err, errCredentialRefused) || errors.Is(err, errOutdated)
+		isFinal := errors.Is(err, errCredentialRefused) || errors.Is(err, errOutdated) || errors.Is(err, errKazeOutdated)
 		if isFinal {
 			wait = a.maxBackoff
 		}
@@ -343,8 +345,14 @@ func (a *Agent) dial(ctx context.Context) (*websocket.Conn, error) {
 	case response.StatusCode == http.StatusUnauthorized:
 		return nil, errCredentialRefused
 	case response.StatusCode == http.StatusUpgradeRequired && response.Header.Get(tunnel.HeaderProtocol) != "":
-		return nil, fmt.Errorf("%w (agent protocol %d, kaze protocol %s)",
-			errOutdated, tunnel.ProtocolVersion, response.Header.Get(tunnel.HeaderProtocol))
+		kazeProtocol := response.Header.Get(tunnel.HeaderProtocol)
+
+		reason := errOutdated
+		if version, err := strconv.Atoi(kazeProtocol); err == nil && version < tunnel.ProtocolVersion {
+			reason = errKazeOutdated
+		}
+
+		return nil, fmt.Errorf("%w (agent protocol %d, kaze protocol %s)", reason, tunnel.ProtocolVersion, kazeProtocol)
 	default:
 		// The answer may come from a proxy in between, so only its status
 		// is worth repeating.

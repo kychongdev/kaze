@@ -309,11 +309,19 @@ func TestAgent_OutdatedProtocol(t *testing.T) {
 	_, admin := h.superadmin()
 	old := h.enrollServer("old")
 
-	// An agent that speaks another protocol version is turned away, and
-	// told which version it would need.
-	_, status, header := h.dialAgent(old.Credential, tunnel.ProtocolVersion+1)
-	require.Equal(t, http.StatusUpgradeRequired, status)
-	assert.Equal(t, strconv.Itoa(tunnel.ProtocolVersion), header.Get(tunnel.HeaderProtocol))
+	// An agent that speaks a version Kaze does not, older or newer, is
+	// turned away and told which version Kaze speaks. Version 0 does not
+	// exist: the spec refuses it like any other bad header.
+	refused := []int{tunnel.ProtocolVersion + 1}
+	if tunnel.MinProtocolVersion > 1 {
+		refused = append(refused, tunnel.MinProtocolVersion-1)
+	}
+
+	for _, protocol := range refused {
+		_, status, header := h.dialAgent(old.Credential, protocol)
+		require.Equal(t, http.StatusUpgradeRequired, status, "protocol %d", protocol)
+		assert.Equal(t, strconv.Itoa(tunnel.ProtocolVersion), header.Get(tunnel.HeaderProtocol))
+	}
 
 	// The dashboard can say why the server is not online.
 	server, isListed := h.serverByName(admin, "old")
@@ -327,6 +335,11 @@ func TestAgent_OutdatedProtocol(t *testing.T) {
 
 	server, _ = h.serverByName(admin, "old")
 	assert.Equal(t, openapi.ServerStatusOnline, server.Status)
+
+	// The hub knows which version it speaks.
+	protocol, isConnected := h.hub.Protocol(old.ServerID)
+	assert.True(t, isConnected)
+	assert.Equal(t, tunnel.ProtocolVersion, protocol)
 }
 
 func TestAgent_ReconnectAndReplace(t *testing.T) {

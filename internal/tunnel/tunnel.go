@@ -22,9 +22,31 @@ import (
 )
 
 // ProtocolVersion is the version of everything in this package: the stream
-// types, how a stream starts and what flows inside each type. An agent and a
-// server only talk when both speak the same version.
+// types, how a stream starts and what flows inside each type. An agent
+// speaks exactly its own version.
+//
+// Kaze speaks every version from MinProtocolVersion up to ProtocolVersion,
+// so an agent of an older release still connects and can be upgraded from
+// the dashboard. A feature that needs a newer version checks the version
+// of the agent first (hub.Hub.Protocol) and keeps the old behaviour with an
+// older one.
+//
+// Raise it when a stream type starts to carry something an older agent
+// cannot read, or Kaze cannot read from one. Two things never change in a
+// way an older agent cannot follow, because upgrading an agent depends on
+// them: how a stream starts, and the upgrade stream.
 const ProtocolVersion = 1
+
+// MinProtocolVersion is the oldest version Kaze still speaks. Raising it
+// turns the agents below it away, and they must be replaced by hand; it is
+// done on purpose, in a release whose notes say so.
+const MinProtocolVersion = 1
+
+// SupportsProtocol reports whether Kaze speaks the given version of an
+// agent.
+func SupportsProtocol(version int) bool {
+	return version >= MinProtocolVersion && version <= ProtocolVersion
+}
 
 // Request headers an agent sends when it connects.
 const (

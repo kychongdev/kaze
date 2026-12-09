@@ -38,8 +38,8 @@ const (
 	StatusOnline
 	// StatusOffline means no agent is connected.
 	StatusOffline
-	// StatusOutdated means the agent tried to connect but speaks another
-	// protocol version, so it must be upgraded first.
+	// StatusOutdated means the agent tried to connect but speaks a
+	// protocol version Kaze does not, so it must be replaced first.
 	StatusOutdated
 )
 
@@ -73,6 +73,8 @@ type Hub struct {
 type session struct {
 	tunnel *tunnel.Session
 	docker *client.Client
+	// protocol is the tunnel.ProtocolVersion the agent speaks.
+	protocol int
 	// hasMetrics is true while a metrics stream of this agent is served.
 	hasMetrics atomic.Bool
 }
@@ -133,10 +135,19 @@ func New(logger *slog.Logger, opts ...Option) *Hub {
 // agent that reconnects after a network break is never locked out by its
 // own dead connection.
 //
+// protocol is the tunnel.ProtocolVersion the agent speaks; Protocol
+// reports it while the session lasts.
+//
 // onReady, if not nil, is called once the server can be reached. Its
 // context ends with the session, and Serve waits for it before returning.
-func (h *Hub) Serve(ctx context.Context, serverID uuid.UUID, conn io.ReadWriteCloser, onReady func(ctx context.Context)) error {
-	current, err := h.attach(serverID, conn)
+func (h *Hub) Serve(
+	ctx context.Context,
+	serverID uuid.UUID,
+	protocol int,
+	conn io.ReadWriteCloser,
+	onReady func(ctx context.Context),
+) error {
+	current, err := h.attach(serverID, protocol, conn)
 	if err != nil {
 		return err
 	}
@@ -198,7 +209,7 @@ func (h *Hub) serveAgentStream(ctx context.Context, serverID uuid.UUID, current 
 
 // attach registers a new session for the server and ends the one it
 // replaces.
-func (h *Hub) attach(serverID uuid.UUID, conn io.ReadWriteCloser) (*session, error) {
+func (h *Hub) attach(serverID uuid.UUID, protocol int, conn io.ReadWriteCloser) (*session, error) {
 	tunnelSession, err := tunnel.NewServer(conn, h.logger)
 	if err != nil {
 		_ = conn.Close()
@@ -213,7 +224,7 @@ func (h *Hub) attach(serverID uuid.UUID, conn io.ReadWriteCloser) (*session, err
 		return nil, err
 	}
 
-	current := &session{tunnel: tunnelSession, docker: dockerClient}
+	current := &session{tunnel: tunnelSession, docker: dockerClient, protocol: protocol}
 
 	h.mu.Lock()
 
@@ -360,8 +371,24 @@ func (h *Hub) Status(serverID uuid.UUID) Status {
 	}
 }
 
+// Protocol returns the tunnel.ProtocolVersion the server's agent speaks, so
+// a feature that needs a newer one can keep the old behaviour with an older
+// agent. isConnected is false when no agent of the server is connected,
+// the development server's included.
+func (h *Hub) Protocol(serverID uuid.UUID) (version int, isConnected bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	current := h.sessions[serverID]
+	if current == nil {
+		return 0, false
+	}
+
+	return current.protocol, true
+}
+
 // MarkOutdated records that the server's agent was turned away because it
-// speaks another protocol version.
+// speaks a protocol version Kaze does not.
 func (h *Hub) MarkOutdated(serverID uuid.UUID) {
 	h.mu.Lock()
 	defer h.mu.Unlock()

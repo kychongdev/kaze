@@ -83,13 +83,29 @@ type fakeAgent struct {
 	done chan struct{}
 }
 
-// connect starts a fake agent and serves its tunnel through the hub. It
-// returns the agent and a function that waits for hub.Serve to return.
+// connect starts a fake agent of the current protocol version and serves
+// its tunnel through the hub. It returns the agent and a function that
+// waits for hub.Serve to return.
 func connect(
 	ctx context.Context,
 	t *testing.T,
 	agents *Hub,
 	serverID uuid.UUID,
+	onReady func(context.Context),
+) (*fakeAgent, func() error) {
+	t.Helper()
+
+	return connectSpeaking(ctx, t, agents, serverID, tunnel.ProtocolVersion, onReady)
+}
+
+// connectSpeaking is connect for an agent that speaks the given protocol
+// version.
+func connectSpeaking(
+	ctx context.Context,
+	t *testing.T,
+	agents *Hub,
+	serverID uuid.UUID,
+	protocol int,
 	onReady func(context.Context),
 ) (*fakeAgent, func() error) {
 	t.Helper()
@@ -153,7 +169,7 @@ func connect(
 
 	served := make(chan error, 1)
 
-	go func() { served <- agents.Serve(ctx, serverID, kazeSide, onReady) }()
+	go func() { served <- agents.Serve(ctx, serverID, protocol, kazeSide, onReady) }()
 
 	wait := func() error {
 		t.Helper()
@@ -389,6 +405,40 @@ func TestHub_Outdated(t *testing.T) {
 	assert.Equal(t, StatusOffline, agents.Status(serverID), "a removed server is forgotten")
 }
 
+func TestHub_Protocol(t *testing.T) {
+	t.Parallel()
+
+	agents := newHub(t)
+	serverID := uuid.New()
+
+	_, isConnected := agents.Protocol(serverID)
+	assert.False(t, isConnected)
+
+	// The hub keeps the version each agent speaks, while it is connected.
+	const older = 7
+
+	agent, wait := connectSpeaking(t.Context(), t, agents, serverID, older, nil)
+	awaitStatus(t, agents, serverID, StatusOnline)
+
+	version, isConnected := agents.Protocol(serverID)
+	assert.True(t, isConnected)
+	assert.Equal(t, older, version)
+
+	// A new connection of the same server brings its own version.
+	_, waitNewer := connect(t.Context(), t, agents, serverID, nil)
+	require.Error(t, wait(), "the older session was replaced")
+
+	version, _ = agents.Protocol(serverID)
+	assert.Equal(t, tunnel.ProtocolVersion, version)
+
+	require.NoError(t, agent.session.Close())
+	agents.Disconnect(serverID)
+	require.Error(t, waitNewer())
+
+	_, isConnected = agents.Protocol(serverID)
+	assert.False(t, isConnected)
+}
+
 // localConnector is a docker.Connector that counts how often it is asked.
 type localConnector struct {
 	calls atomic.Int64
@@ -514,7 +564,7 @@ func TestHub_Close(t *testing.T) {
 		gone <- err
 	}()
 
-	err := agents.Serve(t.Context(), first, kazeSide, nil)
+	err := agents.Serve(t.Context(), first, tunnel.ProtocolVersion, kazeSide, nil)
 	require.ErrorIs(t, err, ErrShutdown)
 
 	select {
@@ -652,7 +702,9 @@ func TestHub_DockerCallFailsCleanlyWhenTheAgentRefuses(t *testing.T) {
 		})
 	}()
 
-	go func() { _ = agents.Serve(context.WithoutCancel(t.Context()), serverID, kazeSide, nil) }()
+	go func() {
+		_ = agents.Serve(context.WithoutCancel(t.Context()), serverID, tunnel.ProtocolVersion, kazeSide, nil)
+	}()
 
 	awaitStatus(t, agents, serverID, StatusOnline)
 
