@@ -83,6 +83,10 @@ networks:
       config:
         # Small and fixed, so Caddy's address can be named above.
         - subnet: 172.31.255.0/28
+          # Docker hands out .8 to .15 to the other containers. Without
+          # this, Postgres starts first and takes .2, Caddy's address, and
+          # Caddy fails with "Address already in use".
+          ip_range: 172.31.255.8/29
 
 volumes:
   postgres:
