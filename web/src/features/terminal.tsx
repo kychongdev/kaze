@@ -24,6 +24,7 @@ import {
 } from "@/api/client"
 import { serverQuery, terminalsQuery } from "@/api/queries"
 import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
 import {
   Empty,
   EmptyContent,
@@ -32,6 +33,7 @@ import {
   EmptyTitle,
 } from "@/components/ui/empty"
 import { Spinner } from "@/components/ui/spinner"
+import { dateTime } from "@/lib/format"
 import { useMountEffect } from "@/lib/use-mount-effect"
 import { cn } from "@/lib/utils"
 
@@ -41,6 +43,15 @@ import { cn } from "@/lib/utils"
  * terminals, it is how many one page may have open.
  */
 export const MAX_TABS = 5
+
+/**
+ * How many minutes a new terminal may go without typing or output while no
+ * window is connected to it, unless its owner picks another number.
+ */
+const DEFAULT_IDLE_MINUTES = 10
+
+/** The most minutes that can be picked: a day. */
+const MAX_IDLE_MINUTES = 1440
 
 type Status =
   | { kind: "connecting" }
@@ -142,6 +153,10 @@ type Tab = {
   attempt: number
   /** The shell the server keeps for this tab, once it said which. */
   shellId?: string
+  /** The idle limit picked when the tab opened its shell, if it did. */
+  idleMinutes?: number
+  /** When the server ends the kept shell however busy it is. */
+  expiresAt?: string
 }
 
 function TerminalTabs({
@@ -216,9 +231,13 @@ function TabRow({
           number: index + 1,
           attempt: 0,
           shellId: terminal.id,
+          expiresAt: terminal.expires_at,
         }))
-      : [{ id: 1, number: 1, attempt: 0 }]
+      : [{ id: 1, number: 1, attempt: 0, idleMinutes: DEFAULT_IDLE_MINUTES }]
   )
+  // Typed as text, so a half-typed number stays as it is.
+  const [minutes, setMinutes] = useState(String(DEFAULT_IDLE_MINUTES))
+  const pickedMinutes = parseMinutes(minutes)
   const [activeId, setActiveId] = useState(1)
   const [states, setStates] = useState<Record<number, TabState>>({})
   const tabButtons = useRef(new Map<number, HTMLButtonElement>())
@@ -234,9 +253,13 @@ function TabRow({
       number++
     }
 
+    if (pickedMinutes === undefined) {
+      return
+    }
+
     const id = nextId.current++
 
-    setTabs([...tabs, { id, number, attempt: 0 }])
+    setTabs([...tabs, { id, number, attempt: 0, idleMinutes: pickedMinutes }])
     setActiveId(id)
   }
 
@@ -262,15 +285,24 @@ function TabRow({
               ...tab,
               attempt: tab.attempt + 1,
               shellId: isReconnect ? tab.shellId : undefined,
+              expiresAt: isReconnect ? tab.expiresAt : undefined,
             }
           : tab
       )
     )
   }
 
-  function onOpened(id: number, shellId: string | undefined) {
+  function onOpened(
+    id: number,
+    shellId: string | undefined,
+    expiresAt: string | undefined
+  ) {
     setTabs((current) =>
-      current.map((tab) => (tab.id === id ? { ...tab, shellId } : tab))
+      current.map((tab) =>
+        tab.id === id
+          ? { ...tab, shellId, expiresAt: expiresAt ?? tab.expiresAt }
+          : tab
+      )
     )
   }
 
@@ -306,10 +338,19 @@ function TabRow({
           </EmptyDescription>
         </EmptyHeader>
         <EmptyContent>
-          <Button onClick={open} disabled={elsewhere >= MAX_TABS}>
-            <TerminalIcon data-icon="inline-start" />
-            Open a terminal
-          </Button>
+          <div className="flex flex-wrap items-end justify-center gap-4">
+            {isKept ? (
+              <IdleMinutesField value={minutes} onChange={setMinutes} />
+            ) : null}
+            <Button
+              onClick={open}
+              disabled={elsewhere >= MAX_TABS || pickedMinutes === undefined}
+            >
+              <TerminalIcon data-icon="inline-start" />
+              Open a terminal
+            </Button>
+          </div>
+          {isKept && pickedMinutes === undefined ? <MinutesError /> : null}
           {elsewhere >= MAX_TABS ? (
             <Elsewhere serverId={target.serverId} count={elsewhere} />
           ) : null}
@@ -397,13 +438,22 @@ function TabRow({
             className="mb-1 shrink-0"
             aria-label="Open another terminal"
             title={isFull ? fullTitle : "Open another terminal"}
-            disabled={isFull}
+            disabled={isFull || pickedMinutes === undefined}
             onClick={open}
           >
             <PlusIcon />
           </Button>
+          {isKept ? (
+            <IdleMinutesField
+              className="mb-1 ml-auto"
+              value={minutes}
+              onChange={setMinutes}
+            />
+          ) : null}
         </div>
       </div>
+
+      {isKept && pickedMinutes === undefined ? <MinutesError /> : null}
 
       {isFull && elsewhere > 0 ? (
         <Elsewhere serverId={target.serverId} count={elsewhere} />
@@ -421,9 +471,13 @@ function TabRow({
             key={tab.attempt}
             target={target}
             shellId={tab.shellId}
+            idleMinutes={isKept ? tab.idleMinutes : undefined}
+            expiresAt={tab.expiresAt}
             isShown={tab.id === activeId}
             isClosed={() => closed.current.has(tab.id)}
-            onOpened={(shellId) => onOpened(tab.id, shellId)}
+            onOpened={(shellId, expiresAt) =>
+              onOpened(tab.id, shellId, expiresAt)
+            }
             onStateChange={(state) =>
               setStates((current) => ({ ...current, [tab.id]: state }))
             }
@@ -433,6 +487,74 @@ function TabRow({
         </div>
       ))}
     </div>
+  )
+}
+
+/** A whole number of minutes from 1 to a day, or undefined. */
+function parseMinutes(text: string): number | undefined {
+  if (!/^\d+$/.test(text.trim())) {
+    return undefined
+  }
+
+  const minutes = Number(text)
+
+  return minutes >= 1 && minutes <= MAX_IDLE_MINUTES ? minutes : undefined
+}
+
+/**
+ * The idle limit of the terminals opened next on the page. A terminal that
+ * is open keeps the one it was opened with.
+ */
+function IdleMinutesField({
+  value,
+  onChange,
+  className,
+}: {
+  value: string
+  onChange: (value: string) => void
+  className?: string
+}) {
+  const isValid = parseMinutes(value) !== undefined
+
+  return (
+    <label
+      className={cn(
+        "flex shrink-0 items-center gap-2 text-sm whitespace-nowrap text-muted-foreground",
+        className
+      )}
+      title="How long a new terminal may go without typing or output while no window is connected to it."
+    >
+      Idle limit
+      <Input
+        type="number"
+        inputMode="numeric"
+        min={1}
+        max={MAX_IDLE_MINUTES}
+        step={1}
+        value={value}
+        aria-label="Idle limit of a new terminal, in minutes"
+        aria-describedby="terminal-idle-hint"
+        aria-invalid={!isValid || undefined}
+        onChange={(event) => onChange(event.target.value)}
+        className="h-8 w-16 text-right text-foreground max-sm:h-11"
+      />
+      min
+      <span id="terminal-idle-hint" className="sr-only">
+        How long a new terminal may go without typing or output while no window
+        is connected to it. From 1 to {MAX_IDLE_MINUTES}. Open terminals keep
+        theirs.
+      </span>
+    </label>
+  )
+}
+
+/** Under the field: why no terminal can be opened with what is in it. */
+function MinutesError() {
+  return (
+    <p className="text-sm text-destructive">
+      The idle limit is a whole number of minutes from 1 to {MAX_IDLE_MINUTES}{" "}
+      (a day).
+    </p>
   )
 }
 
@@ -513,6 +635,8 @@ function TabMark({ state }: { state: TabState }) {
 function TerminalSession({
   target,
   shellId,
+  idleMinutes,
+  expiresAt,
   isShown,
   isClosed,
   onOpened,
@@ -523,11 +647,15 @@ function TerminalSession({
   target: Target
   /** A shell the server keeps, to reconnect to; none opens a new one. */
   shellId: string | undefined
+  /** The idle limit to open a new shell with; none for Kaze's default. */
+  idleMinutes: number | undefined
+  /** When the server ends the kept shell however busy it is. */
+  expiresAt: string | undefined
   isShown: boolean
   /** Whether the tab was closed, so its shell must end when this goes. */
   isClosed: () => boolean
   /** The server opened the shell; shellId is set when it keeps it. */
-  onOpened: (shellId: string | undefined) => void
+  onOpened: (shellId: string | undefined, expiresAt: string | undefined) => void
   onStateChange: (state: TabState) => void
   onStartAgain: () => void
   onReconnect: () => void
@@ -585,7 +713,10 @@ function TerminalSession({
     const scheme = window.location.protocol === "https:" ? "wss" : "ws"
     const socket = new WebSocket(
       `${scheme}://${window.location.host}${API_BASE}${path}` +
-        `?cols=${terminal.cols}&rows=${terminal.rows}`
+        `?cols=${terminal.cols}&rows=${terminal.rows}` +
+        (shellId === undefined && idleMinutes !== undefined
+          ? `&idle_minutes=${idleMinutes}`
+          : "")
     )
 
     socket.binaryType = "arraybuffer"
@@ -695,11 +826,12 @@ function TerminalSession({
         seconds?: number
         id?: string
         kept?: boolean
+        expires_at?: string
       }
 
       if (message.type === "opened") {
         keptId = message.kept ? message.id : undefined
-        onOpened(keptId)
+        onOpened(keptId, message.expires_at)
       } else if (message.type === "replayed") {
         // Written after the old output, so this runs once the terminal
         // has worked through all of it.
@@ -729,6 +861,13 @@ function TerminalSession({
           kind: "closed",
           reason:
             "Closed because nothing happened in it for a long time. An open shell that nobody watches is a risk.",
+        })
+      } else if (message.type === "expired") {
+        isOutOfHands = true
+        end({
+          kind: "closed",
+          reason:
+            "Closed because it was open for 24 hours, the longest a terminal may run. Start again for a new shell.",
         })
       } else if (message.type === "idle_warning") {
         const total = message.seconds ?? 60
@@ -895,7 +1034,10 @@ function TerminalSession({
                 {shellId === undefined ? "Opening a shell" : "Reconnecting"}
               </>
             ) : status.kind === "open" ? (
-              target.connected
+              <span>
+                {target.connected}{" "}
+                <Limits idleMinutes={idleMinutes} expiresAt={expiresAt} />
+              </span>
             ) : status.kind === "exited" ? (
               `The shell ended with exit code ${status.code}.`
             ) : (
@@ -923,6 +1065,40 @@ function TerminalSession({
       </div>
     </div>
   )
+}
+
+/**
+ * When the open shell ends on its own: after its idle limit with no window
+ * connected, and a day after it opened in any case.
+ */
+function Limits({
+  idleMinutes,
+  expiresAt,
+}: {
+  idleMinutes: number | undefined
+  expiresAt: string | undefined
+}) {
+  const end = dateTime(expiresAt)
+
+  if (end === "") {
+    return null
+  }
+
+  if (idleMinutes === undefined) {
+    return <>It ends by {end} at the latest.</>
+  }
+
+  return (
+    <>
+      With no window connected it ends after {minutesText(idleMinutes)} without
+      activity, and by {end} at the latest.
+    </>
+  )
+}
+
+/** "1 minute", "90 minutes". */
+function minutesText(count: number): string {
+  return count === 1 ? "1 minute" : `${count} minutes`
 }
 
 /** "1 second", "30 seconds". */

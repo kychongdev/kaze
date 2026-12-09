@@ -75,6 +75,14 @@ of its `terminal_sessions` record. What the plan did not say:
 - **The agent does the timing.** Kaze sends the idle limit when it opens a
   shell; the agent warns the attached window and ends the shell, attached
   or not. Typing and output both count as activity, as in step A.
+- **The owner picks the idle limit** beside the tabs: the minutes a new
+  terminal may go without activity while no window is connected, 10 unless
+  changed, from 1 to 1440 (`idle_minutes`). More than Kaze's own limit for
+  a connected window (30 minutes) raises that one too. A terminal keeps
+  the limit it was opened with; its line under the tabs says it.
+- **Every terminal ends 24 hours after it opened**, busy or not. Kaze's
+  once-a-minute check ends it and the window says why
+  (`{"type":"expired"}`); the line under the tabs says when.
 - **Container shells run on the agent too**, through its Docker, so they
   survive the same way. Docker cannot end an exec, so the agent signals
   its process, after checking that the process belongs to the container.
