@@ -65,6 +65,13 @@ Dial: ENERGY 1 / RHYTHM 2 / MOTION 1
 - On a phone, tables keep the name, the state and the actions and drop the
   rest. Nothing scrolls sideways.
 
+## Dates
+
+- Every date is picked with the `DatePicker` or `DateRangePicker` of
+  `src/components/date-picker.tsx`: a calendar in a popover, the same in every
+  browser. Never a browser date input. A time of day beside a date is a time
+  field to the second.
+
 ## Words
 
 - Short sentences, plain words, no exclamation marks.

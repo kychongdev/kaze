@@ -32,3 +32,46 @@ export function momentsOf(filter: AuditFilter): { from?: string; to?: string } {
 export function isFiltered(filter: AuditFilter): boolean {
   return Boolean(filter.user || filter.action || filter.from || filter.to)
 }
+
+/** The actions of one area, the area itself first ("container.*"). */
+export type ActionGroup = { value: string; items: string[] }
+
+/**
+ * The actions grouped by area, the part before the first dot. Each group
+ * starts with the whole area, "container.*", which matches all of them.
+ */
+export function actionGroups(actions: string[]): ActionGroup[] {
+  const byArea = new Map<string, string[]>()
+
+  for (const action of actions) {
+    const area = areaOf(action)
+    const list = byArea.get(area) ?? [`${area}.*`]
+
+    list.push(action)
+    byArea.set(area, list)
+  }
+
+  return [...byArea.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([area, items]) => ({ value: areaName(area), items }))
+}
+
+/** How an action is shown in the filter: an area in words, an action as it is. */
+export function actionLabel(action: string): string {
+  return action.endsWith(".*")
+    ? `Every ${action.slice(0, -2).replaceAll("_", " ")} action`
+    : action
+}
+
+function areaOf(action: string): string {
+  const dot = action.indexOf(".")
+
+  return dot === -1 ? action : action.slice(0, dot)
+}
+
+/** "compose_project" → "Compose project". */
+function areaName(area: string): string {
+  const words = area.replaceAll("_", " ")
+
+  return words.charAt(0).toUpperCase() + words.slice(1)
+}

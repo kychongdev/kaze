@@ -53,6 +53,13 @@ export const permissionsQuery = queryOptions({
   staleTime: Infinity,
 })
 
+/** Every action the audit log can record. It never changes while Kaze runs. */
+export const auditActionsQuery = queryOptions({
+  queryKey: ["audit", "actions"],
+  queryFn: () => unwrap(api.GET("/audit/actions")),
+  staleTime: Infinity,
+})
+
 export const previewsQuery = queryOptions({
   queryKey: ["previews"],
   queryFn: () => unwrap(api.GET("/previews")),

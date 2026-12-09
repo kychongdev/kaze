@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest"
 
-import { dayOf, isFiltered, momentsOf } from "@/lib/audit"
+import {
+  actionGroups,
+  actionLabel,
+  dayOf,
+  isFiltered,
+  momentsOf,
+} from "@/lib/audit"
 
 describe("dayOf", () => {
   it("keeps a real day", () => {
@@ -39,5 +45,35 @@ describe("isFiltered", () => {
 
   it("is true when anything is set", () => {
     expect(isFiltered({ action: "auth.login" })).toBe(true)
+  })
+})
+
+describe("actionGroups", () => {
+  it("groups actions by area, the whole area first", () => {
+    expect(
+      actionGroups([
+        "container.start",
+        "access.ListUsers",
+        "container.stop",
+        "compose_project.deploy",
+      ])
+    ).toEqual([
+      { value: "Access", items: ["access.*", "access.ListUsers"] },
+      {
+        value: "Compose project",
+        items: ["compose_project.*", "compose_project.deploy"],
+      },
+      {
+        value: "Container",
+        items: ["container.*", "container.start", "container.stop"],
+      },
+    ])
+  })
+
+  it("names a whole area in words", () => {
+    expect(actionLabel("compose_project.*")).toBe(
+      "Every compose project action"
+    )
+    expect(actionLabel("container.start")).toBe("container.start")
   })
 })

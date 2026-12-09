@@ -1,10 +1,15 @@
 import { Fragment, useState } from "react"
-import { useInfiniteQuery, useSuspenseQuery } from "@tanstack/react-query"
+import {
+  useInfiniteQuery,
+  useQuery,
+  useSuspenseQuery,
+} from "@tanstack/react-query"
 import { useNavigate } from "@tanstack/react-router"
 import { XIcon } from "lucide-react"
 
 import { api, can, unwrap, type AuditEntry } from "@/api/client"
-import { meQuery } from "@/api/queries"
+import { auditActionsQuery, meQuery } from "@/api/queries"
+import { DateRangePicker } from "@/components/date-picker"
 import { NotAllowed } from "@/components/not-allowed"
 import { PageHeader } from "@/components/page-header"
 import { LoadError, LoadingRows } from "@/components/states"
@@ -17,8 +22,18 @@ import {
   EmptyHeader,
   EmptyTitle,
 } from "@/components/ui/empty"
+import {
+  Combobox,
+  ComboboxCollection,
+  ComboboxContent,
+  ComboboxEmpty,
+  ComboboxGroup,
+  ComboboxInput,
+  ComboboxItem,
+  ComboboxLabel,
+  ComboboxList,
+} from "@/components/ui/combobox"
 import { Field, FieldLabel } from "@/components/ui/field"
-import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
 import {
   Table,
@@ -28,7 +43,14 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
-import { isFiltered, momentsOf, type AuditFilter } from "@/lib/audit"
+import {
+  actionGroups,
+  actionLabel,
+  isFiltered,
+  momentsOf,
+  type ActionGroup,
+  type AuditFilter,
+} from "@/lib/audit"
 import { dateTime } from "@/lib/format"
 import { usePageTitle } from "@/lib/use-page-title"
 
@@ -100,28 +122,20 @@ function AuditLog({ filter }: { filter: AuditFilter }) {
       />
 
       <div className="mb-4 flex flex-wrap items-end gap-x-6 gap-y-3">
-        <Field className="w-40 gap-1">
-          <FieldLabel htmlFor="audit-from">From</FieldLabel>
-          <Input
-            id="audit-from"
-            type="date"
-            max={filter.to}
-            value={filter.from ?? ""}
-            onChange={(event) =>
-              setFilter({ ...filter, from: event.target.value || undefined })
-            }
+        <Field className="w-full gap-1 sm:w-72">
+          <FieldLabel htmlFor="audit-dates">Dates</FieldLabel>
+          <DateRangePicker
+            id="audit-dates"
+            value={{ from: filter.from, to: filter.to }}
+            onChange={(range) => setFilter({ ...filter, ...range })}
           />
         </Field>
-        <Field className="w-40 gap-1">
-          <FieldLabel htmlFor="audit-to">To</FieldLabel>
-          <Input
-            id="audit-to"
-            type="date"
-            min={filter.from}
-            value={filter.to ?? ""}
-            onChange={(event) =>
-              setFilter({ ...filter, to: event.target.value || undefined })
-            }
+        <Field className="w-full gap-1 sm:w-72">
+          <FieldLabel htmlFor="audit-action">Action</FieldLabel>
+          <ActionFilter
+            id="audit-action"
+            value={filter.action}
+            onChange={(action) => setFilter({ ...filter, action })}
           />
         </Field>
 
@@ -130,13 +144,6 @@ function AuditLog({ filter }: { filter: AuditFilter }) {
             label="User"
             value={filteredEmail ?? "one user"}
             onClear={() => setFilter({ ...filter, user: undefined })}
-          />
-        ) : null}
-        {filter.action ? (
-          <Narrowed
-            label="Action"
-            value={filter.action}
-            onClear={() => setFilter({ ...filter, action: undefined })}
           />
         ) : null}
       </div>
@@ -296,6 +303,64 @@ function AuditLog({ filter }: { filter: AuditFilter }) {
         </>
       )}
     </>
+  )
+}
+
+/**
+ * Picks one action or a whole area, such as every container action. Typing
+ * searches the list.
+ */
+function ActionFilter({
+  id,
+  value,
+  onChange,
+}: {
+  id: string
+  value: string | undefined
+  onChange: (action: string | undefined) => void
+}) {
+  const actions = useQuery(auditActionsQuery)
+  const groups = actionGroups(actions.data ?? [])
+
+  return (
+    <Combobox
+      items={groups}
+      value={value ?? null}
+      onValueChange={(next: string | null) => onChange(next ?? undefined)}
+      itemToStringLabel={actionLabel}
+    >
+      <ComboboxInput
+        id={id}
+        placeholder={
+          actions.isError ? "The actions could not be loaded" : "Any action"
+        }
+        showClear={value !== undefined}
+        className="w-full"
+      />
+      <ComboboxContent>
+        <ComboboxEmpty>No action matches.</ComboboxEmpty>
+        <ComboboxList>
+          {(group: ActionGroup) => (
+            <ComboboxGroup key={group.value} items={group.items}>
+              <ComboboxLabel>{group.value}</ComboboxLabel>
+              <ComboboxCollection>
+                {(action: string) => (
+                  <ComboboxItem
+                    key={action}
+                    value={action}
+                    className={
+                      action.endsWith(".*") ? undefined : "font-mono text-xs"
+                    }
+                  >
+                    {actionLabel(action)}
+                  </ComboboxItem>
+                )}
+              </ComboboxCollection>
+            </ComboboxGroup>
+          )}
+        </ComboboxList>
+      </ComboboxContent>
+    </Combobox>
   )
 }
 
