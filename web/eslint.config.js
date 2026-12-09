@@ -48,8 +48,8 @@ export default defineConfig([
       'no-restricted-syntax': [
         'error',
         {
-          selector:
-            "MemberExpression[object.name='React'][property.name=/^use(Layout)?Effect$/]",
+          // Any name: a default import of react can be called anything.
+          selector: 'MemberExpression[property.name=/^use(Layout)?Effect$/]',
           message:
             'Derive it, do it in an event handler, use a key or a query, or useMountEffect from @/lib/use-mount-effect.',
         },
