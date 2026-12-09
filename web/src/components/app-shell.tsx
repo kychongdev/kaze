@@ -212,9 +212,10 @@ function AreaLink({ area }: { area: Area }) {
         render={<Link to={area.to} />}
         isActive={isCurrent}
         tooltip={area.label}
-        // The current area is marked by a line and by weight, not by a
-        // faint change of background alone.
-        className="max-md:h-11 data-active:shadow-[inset_2px_0_0_var(--sidebar-foreground)]"
+        // The current area is marked in the accent red: a line, the icon and
+        // a faint tint, plus weight. The label keeps the normal text colour,
+        // because light text on the red would be too faint to read.
+        className="max-md:h-11 data-active:bg-sidebar-primary/10 data-active:shadow-[inset_3px_0_0_var(--sidebar-primary)] data-active:[&_svg]:text-sidebar-primary"
         // On a phone the panel covers the page: get out of the way.
         onClick={() => setOpenMobile(false)}
       >

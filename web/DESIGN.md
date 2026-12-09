@@ -26,6 +26,9 @@ Dial: ENERGY 1 / RHYTHM 2 / MOTION 1
 ## Color
 
 - Neutral greys carry everything.
+- The current page in the sidebar is marked in red: a 3 px line, the icon
+  and a faint red tint. The label keeps the normal text colour; light text on
+  a solid red would fall under 4.5:1.
 - **Red is the accent.** It fills the main action of a screen and draws the
   logo. Errors and removing things use the brighter `destructive` red, and a
   button that removes something is a pale red tint, never a solid fill, so it
