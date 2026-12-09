@@ -451,9 +451,18 @@ function Rules({ me }: { me: Me }) {
       .filter(Boolean)
       .join(", ")
 
+  // The form starts from the groups and channels: where a new rule may go,
+  // and which channel to preselect. Opened before they arrive it would
+  // start from nothing, such as "Every server" for a group manager.
+  const isFormReady = !groups.isPending && !channels.isPending
+
   const addButton = canManage ? (
-    <Button onClick={() => setTask({ kind: "create" })}>
-      <PlusIcon data-icon="inline-start" />
+    <Button disabled={!isFormReady} onClick={() => setTask({ kind: "create" })}>
+      {isFormReady ? (
+        <PlusIcon data-icon="inline-start" />
+      ) : (
+        <Spinner data-icon="inline-start" />
+      )}
       Add rule
     </Button>
   ) : null
@@ -523,7 +532,12 @@ function Rules({ me }: { me: Me }) {
                     {scopeOf(rule)}
                   </TableCell>
                   <TableCell className="hidden whitespace-normal text-muted-foreground @3xl/page:table-cell">
-                    {channelNames(rule) || "Nobody"}
+                    {/* "Nobody" only once the channels are known. */}
+                    {channels.isPending ? (
+                      <span className="sr-only">Loading</span>
+                    ) : (
+                      channelNames(rule) || "Nobody"
+                    )}
                   </TableCell>
                   <TableCell className="w-px py-1">
                     {rule.can_manage ? (
@@ -531,6 +545,7 @@ function Rules({ me }: { me: Me }) {
                         <Button
                           variant="ghost"
                           size="sm"
+                          disabled={!isFormReady}
                           onClick={() => setTask({ kind: "edit", rule })}
                         >
                           Edit<span className="sr-only"> {rule.name}</span>
@@ -688,11 +703,15 @@ function RuleForm({
     },
   })
 
-  const isComplete =
-    name.trim() !== "" &&
-    minutes !== "" &&
-    Number(minutes) >= 0 &&
-    (!isMetric || (threshold !== "" && Number(threshold) > 0))
+  // The same limits the server keeps, so the button says it before a
+  // round trip does.
+  const minMinutes = isMetric ? 0 : 1
+  const isMinutesValid =
+    minutes !== "" && Number(minutes) >= minMinutes && Number(minutes) <= 1440
+  const isThresholdValid =
+    !isMetric ||
+    (threshold !== "" && Number(threshold) > 0 && Number(threshold) <= 100)
+  const isComplete = name.trim() !== "" && isMinutesValid && isThresholdValid
 
   function submit(event: FormEvent) {
     event.preventDefault()
@@ -780,11 +799,13 @@ function RuleForm({
                   min={1}
                   max={100}
                   value={threshold}
+                  aria-invalid={!isThresholdValid || undefined}
                   onChange={(event) => setThreshold(event.target.value)}
                 />
-                {kind === "disk" ? (
-                  <FieldDescription>The fullest disk counts.</FieldDescription>
-                ) : null}
+                <FieldDescription>
+                  From 1 to 100.
+                  {kind === "disk" ? " The fullest disk counts." : ""}
+                </FieldDescription>
               </Field>
             ) : null}
             <Field>
@@ -793,15 +814,16 @@ function RuleForm({
                 id="rule-minutes"
                 type="number"
                 inputMode="decimal"
-                min={isMetric ? 0 : 1}
+                min={minMinutes}
                 max={1440}
                 value={minutes}
+                aria-invalid={!isMinutesValid || undefined}
                 onChange={(event) => setMinutes(event.target.value)}
               />
               <FieldDescription>
                 {isMetric
-                  ? "0 fires at the first check that sees it."
-                  : "At least 1. A restart should not wake anyone."}
+                  ? "0 fires at the first check that sees it. At most 1440 (a day)."
+                  : "From 1 to 1440 (a day). A restart should not wake anyone."}
               </FieldDescription>
             </Field>
           </div>
@@ -963,21 +985,6 @@ function Channels() {
   const canManage = channels.data?.can_manage ?? false
   const isEmailEnabled = channels.data?.email_enabled ?? false
 
-  const test = useMutation({
-    mutationFn: (channel: AlertChannel) =>
-      unwrap(
-        api.POST("/alert-channels/{channelId}/test", {
-          params: { path: { channelId: channel.id } },
-        })
-      ),
-    onSuccess: (_, channel) =>
-      toast.success(`A test message went to ${channel.name}`),
-    onError: (error, channel) =>
-      toast.error(`${channel.name} did not get the test`, {
-        description: messageOf(error),
-      }),
-  })
-
   const addButton = canManage ? (
     <Button onClick={() => setTask({ kind: "create" })}>
       <PlusIcon data-icon="inline-start" />
@@ -1041,23 +1048,18 @@ function Channels() {
                   <TableCell className="w-px py-1">
                     {canManage ? (
                       <div className="flex flex-col items-end gap-1 @xl/page:flex-row @xl/page:items-center @xl/page:justify-end">
+                        <TestChannelButton channel={channel} />
+                        {/* Kaze cannot check an email channel without a
+                            mail server, so every change to one is refused. */}
                         <Button
                           variant="ghost"
                           size="sm"
-                          disabled={
-                            test.isPending && test.variables?.id === channel.id
+                          disabled={channel.kind === "email" && !isEmailEnabled}
+                          title={
+                            channel.kind === "email" && !isEmailEnabled
+                              ? "Email is off, so email channels cannot be changed"
+                              : undefined
                           }
-                          onClick={() => test.mutate(channel)}
-                        >
-                          {test.isPending &&
-                          test.variables?.id === channel.id ? (
-                            <Spinner data-icon="inline-start" />
-                          ) : null}
-                          Test<span className="sr-only"> {channel.name}</span>
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
                           onClick={() => setTask({ kind: "edit", channel })}
                         >
                           Edit<span className="sr-only"> {channel.name}</span>
@@ -1082,8 +1084,9 @@ function Channels() {
 
       {canManage && !isEmailEnabled ? (
         <p className="text-sm text-muted-foreground">
-          Email is off: Kaze was started without a mail server. Set
-          KAZE_SMTP_HOST and KAZE_SMTP_FROM to send alerts by email.
+          Email is off: Kaze was started without a mail server, so email
+          channels send nothing and cannot be changed. Set KAZE_SMTP_HOST and
+          KAZE_SMTP_FROM to send alerts by email.
         </p>
       ) : null}
 
@@ -1119,6 +1122,39 @@ function addressesOf(text: string): string[] {
     .split(/[\n,]/)
     .map((address) => address.trim())
     .filter(Boolean)
+}
+
+/**
+ * Sends a test message to one channel. Each row has its own request, so
+ * testing one channel never re-enables the button of another that is still
+ * sending.
+ */
+function TestChannelButton({ channel }: { channel: AlertChannel }) {
+  const test = useMutation({
+    mutationFn: () =>
+      unwrap(
+        api.POST("/alert-channels/{channelId}/test", {
+          params: { path: { channelId: channel.id } },
+        })
+      ),
+    onSuccess: () => toast.success(`A test message went to ${channel.name}`),
+    onError: (error) =>
+      toast.error(`${channel.name} did not get the test`, {
+        description: messageOf(error),
+      }),
+  })
+
+  return (
+    <Button
+      variant="ghost"
+      size="sm"
+      disabled={test.isPending}
+      onClick={() => test.mutate()}
+    >
+      {test.isPending ? <Spinner data-icon="inline-start" /> : null}
+      Test<span className="sr-only"> {channel.name}</span>
+    </Button>
+  )
 }
 
 function ChannelForm({
