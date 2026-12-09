@@ -63,6 +63,13 @@ const (
 	// itself, and carries a ClosedReason as one byte. Only the agent sends
 	// it, as the last frame of a shell stream.
 	FrameClosed FrameKind = 5
+	// FrameReplayed says that everything before it was output the agent
+	// had kept, and that what follows is printed now. It carries nothing.
+	// Only the agent sends it, once on every shell stream that opens or
+	// attaches to a shell. What a terminal answers to the kept output is
+	// not for the shell: the programs that asked got their answers long
+	// ago.
+	FrameReplayed FrameKind = 6
 )
 
 // ClosedReason says why a shell stream ended without an exit code. The
@@ -142,6 +149,11 @@ func WriteIdleWarning(w io.Writer, seconds uint32) error {
 	return writeFrame(w, FrameIdleWarning, binary.BigEndian.AppendUint32(make([]byte, 0, warningPayloadBytes), seconds))
 }
 
+// WriteReplayed says that the kept output has been sent.
+func WriteReplayed(w io.Writer) error {
+	return writeFrame(w, FrameReplayed, nil)
+}
+
 // WriteClosed says why the stream ends. It is the last frame of a stream.
 func WriteClosed(w io.Writer, reason ClosedReason) error {
 	return writeFrame(w, FrameClosed, []byte{byte(reason)})
@@ -161,6 +173,19 @@ func writeFrame(w io.Writer, kind FrameKind, payload []byte) error {
 	return nil
 }
 
+// fixedFrames holds, for every frame whose payload has one size, that size
+// and what the frame is called in an error.
+var fixedFrames = map[FrameKind]struct {
+	name  string
+	bytes int
+}{
+	FrameResize:      {name: "resize", bytes: resizePayloadBytes},
+	FrameExit:        {name: "exit", bytes: exitPayloadBytes},
+	FrameIdleWarning: {name: "idle warning", bytes: warningPayloadBytes},
+	FrameClosed:      {name: "closed", bytes: closedPayloadBytes},
+	FrameReplayed:    {name: "replayed", bytes: 0},
+}
+
 // ReadFrame reads the next frame. buffer is used for the payload when it is
 // large enough, so a caller that reads in a loop can reuse one buffer.
 //
@@ -174,14 +199,14 @@ func ReadFrame(r io.Reader, buffer []byte) (Frame, error) {
 
 	kind := FrameKind(raw)
 
+	if fixed, isFixed := fixedFrames[kind]; isFixed && len(payload) != fixed.bytes {
+		return Frame{}, fmt.Errorf("%w: %s frame has the wrong size", errProtocol, fixed.name)
+	}
+
 	switch kind {
 	case FrameData:
 		return Frame{Kind: FrameData, Data: payload}, nil
 	case FrameResize:
-		if len(payload) != resizePayloadBytes {
-			return Frame{}, fmt.Errorf("%w: resize frame has the wrong size", errProtocol)
-		}
-
 		frame := Frame{
 			Kind: FrameResize,
 			Cols: binary.BigEndian.Uint16(payload),
@@ -193,23 +218,13 @@ func ReadFrame(r io.Reader, buffer []byte) (Frame, error) {
 
 		return frame, nil
 	case FrameExit:
-		if len(payload) != exitPayloadBytes {
-			return Frame{}, fmt.Errorf("%w: exit frame has the wrong size", errProtocol)
-		}
-
 		return Frame{Kind: FrameExit, Code: int32(binary.BigEndian.Uint32(payload))}, nil // #nosec G115 -- the bits WriteExit sent
 	case FrameIdleWarning:
-		if len(payload) != warningPayloadBytes {
-			return Frame{}, fmt.Errorf("%w: idle warning frame has the wrong size", errProtocol)
-		}
-
 		return Frame{Kind: FrameIdleWarning, Seconds: binary.BigEndian.Uint32(payload)}, nil
 	case FrameClosed:
-		if len(payload) != closedPayloadBytes {
-			return Frame{}, fmt.Errorf("%w: closed frame has the wrong size", errProtocol)
-		}
-
 		return Frame{Kind: FrameClosed, Reason: ClosedReason(payload[0])}, nil
+	case FrameReplayed:
+		return Frame{Kind: FrameReplayed}, nil
 	default:
 		return Frame{}, fmt.Errorf("%w: unknown terminal frame %d", errProtocol, raw)
 	}

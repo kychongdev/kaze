@@ -398,6 +398,9 @@ type shellClient struct {
 	warnings []execMessage
 	// opened is the first message of the server, once it was read.
 	opened *execMessage
+	// replayedAt is how much output had come when the server said that
+	// the kept output was through; nil until it did.
+	replayedAt *int
 }
 
 // note keeps a text message that comes before the end: the opened message
@@ -408,6 +411,8 @@ func (term *shellClient) note(message execMessage) bool {
 		term.opened = &message
 	case execMessageIdleWarning:
 		term.warnings = append(term.warnings, message)
+	case execMessageReplayed:
+		term.replayedAt = new(term.output.Len())
 	default:
 		return false
 	}

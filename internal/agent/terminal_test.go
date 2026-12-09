@@ -36,6 +36,25 @@ type shellStream struct {
 	t      *testing.T
 	conn   net.Conn
 	output strings.Builder
+	// replayedAt is how much output had come when the agent said that the
+	// output it kept was through; nil until it did.
+	replayedAt *int
+}
+
+// keep adds a frame that is not the end of the stream to what was read.
+func (s *shellStream) keep(frame tunnel.Frame) {
+	s.t.Helper()
+
+	switch frame.Kind {
+	case tunnel.FrameData:
+		s.output.Write(frame.Data)
+	case tunnel.FrameReplayed:
+		require.Nil(s.t, s.replayedAt, "the agent says once where the kept output ends")
+
+		s.replayedAt = new(s.output.Len())
+	case tunnel.FrameResize, tunnel.FrameExit, tunnel.FrameIdleWarning, tunnel.FrameClosed:
+		require.Failf(s.t, "unexpected frame", "%+v", frame)
+	}
 }
 
 func openShell(t *testing.T, session *tunnel.Session, cols, rows uint16) *shellStream {
@@ -61,9 +80,8 @@ func (s *shellStream) readUntil(text string) {
 	for !strings.Contains(s.output.String(), text) {
 		frame, err := tunnel.ReadFrame(s.conn, nil)
 		require.NoError(s.t, err, "waiting for %q, got so far: %q", text, s.output.String())
-		require.Equal(s.t, tunnel.FrameData, frame.Kind)
 
-		s.output.Write(frame.Data)
+		s.keep(frame)
 	}
 }
 
@@ -80,7 +98,7 @@ func (s *shellStream) readExit() int32 {
 			return frame.Code
 		}
 
-		s.output.Write(frame.Data)
+		s.keep(frame)
 	}
 }
 

@@ -5,6 +5,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"testing"
 	"time"
@@ -18,6 +19,7 @@ import (
 	"github.com/kychongdev/kaze/internal/hub"
 	"github.com/kychongdev/kaze/internal/store"
 	"github.com/kychongdev/kaze/internal/terminal"
+	"github.com/kychongdev/kaze/internal/tunnel"
 )
 
 // terminalRoute is the host terminal of a server.
@@ -250,6 +252,75 @@ func TestTerminal_ClosesWhenIdle(t *testing.T) {
 	assert.Equal(t, 1, term.warnings[0].Seconds)
 
 	h.awaitEnded(h.server.ID, 1)
+}
+
+// An agent from before kept shells does no timing: Kaze does it.
+func TestTerminal_OldAgentClosesWhenIdle(t *testing.T) {
+	t.Parallel()
+
+	if tunnel.MinProtocolVersion >= tunnel.ProtocolKeepsShells {
+		t.Skip("every agent Kaze speaks to keeps shells")
+	}
+
+	h := newHarness(t)
+	h.api.terminalIdle = 2 * time.Second
+
+	_, admin := h.superadmin()
+	old := h.enrollServer("old")
+
+	agentConn, status, _ := h.dialAgent(old.Credential, tunnel.MinProtocolVersion)
+	require.Equal(t, http.StatusSwitchingProtocols, status)
+
+	ctx := context.WithoutCancel(t.Context())
+
+	session, err := tunnel.NewClient(websocket.NetConn(ctx, agentConn, websocket.MessageBinary), h.logger)
+	require.NoError(t, err)
+
+	served := make(chan struct{})
+
+	go func() {
+		defer close(served)
+
+		_ = session.Serve(ctx, func(_ context.Context, stream *tunnel.Incoming) {
+			if stream.Type != tunnel.StreamTerminal {
+				_ = stream.Refuse("This test's agent only opens terminals.")
+
+				return
+			}
+
+			shell, err := stream.Accept()
+			if err != nil {
+				return
+			}
+
+			// A shell that prints nothing, until Kaze hangs up.
+			_, _ = io.Copy(io.Discard, shell)
+			_ = shell.Close()
+		})
+	}()
+
+	t.Cleanup(func() {
+		_ = session.Close()
+
+		<-served
+	})
+
+	h.awaitStatus(old.ServerID, hub.StatusOnline)
+
+	conn, _, err := admin.dialExec(terminalRoute(old.ServerID), nil)
+	require.NoError(t, err)
+
+	term := &shellClient{t: t, conn: conn}
+	message := term.readExit()
+
+	assert.Equal(t, execMessageIdle, message.Type)
+	require.Len(t, term.warnings, 1)
+	assert.Equal(t, 1, term.warnings[0].Seconds)
+
+	require.NotNil(t, term.opened)
+	require.NotNil(t, term.opened.Kept)
+	assert.False(t, *term.opened.Kept, "this agent does not keep the shell")
+	assert.Nil(t, term.replayedAt, "and has kept no output")
 }
 
 func TestTerminal_InputKeepsItOpen(t *testing.T) {

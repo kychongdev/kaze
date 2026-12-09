@@ -226,6 +226,9 @@ type Session struct {
 	// onIdleWarning, when set, is told the seconds left when the agent
 	// warns that a kept shell is idle.
 	onIdleWarning func(seconds int)
+	// onReplayed, when set, is called when the agent has sent the output
+	// it kept of a kept shell.
+	onReplayed func()
 
 	// buffer and pending belong to the reader.
 	buffer  []byte
@@ -262,6 +265,14 @@ func (s *Session) IsKept() bool {
 // before the first Read.
 func (s *Session) OnIdleWarning(warn func(seconds int)) {
 	s.onIdleWarning = warn
+}
+
+// OnReplayed sets what is called once Read has given out everything the
+// agent had kept of a kept shell: what Read gives from then on is printed
+// now. What a terminal answers to the kept output must not be sent to the
+// shell. Set it before the first Read.
+func (s *Session) OnReplayed(replayed func()) {
+	s.onReplayed = replayed
 }
 
 // ClosedError is returned by Read when the agent closed a kept shell's
@@ -316,27 +327,36 @@ func (s *Session) Read(output []byte) (int, error) {
 			return 0, fmt.Errorf("reading terminal: %w", err)
 		}
 
-		switch frame.Kind {
-		case tunnel.FrameData:
-			s.pending = frame.Data
-		case tunnel.FrameExit:
-			s.exitCode.Store(frame.Code)
-			s.hasExited.Store(true)
-		case tunnel.FrameIdleWarning:
-			if s.onIdleWarning != nil {
-				s.onIdleWarning(int(frame.Seconds))
-			}
-		case tunnel.FrameClosed:
-			s.closedReason.Store(uint32(frame.Reason))
-		case tunnel.FrameResize:
-			// Only Kaze sends this one; an agent that does is ignored.
-		}
+		s.take(frame)
 	}
 
 	count := copy(output, s.pending)
 	s.pending = s.pending[count:]
 
 	return count, nil
+}
+
+// take applies one frame of the agent, for Read.
+func (s *Session) take(frame tunnel.Frame) {
+	switch frame.Kind {
+	case tunnel.FrameData:
+		s.pending = frame.Data
+	case tunnel.FrameExit:
+		s.exitCode.Store(frame.Code)
+		s.hasExited.Store(true)
+	case tunnel.FrameIdleWarning:
+		if s.onIdleWarning != nil {
+			s.onIdleWarning(int(frame.Seconds))
+		}
+	case tunnel.FrameClosed:
+		s.closedReason.Store(uint32(frame.Reason))
+	case tunnel.FrameReplayed:
+		if s.onReplayed != nil {
+			s.onReplayed()
+		}
+	case tunnel.FrameResize:
+		// Only Kaze sends this one; an agent that does is ignored.
+	}
 }
 
 // Write sends input to the shell, as if typed.

@@ -1,8 +1,10 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -12,6 +14,7 @@ import (
 
 	"github.com/creack/pty"
 	"github.com/moby/moby/client"
+	"golang.org/x/sys/unix"
 
 	"github.com/kychongdev/kaze/internal/tunnel"
 )
@@ -28,6 +31,12 @@ const (
 type hostShell struct {
 	command  *exec.Cmd
 	terminal *os.File
+	// output hands what the terminal prints to Read; outputEnd is where
+	// passOutput puts it. Read does not read the terminal itself: a read
+	// of a terminal waits for as long as any program has the terminal
+	// open, and the shell can be over long before that.
+	output    *io.PipeReader
+	outputEnd *io.PipeWriter
 	// exited is closed once the shell has exited; code holds its exit
 	// code from then on.
 	exited chan struct{}
@@ -53,26 +62,112 @@ func (a *Agent) startHostShell(ctx context.Context, cols, rows uint16) (shellPro
 		return nil, "The shell could not be started on this server. The agent's log says why."
 	}
 
+	if err := makeClosable(terminal); err != nil {
+		// The shell works all the same; see letGo for what is lost.
+		a.logger.WarnContext(ctx, "preparing host terminal", slog.Any("error", err))
+	}
+
 	shell := &hostShell{command: command, terminal: terminal, exited: make(chan struct{})}
+	shell.output, shell.outputEnd = io.Pipe()
+
+	go shell.passOutput()
 
 	go func() {
 		shell.code = exitCodeOf(command.Wait())
 		close(shell.exited)
+
+		// The terminal closes with the shell, unless a program the shell
+		// left in the background still has it open. The shell is over all
+		// the same: once its last output had a moment, it is let go.
+		time.AfterFunc(exitWait, shell.letGo)
 	}()
 
 	return shell, ""
 }
 
+// makeClosable puts the terminal's file back into non-blocking mode, where
+// closing it ends a read that waits. Starting the shell left it in
+// blocking mode; see the README of creack/pty. It does nothing where Go
+// cannot wait for a terminal without blocking, as on macOS.
+func makeClosable(terminal *os.File) error {
+	if err := terminal.SetDeadline(time.Time{}); err != nil {
+		// os.ErrNoDeadline: every read of this file blocks, in any mode.
+		return nil //nolint:nilerr // not an error: there is nothing to prepare
+	}
+
+	conn, err := terminal.SyscallConn()
+	if err != nil {
+		return fmt.Errorf("reaching the terminal's file: %w", err)
+	}
+
+	var modeErr error
+
+	err = conn.Control(func(fd uintptr) {
+		modeErr = syscall.SetNonblock(int(fd), true) // #nosec G115 -- a file descriptor
+	})
+	if err = cmp.Or(err, modeErr); err != nil {
+		return fmt.Errorf("making the terminal non-blocking: %w", err)
+	}
+
+	return nil
+}
+
+// passOutput hands what the terminal prints to Read, until the terminal is
+// closed or Read's end is.
+func (h *hostShell) passOutput() {
+	buffer := make([]byte, terminalChunk)
+
+	for {
+		count, err := h.terminal.Read(buffer)
+		if count > 0 {
+			if _, writeErr := h.outputEnd.Write(buffer[:count]); writeErr != nil {
+				// The shell was let go: nobody reads any more.
+				return
+			}
+		}
+
+		// On Linux a terminal whose shell has ended fails with EIO, not
+		// EOF. Either way there is nothing more to read.
+		if err != nil {
+			_ = h.outputEnd.CloseWithError(err)
+
+			return
+		}
+	}
+}
+
+// letGo closes the terminal and ends Read. Closing hangs up the programs
+// that still have the terminal open. Where makeClosable did nothing, the
+// terminal is only closed once the last of them is gone, and passOutput
+// waits for that.
+func (h *hostShell) letGo() {
+	_ = h.terminal.Close()
+	_ = h.outputEnd.CloseWithError(io.EOF)
+}
+
 func (h *hostShell) Read(p []byte) (int, error) {
-	return h.terminal.Read(p) //nolint:wrapcheck // a pass-through: the caller only stops on it
+	return h.output.Read(p) //nolint:wrapcheck // a pass-through: the caller only stops on it
 }
 
 func (h *hostShell) Write(p []byte) (int, error) {
 	return h.terminal.Write(p) //nolint:wrapcheck // a pass-through: the caller only stops on it
 }
 
+// Resize does not use pty.Setsize: that takes the file's descriptor out,
+// which puts the file back into blocking mode.
 func (h *hostShell) Resize(cols, rows uint16) error {
-	return pty.Setsize(h.terminal, &pty.Winsize{Cols: cols, Rows: rows}) //nolint:wrapcheck // the caller ignores it
+	conn, err := h.terminal.SyscallConn()
+	if err != nil {
+		return err //nolint:wrapcheck // the caller ignores it
+	}
+
+	var resizeErr error
+
+	err = conn.Control(func(fd uintptr) {
+		resizeErr = unix.IoctlSetWinsize(int(fd), unix.TIOCSWINSZ, &unix.Winsize{Row: rows, Col: cols}) // #nosec G115 -- a file descriptor
+	})
+
+	return cmp.Or(err, resizeErr) //nolint:wrapcheck // the caller ignores it
 }
 
 func (h *hostShell) ExitCode() (int32, bool) {
@@ -87,11 +182,12 @@ func (h *hostShell) ExitCode() (int32, bool) {
 	}
 }
 
-// End closes the terminal, which hangs up the programs in it, and signals
-// the shell's process group as well, for programs that put themselves in
-// the background. What does not leave within the grace is killed.
+// End lets the shell go, which hangs up the programs in its terminal, and
+// signals the shell's process group as well, for programs that put
+// themselves in the background. What does not leave within the grace is
+// killed.
 func (h *hostShell) End() {
-	_ = h.terminal.Close()
+	h.letGo()
 
 	signalGroup(h.command, syscall.SIGHUP)
 
@@ -109,7 +205,7 @@ func (h *hostShell) End() {
 }
 
 func (h *hostShell) Close() {
-	_ = h.terminal.Close()
+	h.letGo()
 }
 
 // containerShell is a shell inside a container, started through Docker.

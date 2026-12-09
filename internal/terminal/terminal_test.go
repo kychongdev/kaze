@@ -114,6 +114,45 @@ func TestSession_ReadIntoASmallBuffer(t *testing.T) {
 	require.ErrorIs(t, err, io.EOF)
 }
 
+func TestSession_TellsWhereTheKeptOutputEnds(t *testing.T) {
+	t.Parallel()
+
+	session, agent := open(t)
+
+	// What had been read when the agent said the kept output was through.
+	var (
+		read       []string
+		replayedAt = -1
+	)
+
+	session.OnReplayed(func() { replayedAt = len(read) })
+
+	go func() {
+		_ = tunnel.WriteData(agent, []byte("kept"))
+		_ = tunnel.WriteReplayed(agent)
+		_ = tunnel.WriteData(agent, []byte("new"))
+		_ = tunnel.WriteExit(agent, 0)
+	}()
+
+	buffer := make([]byte, 64)
+
+	for {
+		count, err := session.Read(buffer)
+		if count > 0 {
+			read = append(read, string(buffer[:count]))
+		}
+
+		if err != nil {
+			require.ErrorIs(t, err, io.EOF)
+
+			break
+		}
+	}
+
+	assert.Equal(t, []string{"kept", "new"}, read)
+	assert.Equal(t, 1, replayedAt, "after the kept output, before the new")
+}
+
 func TestSession_StreamLostBeforeTheShellEnded(t *testing.T) {
 	t.Parallel()
 

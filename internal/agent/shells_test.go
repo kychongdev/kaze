@@ -58,18 +58,52 @@ func (s *shellStream) readClosed() tunnel.ClosedReason {
 		frame, err := tunnel.ReadFrame(s.conn, nil)
 		require.NoError(s.t, err, "waiting for the closed frame, got so far: %q", s.output.String())
 
-		switch frame.Kind {
-		case tunnel.FrameClosed:
+		if frame.Kind == tunnel.FrameClosed {
 			_, err := tunnel.ReadFrame(s.conn, nil)
 			require.ErrorIs(s.t, err, io.EOF, "the closed frame is the last one")
 
 			return frame.Reason
-		case tunnel.FrameData:
-			s.output.Write(frame.Data)
-		case tunnel.FrameResize, tunnel.FrameExit, tunnel.FrameIdleWarning:
-			require.Failf(s.t, "unexpected frame", "%+v", frame)
 		}
+
+		s.keep(frame)
 	}
+}
+
+// readReplayed reads until the agent says that the output it kept is
+// through, and returns that output.
+func (s *shellStream) readReplayed() string {
+	s.t.Helper()
+	require.NoError(s.t, s.conn.SetReadDeadline(time.Now().Add(waitFor)))
+
+	for s.replayedAt == nil {
+		frame, err := tunnel.ReadFrame(s.conn, nil)
+		require.NoError(s.t, err, "waiting for the replayed frame, got so far: %q", s.output.String())
+
+		s.keep(frame)
+	}
+
+	return s.output.String()[:*s.replayedAt]
+}
+
+// leaveBehind starts a program in the shell that outlives it and keeps its
+// terminal open, as a server started with & does. It returns the program's
+// process ID; the test's cleanup ends it.
+func (s *shellStream) leaveBehind() int {
+	s.t.Helper()
+
+	// In a subshell, so the shell has no job to warn about when it exits.
+	// The space after $! keeps the shell from reading it as its history.
+	s.send("(sleep 120 & left=$! ; echo left-pid-$left-end)\n")
+	s.readUntil("-end\r\n")
+
+	found := regexp.MustCompile(`left-pid-(\d+)-end`).FindStringSubmatch(s.output.String())
+	require.Len(s.t, found, 2, "output: %q", s.output.String())
+
+	pid, err := strconv.Atoi(found[1])
+	require.NoError(s.t, err)
+	s.t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+
+	return pid
 }
 
 func listKept(t *testing.T, session *tunnel.Session) []tunnel.ShellInfo {
@@ -109,7 +143,9 @@ func TestAgent_Shells_SurviveTheStream(t *testing.T) {
 	session := kaze.nextSession()
 	id := uuid.NewString()
 
+	// A new shell has no old output worth the name, and says so too.
 	first := openKept(t, session, id)
+	assert.NotContains(t, first.readReplayed(), "before-")
 	first.send("echo before-$((40+2))\n")
 	first.readUntil("before-42")
 
@@ -129,14 +165,15 @@ func TestAgent_Shells_SurviveTheStream(t *testing.T) {
 	assert.Empty(t, shells[0].Container)
 	assert.False(t, shells[0].StartedAt.IsZero())
 
-	// Attaching again sends the kept output first, then goes on live, at
-	// the new size.
+	// Attaching again sends the kept output first and says where it ends,
+	// then goes on live, at the new size.
 	second := attachKept(t, session, id, 120, 40)
-	second.readUntil("before-42")
+	assert.Contains(t, second.readReplayed(), "before-42")
 	second.readUntil("meanwhile-55")
 
 	second.send("stty size\n")
 	second.readUntil("40 120")
+	assert.NotContains(t, second.readReplayed(), "40 120")
 
 	assert.True(t, listKept(t, session)[0].IsAttached)
 
@@ -206,6 +243,63 @@ func TestAgent_Shells_End(t *testing.T) {
 
 	// Ending one that is not there is fine.
 	endKept(t, session, uuid.NewString())
+}
+
+// A program left in the background keeps the shell's terminal open. The
+// shell is over all the same, and the agent must be able to let it go.
+func TestAgent_Shells_EndThoughAProgramKeepsTheTerminal(t *testing.T) {
+	t.Parallel()
+
+	t.Run("the shell exits", func(t *testing.T) {
+		t.Parallel()
+
+		kaze := newFakeKaze(t)
+		startAgent(t, kaze, fakeDaemon(t, ""), asSelf(t))
+		session := kaze.nextSession()
+
+		shell := openKept(t, session, uuid.NewString())
+		shell.leaveBehind()
+
+		shell.send("exit 3\n")
+		assert.Equal(t, int32(3), shell.readExit())
+		assert.Empty(t, listKept(t, session), "an ended shell is forgotten")
+	})
+
+	t.Run("ended on request", func(t *testing.T) {
+		t.Parallel()
+
+		kaze := newFakeKaze(t)
+		startAgent(t, kaze, fakeDaemon(t, ""), asSelf(t))
+		session := kaze.nextSession()
+		id := uuid.NewString()
+
+		shell := openKept(t, session, id)
+		shell.leaveBehind()
+
+		endKept(t, session, id)
+		assert.Equal(t, tunnel.ClosedEnded, shell.readClosed())
+		assert.Empty(t, listKept(t, session))
+	})
+
+	t.Run("the agent stops", func(t *testing.T) {
+		t.Parallel()
+
+		kaze := newFakeKaze(t)
+		_, stop := startAgent(t, kaze, fakeDaemon(t, ""), asSelf(t))
+		session := kaze.nextSession()
+
+		// One whose shell has exited already, and one that still runs.
+		exited := openKept(t, session, uuid.NewString())
+		exited.leaveBehind()
+		exited.send("exit\n")
+		exited.readExit()
+
+		running := openKept(t, session, uuid.NewString())
+		running.leaveBehind()
+
+		// stop fails the test when the agent does not stop in time.
+		require.NoError(t, stop())
+	})
 }
 
 func TestAgent_Shells_EndWhenIdle(t *testing.T) {

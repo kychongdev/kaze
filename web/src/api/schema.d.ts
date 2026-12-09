@@ -1047,6 +1047,11 @@ export interface paths {
          *       the server's agent keeps the shell running when this connection
          *       ends (`keeps_terminals` on the server); `id` then reconnects to it
          *       (`attachTerminal`).
+         *     - `{"type":"replayed"}` once, for a kept shell: the output before it
+         *       is what the agent had kept, what follows is printed now. A terminal
+         *       that answers questions in the output (where the cursor is, which
+         *       colours it has) must not send the answers to the old output; the
+         *       programs that asked got theirs long ago.
          *     - `{"type":"idle_warning","seconds":60}` a while before an idle shell
          *       is closed. Typing, or output, keeps it open.
          *     - Then one of these, and the connection closes:
@@ -1115,7 +1120,8 @@ export interface paths {
          * End an open terminal the agent keeps.
          * @description Its owner may end their own; a superadmin may end anyone's. A
          *     connection attached to it gets `{"type":"ended"}`. The answer comes
-         *     once the shell is gone.
+         *     once the shell is gone. While the server is offline the shell cannot
+         *     be ended: the answer is 503, and it stays in the list.
          */
         delete: operations["endTerminal"];
         options?: never;
@@ -1139,11 +1145,13 @@ export interface paths {
          * @description Only the user who opened the shell may reconnect, and only while they
          *     may still open one of its kind (`terminal.open`, or `container.exec`
          *     for a shell in a container). The server sends what the shell printed
-         *     lately, at most 256 KiB, then goes on live. A connection that was
-         *     attached before gets `{"type":"taken_over"}`.
+         *     lately, at most 256 KiB, then `{"type":"replayed"}`, then goes on
+         *     live. A connection that was attached before gets
+         *     `{"type":"taken_over"}`.
          *
          *     The messages are those of `openTerminal`. A shell that has ended is
-         *     answered with 404.
+         *     answered with 404, and a server that is offline with 503: its shells
+         *     may still be running.
          */
         get: operations["attachTerminal"];
         put?: never;

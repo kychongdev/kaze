@@ -60,6 +60,11 @@ const (
 	// execMessageTakenOver is sent when a kept shell was opened in another
 	// window. It goes on there.
 	execMessageTakenOver = "taken_over"
+	// execMessageReplayed is sent once on a kept shell: the output before
+	// it was kept by the agent, what follows is printed now. What the
+	// client's terminal answers to the output before it is not for the
+	// shell.
+	execMessageReplayed = "replayed"
 )
 
 // auditKindTerminal is the audit target kind of a kept shell.
@@ -97,11 +102,15 @@ type execMessage struct {
 	Kept *bool  `json:"kept,omitempty"`
 }
 
-// keptShell is a shell its agent keeps: the agent does the idle timing and
-// says when the shell was ended from elsewhere.
+// keptShell is a shell its agent may keep: the agent then does the idle
+// timing, says when the shell was ended from elsewhere, and says where the
+// output it kept ends.
 type keptShell interface {
 	shell
+	// IsKept reports whether the agent keeps this one.
+	IsKept() bool
 	OnIdleWarning(warn func(seconds int))
+	OnReplayed(replayed func())
 }
 
 // execResponse is the response of the exec operation: it turns the request
@@ -351,12 +360,17 @@ func (s *Server) runTerminal(ctx context.Context, conn *websocket.Conn, session 
 
 	var pumps sync.WaitGroup
 
-	// Set before the output pump reads, which is what calls it.
+	// A host terminal of an agent that keeps no shells is the same type,
+	// and is timed here like a container's.
 	kept, isKept := session.(keptShell)
-	if isKept {
-		// The agent times a kept shell, attached or not, and warns.
+	if isKept && kept.IsKept() {
+		// Both are set before the output pump reads, which is what calls
+		// them. The agent times a kept shell, attached or not, and warns.
 		kept.OnIdleWarning(func(seconds int) {
 			sendControl(ctx, conn, execMessage{Type: execMessageIdleWarning, Seconds: seconds})
+		})
+		kept.OnReplayed(func() {
+			sendControl(ctx, conn, execMessage{Type: execMessageReplayed})
 		})
 	} else {
 		pumps.Go(func() {

@@ -99,7 +99,22 @@ of its `terminal_sessions` record. What the plan did not say:
   an End button. `GET /servers/{id}/terminals?everyone=true` lists them.
 - **Closing a tab** ends its shell (`DELETE /servers/{id}/terminals/{tid}`);
   leaving the page or reloading does not. A lost connection offers
-  "Reconnect here".
+  "Reconnect here". Closing a tab that lost its connection ends the shell
+  too; closing one that another window took over does not, since the shell
+  is in use there.
+- **While the server is offline** a shell can be neither reconnected to nor
+  ended. Kaze says that the server is offline, the tab keeps its shell and
+  "Reconnect here", and the record stays open until the agent is back.
+- **A shell is over when its own process exits**, also when a program it
+  left in the background still has its terminal open (`some-server &`, then
+  `exit`). The agent then closes the terminal, as closing a terminal window
+  would. Without this such a shell could not be ended, and its agent could
+  not stop or be upgraded.
+- **The replayed output is marked.** After the kept output the agent sends
+  a `replayed` frame, and the browser gets `{"type":"replayed"}`. Until
+  then the browser's terminal sends nothing to the shell: programs such as
+  vim ask the terminal questions in their output, and the terminal would
+  answer the old ones again, as if typed.
 
 A reload, leaving the page or a dropped connection no longer ends a shell. A
 shell ends only when it times out, when its tab is closed, or for the

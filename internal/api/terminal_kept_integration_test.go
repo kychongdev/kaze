@@ -47,7 +47,35 @@ func listTerminals(browser *client, serverID uuid.UUID, isEveryone bool) []opena
 	return terminals
 }
 
-// readMessage reads until the next text message and returns it.
+// readReplayed reads until the server said that the kept output is through,
+// and returns that output.
+func (term *shellClient) readReplayed() string {
+	term.t.Helper()
+
+	ctx, cancel := context.WithTimeout(term.t.Context(), waitFor)
+	defer cancel()
+
+	for term.replayedAt == nil {
+		kind, data, err := term.conn.Read(ctx)
+		require.NoError(term.t, err, "waiting for the replayed message, got so far: %q", term.output.String())
+
+		if kind == websocket.MessageBinary {
+			term.output.Write(data)
+
+			continue
+		}
+
+		var message execMessage
+
+		require.NoError(term.t, json.Unmarshal(data, &message))
+		require.True(term.t, term.note(message), "unexpected text message: %s", data)
+	}
+
+	return term.output.String()[:*term.replayedAt]
+}
+
+// readMessage reads until the next text message that says how the terminal
+// ended, and returns it.
 func (term *shellClient) readMessage() execMessage {
 	term.t.Helper()
 
@@ -67,6 +95,10 @@ func (term *shellClient) readMessage() execMessage {
 		var message execMessage
 
 		require.NoError(term.t, json.Unmarshal(data, &message))
+
+		if term.note(message) {
+			continue
+		}
 
 		return message
 	}
@@ -106,13 +138,17 @@ func TestKeptTerminal_SurvivesAReload(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, http.StatusSwitchingProtocols, status)
 
-	// What the shell printed before is replayed, and it is the same shell.
+	// What the shell printed before is replayed, and the browser is told
+	// where that ends: its terminal must not answer old output.
 	again := &shellClient{t: t, conn: conn}
 	assert.Equal(t, id, again.id())
-	again.readUntil("before-21")
+	assert.Contains(t, again.readReplayed(), "before-21")
+
+	// It is the same shell.
 	again.send("echo after-$KEPT; stty size\n")
 	again.readUntil("after-marker")
 	again.readUntil("20 90")
+	assert.NotContains(t, again.readReplayed(), "after-marker")
 
 	reconnect := h.awaitAudit(admin, "terminal.reconnect", openapi.Ok)
 	assert.Equal(t, "terminal:"+id.String(), reconnect.Target)
@@ -289,13 +325,25 @@ func TestKeptTerminal_AgentRestart(t *testing.T) {
 	h := newHarness(t)
 	_, admin := h.superadmin()
 
-	term, _ := openKept(t, admin, h.server.ID)
+	term, id := openKept(t, admin, h.server.ID)
 	require.NoError(t, term.conn.Close(websocket.StatusGoingAway, ""))
 
 	// An agent that stops ends its shells. Once it is back, Kaze sees
 	// that the shell is gone.
 	h.stopAgent()
 	h.awaitStatus(h.server.ID, hub.StatusOffline)
+
+	// Meanwhile Kaze cannot know, and says why nothing can be done: the
+	// server is offline, not that its agent is too old.
+	_, status, err := admin.dialExec(attachRoute(h.server.ID, id), nil)
+	require.Error(t, err)
+	assert.Equal(t, http.StatusServiceUnavailable, status)
+
+	detail := admin.delete(terminalsRoute(h.server.ID) + "/" + id.String()).problem(http.StatusServiceUnavailable)
+	assert.Equal(t, "The server is offline.", detail)
+	assert.Len(t, h.sessionsOf(h.server.ID), 1)
+	assert.Nil(t, h.sessionsOf(h.server.ID)[0].EndedAt, "the record stays open")
+
 	h.stopAgent = h.startAgent(h.agentConfig)
 	h.awaitStatus(h.server.ID, hub.StatusOnline)
 

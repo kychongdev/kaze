@@ -37,7 +37,8 @@ var errShellExists = errors.New("agent: a shell with this id exists")
 // shellProcess is the program behind a kept shell: a shell on this server
 // in a pseudo-terminal, or one inside a container through Docker.
 type shellProcess interface {
-	// Read gives what the shell prints. It fails once the shell is gone.
+	// Read gives what the shell prints. It fails once the shell is gone,
+	// also when programs it started still run, and once End was called.
 	Read(p []byte) (int, error)
 	// Write sends what the user types.
 	Write(p []byte) (int, error)
@@ -328,10 +329,10 @@ func (s *keptShell) writeLocked(write func(conn net.Conn) error) {
 	_ = conn.SetWriteDeadline(time.Time{})
 }
 
-// attach makes conn the shell's stream: it sends the kept output, then
-// passes on what follows and applies what Kaze sends, until the stream
-// ends, another one attaches or the shell is gone. It reports false when
-// the shell was already gone.
+// attach makes conn the shell's stream: it sends the kept output and says
+// where it ends, then passes on what follows and applies what Kaze sends,
+// until the stream ends, another one attaches or the shell is gone. It
+// reports false when the shell was already gone.
 func (s *keptShell) attach(conn net.Conn, cols, rows uint16) bool {
 	s.mu.Lock()
 
@@ -352,6 +353,8 @@ func (s *keptShell) attach(conn net.Conn, cols, rows uint16) bool {
 
 	history := s.history
 	s.writeLocked(func(conn net.Conn) error { return tunnel.WriteData(conn, history) })
+	// Output waits for s.mu, so everything after this frame is new.
+	s.writeLocked(func(conn net.Conn) error { return tunnel.WriteReplayed(conn) })
 
 	isAttached := s.attached == conn
 	s.mu.Unlock()
@@ -399,7 +402,7 @@ func (s *keptShell) readInput(conn net.Conn) {
 		case tunnel.FrameResize:
 			s.touch()
 			_ = s.process.Resize(frame.Cols, frame.Rows)
-		case tunnel.FrameExit, tunnel.FrameIdleWarning, tunnel.FrameClosed:
+		case tunnel.FrameExit, tunnel.FrameIdleWarning, tunnel.FrameClosed, tunnel.FrameReplayed:
 			// Only the agent sends these.
 			return
 		}

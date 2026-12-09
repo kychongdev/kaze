@@ -46,8 +46,8 @@ const MinProtocolVersion = 1
 // have. A feature checks the agent's version against its own constant.
 const (
 	// ProtocolKeepsShells brought StreamShell, the terminal frames
-	// FrameIdleWarning and FrameClosed, and OutputInstalled on command
-	// streams.
+	// FrameIdleWarning, FrameClosed and FrameReplayed, and OutputInstalled
+	// on command streams.
 	ProtocolKeepsShells = 2
 )
 

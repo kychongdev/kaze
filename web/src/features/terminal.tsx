@@ -1,5 +1,5 @@
 import { useRef, useState, type KeyboardEvent } from "react"
-import { useSuspenseQuery } from "@tanstack/react-query"
+import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query"
 import { FitAddon } from "@xterm/addon-fit"
 import { Terminal as Xterm } from "@xterm/xterm"
 import {
@@ -21,7 +21,7 @@ import {
   unwrap,
   type OpenTerminal,
 } from "@/api/client"
-import { terminalsQuery } from "@/api/queries"
+import { serverQuery, terminalsQuery } from "@/api/queries"
 import { Button } from "@/components/ui/button"
 import {
   Empty,
@@ -510,6 +510,7 @@ function TerminalSession({
       : `/servers/${encodeURIComponent(serverId)}/terminals/` +
         `${encodeURIComponent(shellId)}/attach`
   const host = useRef<HTMLDivElement>(null)
+  const queryClient = useQueryClient()
   const [status, setStatus] = useState<Status>({ kind: "connecting" })
   // Once Kaze warned that the shell closes for lack of activity: the
   // seconds it gave, and how many of them are left.
@@ -565,9 +566,19 @@ function TerminalSession({
     // follows is not reported as a lost connection.
     let hasEnded = false
     let wasOpen = false
+    // Set once this goes, for what is still under way then.
+    let isGone = false
     // The shell the server keeps, once it said so. It survives this
     // connection.
     let keptId = shellId
+    // Set when the shell is over, or goes on in another window: closing
+    // the tab then has nothing to end.
+    let isOutOfHands = false
+    // A shell that is reconnected to first prints its latest output again.
+    // Programs asked the terminal things in it, such as where the cursor
+    // is, and the terminal answers again, as if typed. Until the server
+    // says that the old output is through, nothing is sent to the shell.
+    let isReplaying = shellId !== undefined
     // Kept here too, so output does not cause a render per piece.
     let isWarned = false
     // Counts the seconds of the warning down on screen.
@@ -592,6 +603,42 @@ function TerminalSession({
       stopWarning()
       setStatus(next)
       onStateChange(next.kind === "detached" ? "detached" : "ended")
+    }
+
+    // The browser is not told why a WebSocket could not be opened. With
+    // the server offline the shell may well be running, so the tab keeps
+    // it and offers to reconnect.
+    const endFailedReconnect = async () => {
+      let isOnline = false
+
+      try {
+        const server = await queryClient.fetchQuery({
+          ...serverQuery(serverId),
+          staleTime: 0,
+        })
+
+        isOnline = server.status === "online"
+      } catch {
+        // Kaze cannot be reached either.
+      }
+
+      if (isGone) {
+        return
+      }
+
+      end(
+        isOnline
+          ? {
+              kind: "closed",
+              reason:
+                "This terminal could not be reconnected. Its shell may have ended.",
+            }
+          : {
+              kind: "detached",
+              reason:
+                "This terminal could not be reconnected: the server cannot be reached. Its shell may still be running there.",
+            }
+      )
     }
 
     socket.onopen = () => {
@@ -624,21 +671,31 @@ function TerminalSession({
       if (message.type === "opened") {
         keptId = message.kept ? message.id : undefined
         onOpened(keptId)
+      } else if (message.type === "replayed") {
+        // Written after the old output, so this runs once the terminal
+        // has worked through all of it.
+        terminal.write("", () => {
+          isReplaying = false
+        })
       } else if (message.type === "ended") {
+        isOutOfHands = true
         end({
           kind: "closed",
           reason:
             "The shell was ended elsewhere: closed in another window, by an administrator, or because your access changed.",
         })
       } else if (message.type === "taken_over") {
+        isOutOfHands = true
         end({
           kind: "detached",
           reason:
             "This terminal was opened in another window and goes on there.",
         })
       } else if (message.type === "exit") {
+        isOutOfHands = true
         end({ kind: "exited", code: message.code ?? 0 })
       } else if (message.type === "idle") {
+        isOutOfHands = true
         end({
           kind: "closed",
           reason:
@@ -677,17 +734,23 @@ function TerminalSession({
         return
       }
 
+      if (!wasOpen && shellId !== undefined) {
+        void endFailedReconnect()
+
+        return
+      }
+
       end({
         kind: "closed",
-        reason: wasOpen
-          ? "The connection was lost."
-          : shellId !== undefined
-            ? "This terminal could not be reconnected. Its shell may have ended."
-            : unopened,
+        reason: wasOpen ? "The connection was lost." : unopened,
       })
     }
 
     const typed = terminal.onData((data) => {
+      if (isReplaying) {
+        return
+      }
+
       if (socket.readyState === WebSocket.OPEN) {
         clearWarning()
         socket.send(encoder.encode(data))
@@ -705,6 +768,7 @@ function TerminalSession({
     observer.observe(element)
 
     return () => {
+      isGone = true
       window.clearInterval(countdown)
       observer.disconnect()
       typed.dispose()
@@ -713,18 +777,19 @@ function TerminalSession({
       terminal.dispose()
       xterm.current = null
 
-      if (!isClosed() || hasEnded) {
-        // Leaving the page only lets go of a kept shell.
+      // Leaving the page only lets go of a kept shell. Closing the tab ends
+      // it, also when the tab had lost its connection to it: the shell
+      // would run on with no tab. One that another window took over is
+      // left to that window.
+      const mustEnd = isClosed() && !isOutOfHands
+
+      if (!mustEnd || keptId !== undefined || hasEnded) {
         socket.onmessage = null
         socket.close()
 
-        return
-      }
-
-      if (keptId !== undefined) {
-        socket.onmessage = null
-        socket.close()
-        void endShell(serverId, keptId)
+        if (mustEnd && keptId !== undefined) {
+          void endShell(serverId, keptId)
+        }
 
         return
       }

@@ -17,10 +17,15 @@ func TestShellFrames_RoundTrip(t *testing.T) {
 
 	var wire bytes.Buffer
 
+	require.NoError(t, WriteReplayed(&wire))
 	require.NoError(t, WriteIdleWarning(&wire, 60))
 	require.NoError(t, WriteClosed(&wire, ClosedTakenOver))
 
 	frame, err := ReadFrame(&wire, nil)
+	require.NoError(t, err)
+	assert.Equal(t, Frame{Kind: FrameReplayed}, frame)
+
+	frame, err = ReadFrame(&wire, nil)
 	require.NoError(t, err)
 	assert.Equal(t, Frame{Kind: FrameIdleWarning, Seconds: 60}, frame)
 
@@ -36,6 +41,11 @@ func TestShellFrames_RoundTrip(t *testing.T) {
 
 	wire.Reset()
 	require.NoError(t, writeFrame(&wire, FrameIdleWarning, []byte{1}))
+	_, err = ReadFrame(&wire, nil)
+	require.ErrorIs(t, err, errProtocol)
+
+	wire.Reset()
+	require.NoError(t, writeFrame(&wire, FrameReplayed, []byte{1}))
 	_, err = ReadFrame(&wire, nil)
 	require.ErrorIs(t, err, errProtocol)
 }

@@ -22,8 +22,9 @@ const (
 	// Kaze closes the stream the shell goes on with nobody attached.
 	ShellOpen ShellAction = "open"
 	// ShellAttach attaches the stream to a shell that is running. The
-	// agent first sends the output it kept, then what follows. A stream
-	// that was attached before is closed with ClosedTakenOver.
+	// agent first sends the output it kept, then FrameReplayed, then what
+	// follows. A stream that was attached before is closed with
+	// ClosedTakenOver.
 	ShellAttach ShellAction = "attach"
 	// ShellEnd ends a shell. The agent closes the stream once the shell is
 	// gone, or at once when there is no such shell.

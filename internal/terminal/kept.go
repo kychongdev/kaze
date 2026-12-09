@@ -216,14 +216,24 @@ func (s *Service) Get(ctx context.Context, serverID, id uuid.UUID) (OpenShell, e
 	return toOpenShell(row), nil
 }
 
+// isTooOld reports whether the server's agent is connected and does not
+// keep shells. An agent that is not connected is left to the opener, whose
+// error says that the server is offline: its shells may well be running.
+func (s *Service) isTooOld(serverID uuid.UUID) bool {
+	version, isConnected := s.opener.Protocol(serverID)
+
+	return isConnected && version < tunnel.ProtocolKeepsShells
+}
+
 // Attach attaches a new stream to a kept shell. The agent first sends what
 // the shell printed lately. A stream that was attached before is told that
 // it was taken over.
 //
 // It returns ErrNotFound when the shell has ended; its record is then
-// ended too.
+// ended too. It returns ErrNotKept when the agent does not keep shells,
+// and the opener's errors as they are, as when the server is offline.
 func (s *Service) Attach(ctx context.Context, serverID, id uuid.UUID, cols, rows uint) (*Session, error) {
-	if !s.KeepsShells(serverID) {
+	if s.isTooOld(serverID) {
 		return nil, ErrNotKept
 	}
 
@@ -251,8 +261,12 @@ func (s *Service) Attach(ctx context.Context, serverID, id uuid.UUID, cols, rows
 
 // EndKept ends a kept shell and its record. It returns once the agent says
 // the shell is gone. A stream attached to it is told that it was ended.
+//
+// It returns ErrNotKept when the agent does not keep shells, and the
+// opener's errors as they are: while the server is offline the shell
+// cannot be ended, and its record stays open.
 func (s *Service) EndKept(ctx context.Context, serverID, id uuid.UUID) error {
-	if !s.KeepsShells(serverID) {
+	if s.isTooOld(serverID) {
 		return ErrNotKept
 	}
 

@@ -578,6 +578,7 @@ func TestStreamType_ValuesAreFixed(t *testing.T) {
 
 	assert.Equal(t, FrameIdleWarning, FrameKind(4))
 	assert.Equal(t, FrameClosed, FrameKind(5))
+	assert.Equal(t, FrameReplayed, FrameKind(6))
 	assert.Equal(t, []ClosedReason{1, 2, 3, 4}, []ClosedReason{ClosedIdle, ClosedEnded, ClosedTakenOver, ClosedAgentStopping})
 	assert.Equal(t, OutputInstalled, OutputKind(4))
 }
