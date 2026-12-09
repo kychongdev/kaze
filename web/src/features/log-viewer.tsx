@@ -197,9 +197,25 @@ function LogStream({
 
     setCurrentMatch(key)
     setIsAtEnd(false)
-    scroller.current
-      ?.querySelector(`[data-match="${key}"]`)
-      ?.scrollIntoView({ block: "center" })
+
+    // The log is scrolled, not the page: scrollIntoView would move every
+    // scrolling box around the match, the page included.
+    const box = scroller.current
+    const mark = box?.querySelector(`[data-match="${key}"]`)
+
+    if (box && mark) {
+      const boxEdges = box.getBoundingClientRect()
+      const markEdges = mark.getBoundingClientRect()
+
+      box.scrollTop +=
+        markEdges.top +
+        markEdges.height / 2 -
+        (boxEdges.top + box.clientHeight / 2)
+      box.scrollLeft +=
+        markEdges.left +
+        markEdges.width / 2 -
+        (boxEdges.left + box.clientWidth / 2)
+    }
   }
 
   function onScroll() {
