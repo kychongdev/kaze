@@ -75,6 +75,12 @@ reasons below.
   `tunnel.ProtocolVersion`. Agents of the old version keep today's
   behaviour until they are upgraded, and the dashboard says so on their
   terminals.
+- **Also in the same protocol version** (backend review finding 2): the
+  agent says when it has installed a Compose project's files on disk, and
+  Kaze makes the new revision current only after that. Today it does so
+  once the files are sent, so a server whose disk is full or whose folder
+  cannot be written keeps an older revision than the database says. Old
+  agents keep today's behaviour.
 - **Reconnecting.** Only the user who opened a shell can reconnect to it,
   from any browser they are signed in on. Opening the terminal page shows
   their open shells on that server as tabs; the saved output is replayed
