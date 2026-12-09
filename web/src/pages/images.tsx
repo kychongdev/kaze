@@ -499,16 +499,12 @@ function RemoveImage({
   const names = row.image.tags.filter((tag) => tag !== "<none>:<none>")
   const tags = names.length > 1 ? names : []
 
-  // Without its "sha256:", which the API also takes: a colon in a path is
-  // sent as %3A, and the API's check of the ID does not read that.
-  const iid = row.image.id.replace(/^sha256:/, "")
-
   const remove = useMutation({
     mutationFn: async () => {
       if (tags.length === 0) {
         return unwrap(
           api.DELETE("/servers/{id}/docker/images/{iid}", {
-            params: { path: { id: serverId, iid } },
+            params: { path: { id: serverId, iid: row.image.id } },
           })
         )
       }
@@ -517,7 +513,7 @@ function RemoveImage({
         await unwrap(
           api.DELETE("/servers/{id}/docker/images/{iid}", {
             params: {
-              path: { id: serverId, iid },
+              path: { id: serverId, iid: row.image.id },
               query: { tag },
             },
           })

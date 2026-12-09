@@ -3,10 +3,12 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"runtime/debug"
 	"slices"
 	"strings"
@@ -231,6 +233,13 @@ func (s *Server) resolveOperation(next http.Handler) http.Handler {
 		op, isKnown := s.operations[route.Operation.OperationID]
 		if !isKnown {
 			s.writeProblem(w, r, http.StatusNotFound, "No such endpoint.")
+
+			return
+		}
+
+		pathParams, err = unescapePathParams(pathParams)
+		if err != nil {
+			s.writeProblem(w, r, http.StatusBadRequest, "The address of the request is not valid.")
 
 			return
 		}
@@ -601,6 +610,25 @@ func (s *Server) recordDenied(ctx context.Context, r *http.Request, user identit
 	}
 
 	s.audit.Record(ctx, entry)
+}
+
+// unescapePathParams decodes the values the spec router read from the
+// path. It hands them over as they were sent, so an image ID whose colon a
+// browser sent as %3A would fail its pattern, while the handler, which gets
+// the decoded value, would have taken it.
+func unescapePathParams(params map[string]string) (map[string]string, error) {
+	decoded := make(map[string]string, len(params))
+
+	for name, value := range params {
+		unescaped, err := url.PathUnescape(value)
+		if err != nil {
+			return nil, fmt.Errorf("path parameter %s: %w", name, err)
+		}
+
+		decoded[name] = unescaped
+	}
+
+	return decoded, nil
 }
 
 // validateRequest checks parameters and the body against the OpenAPI spec.

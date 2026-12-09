@@ -210,3 +210,17 @@ func TestBodyLimitFor(t *testing.T) {
 	assert.Greater(t, int64(maxComposeBodyBytes), int64(2*2*tunnel.MaxCommandFileBytes),
 		"two files, each twice as long as JSON")
 }
+
+func TestUnescapePathParams(t *testing.T) {
+	t.Parallel()
+
+	decoded, err := unescapePathParams(map[string]string{
+		"iid": "sha256%3Aabc",
+		"cid": "web",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"iid": "sha256:abc", "cid": "web"}, decoded)
+
+	_, err = unescapePathParams(map[string]string{"cid": "bad%zz"})
+	require.Error(t, err)
+}

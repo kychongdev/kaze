@@ -524,6 +524,10 @@ func TestDocker_Images(t *testing.T) {
 	admin.get(route).expect(http.StatusOK).decode(&inspected)
 	assert.Equal(t, image.Id, inspected.ID)
 
+	// Browsers send the colon of an ID as %3A. It is the same ID.
+	escaped := h.dockerRoute("/images/" + strings.Replace(image.Id, ":", "%3A", 1))
+	admin.get(escaped).expect(http.StatusOK)
+
 	// A pull reports progress and says when it is done.
 	pull := admin.stream(http.MethodPost, h.dockerRoute("/images/pull"), map[string]any{"image": testImage})
 	updates := pull.until("done")
