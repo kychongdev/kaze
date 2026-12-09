@@ -649,9 +649,20 @@ func (s *Service) send(ctx context.Context) {
 }
 
 func (s *Service) deliverAll(ctx context.Context, item delivery) {
-	rows, err := s.queries.ListAlertChannelsByIDs(ctx, item.channelIDs)
+	rows, err := s.channelsOf(ctx, item)
 	if err != nil {
+		// Kaze is stopping: this is sent at the next start.
+		if ctx.Err() != nil {
+			return
+		}
+
+		// Given up, like a channel that did not answer. It is recorded as
+		// done so that a restart, perhaps weeks later, does not send old
+		// news. If the database is still away the record fails as well,
+		// and the next start does send it: late is better than never.
 		s.logger.ErrorContext(ctx, "listing alert channels failed", slog.Any("error", err))
+		s.noteFailure(ctx, item.eventID, "Not sent: Kaze could not read the channels of the rule.")
+		s.markNotified(ctx, item)
 
 		return
 	}
@@ -687,11 +698,42 @@ func (s *Service) deliverAll(ctx context.Context, item delivery) {
 	s.markNotified(ctx, item)
 }
 
-func (s *Service) deliverWithRetries(ctx context.Context, kind string, config channelConfig, note Notification) error {
-	err := s.deliver(ctx, kind, config, note)
+// channelsOf reads the channels item goes to. It tries again as a delivery
+// does: a database that was away for a moment must not cost the
+// notification.
+func (s *Service) channelsOf(ctx context.Context, item delivery) ([]store.AlertChannel, error) {
+	var rows []store.AlertChannel
 
-	for _, delay := range s.retryDelays {
-		if err == nil || errors.Is(err, ErrEmailOff) {
+	err := tryAgain(ctx, s.retryDelays, func(error) bool { return false }, func() error {
+		var err error
+
+		rows, err = s.queries.ListAlertChannelsByIDs(ctx, item.channelIDs)
+
+		return err
+	})
+
+	return rows, err
+}
+
+func (s *Service) deliverWithRetries(ctx context.Context, kind string, config channelConfig, note Notification) error {
+	// Email that is switched off stays off: trying again changes nothing.
+	isEmailOff := func(err error) bool { return errors.Is(err, ErrEmailOff) }
+
+	return tryAgain(ctx, s.retryDelays, isEmailOff, func() error {
+		return s.deliver(ctx, kind, config, note)
+	})
+}
+
+// tryAgain calls attempt until it returns nil, or an error isFinal says is
+// not worth another try, or it has failed once more than there are delays.
+// It waits delays[0] before the second try, delays[1] before the third,
+// and so on. It returns the last error, or the context's when ctx ends
+// during a wait.
+func tryAgain(ctx context.Context, delays []time.Duration, isFinal func(error) bool, attempt func() error) error {
+	err := attempt()
+
+	for _, delay := range delays {
+		if err == nil || isFinal(err) {
 			return err
 		}
 
@@ -705,7 +747,7 @@ func (s *Service) deliverWithRetries(ctx context.Context, kind string, config ch
 		case <-timer.C:
 		}
 
-		err = s.deliver(ctx, kind, config, note)
+		err = attempt()
 	}
 
 	return err

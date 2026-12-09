@@ -1,11 +1,79 @@
 package alerts
 
 import (
+	"context"
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
+
+func TestTryAgain(t *testing.T) {
+	t.Parallel()
+
+	errAway := errors.New("away")
+	errFinal := errors.New("final")
+	delays := []time.Duration{time.Millisecond, time.Millisecond}
+	isFinal := func(err error) bool { return errors.Is(err, errFinal) }
+
+	// failing returns an attempt that fails with err the first failures
+	// times, and counts its calls.
+	failing := func(failures int, err error) (attempt func() error, calls *int) {
+		calls = new(int)
+
+		return func() error {
+			*calls++
+
+			if *calls <= failures {
+				return err
+			}
+
+			return nil
+		}, calls
+	}
+
+	t.Run("stops at the first success", func(t *testing.T) {
+		t.Parallel()
+
+		attempt, calls := failing(2, errAway)
+
+		require.NoError(t, tryAgain(t.Context(), delays, isFinal, attempt))
+		assert.Equal(t, 3, *calls)
+	})
+
+	t.Run("gives up after one try more than there are delays", func(t *testing.T) {
+		t.Parallel()
+
+		attempt, calls := failing(10, errAway)
+
+		require.ErrorIs(t, tryAgain(t.Context(), delays, isFinal, attempt), errAway)
+		assert.Equal(t, 3, *calls)
+	})
+
+	t.Run("does not try a final error again", func(t *testing.T) {
+		t.Parallel()
+
+		attempt, calls := failing(10, errFinal)
+
+		require.ErrorIs(t, tryAgain(t.Context(), delays, isFinal, attempt), errFinal)
+		assert.Equal(t, 1, *calls)
+	})
+
+	t.Run("stops waiting when the context ends", func(t *testing.T) {
+		t.Parallel()
+
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+
+		attempt, calls := failing(10, errAway)
+
+		err := tryAgain(ctx, []time.Duration{time.Hour}, isFinal, attempt)
+		require.ErrorIs(t, err, context.Canceled)
+		assert.Equal(t, 1, *calls)
+	})
+}
 
 func TestFormatPct(t *testing.T) {
 	t.Parallel()
