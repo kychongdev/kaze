@@ -1,8 +1,8 @@
 # Kaze: dashboard enhancements
 
-Status: agreed, 2026-12-09. Nothing here is built yet. These are smaller
-changes than the phases in [PLAN-2.md](PLAN-2.md); each item can be built and
-shipped on its own. Each says what is there today and what was decided. The
+Status: agreed, 2026-12-09. Items 1, 5, 7 and 8 are built; the others are
+not yet. These are smaller changes than the phases in [PLAN-2.md](PLAN-2.md);
+each item can be built and shipped on its own. Each says what is there today and what was decided. The
 rules of [PLAN.md](PLAN.md) hold: every new operation declares its access and
 audit, schema changes go in a new migration and need a human review, a
 change to what a tunnel stream carries needs a new `tunnel.ProtocolVersion`,
@@ -18,6 +18,8 @@ and UI work follows `web/DESIGN.md`.
 5. Item 2, step B (terminals that survive a reload): the largest change.
 
 ## 1. A signed-in user who opens /login goes to the dashboard
+
+**Status: built** (2026-12-09).
 
 **Today.** `/login` has no check (`web/src/router.tsx`, `loginRoute`). A
 signed-in user who opens it sees the sign-in form again.
@@ -174,6 +176,8 @@ pull, tag, remove, prune):
 
 ## 5. Environment values hidden until "Show"
 
+**Status: built** (2026-12-09).
+
 **Today.** Environment values are shown in plain text in three places: the
 Details tab of a container (`pages/container.tsx`, "Environment"), the
 `.env` field of the Compose editor (`features/compose-editor.tsx`), and the
@@ -217,6 +221,8 @@ action in a row is clicked.
 
 ## 7. The sidebar marks the current page with the primary colour
 
+**Status: built** (2026-12-09).
+
 **Today.** The current page's item has the grey accent background and a
 2 px stripe in the sidebar's text colour (`components/app-shell.tsx`).
 
@@ -229,6 +235,8 @@ text on `--sidebar-primary` is about 4.4:1 in the light theme and 3.5:1 in
 the dark one, both under the 4.5:1 that small text needs.
 
 ## 8. Searching the log
+
+**Status: built** (2026-12-09).
 
 **Today.** The log has no search; the browser's own find works only on the
 lines on screen and loses its place as new lines arrive.
