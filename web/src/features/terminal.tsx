@@ -44,12 +44,6 @@ import { cn } from "@/lib/utils"
  */
 export const MAX_TABS = 5
 
-/**
- * How many minutes a new terminal may go without typing or output while no
- * window is connected to it, unless its owner picks another number.
- */
-const DEFAULT_IDLE_MINUTES = 10
-
 /** The most minutes that can be picked: a day. */
 const MAX_IDLE_MINUTES = 1440
 
@@ -96,15 +90,19 @@ export function ContainerTerminal({
   serverId,
   containerId,
   keepsTerminals,
+  idleMinutes,
 }: {
   serverId: string
   containerId: string
   /** Whether the server's agent keeps terminals open across reloads. */
   keepsTerminals: boolean
+  /** The server's idle limit of a new terminal, in minutes. */
+  idleMinutes: number
 }) {
   return (
     <TerminalTabs
       keepsTerminals={keepsTerminals}
+      idleMinutes={idleMinutes}
       target={{
         serverId,
         path:
@@ -124,14 +122,18 @@ export function ContainerTerminal({
 export function HostTerminal({
   serverId,
   keepsTerminals,
+  idleMinutes,
 }: {
   serverId: string
   /** Whether the server's agent keeps terminals open across reloads. */
   keepsTerminals: boolean
+  /** The server's idle limit of a new terminal, in minutes. */
+  idleMinutes: number
 }) {
   return (
     <TerminalTabs
       keepsTerminals={keepsTerminals}
+      idleMinutes={idleMinutes}
       target={{
         serverId,
         path: `/servers/${encodeURIComponent(serverId)}/terminal`,
@@ -162,9 +164,11 @@ type Tab = {
 function TerminalTabs({
   target,
   keepsTerminals,
+  idleMinutes,
 }: {
   target: Target
   keepsTerminals: boolean
+  idleMinutes: number
 }) {
   // Read once: a server that drops and comes back must not swap the tabs.
   const [isKept] = useState(keepsTerminals)
@@ -176,16 +180,28 @@ function TerminalTabs({
           This server&apos;s agent ends a terminal when the page reloads or the
           connection drops. Upgrade the agent to keep terminals open.
         </p>
-        <TabRow target={target} kept={[]} elsewhere={0} isKept={false} />
+        <TabRow
+          target={target}
+          kept={[]}
+          elsewhere={0}
+          isKept={false}
+          defaultMinutes={idleMinutes}
+        />
       </div>
     )
   }
 
-  return <KeptTabs target={target} />
+  return <KeptTabs target={target} idleMinutes={idleMinutes} />
 }
 
 /** The tabs of a server whose agent keeps terminals: yours come back. */
-function KeptTabs({ target }: { target: Target }) {
+function KeptTabs({
+  target,
+  idleMinutes,
+}: {
+  target: Target
+  idleMinutes: number
+}) {
   // Read once, fresh, when the page opens: the tabs then follow their own
   // shells.
   const { data } = useSuspenseQuery({
@@ -201,6 +217,7 @@ function KeptTabs({ target }: { target: Target }) {
       kept={kept}
       elsewhere={data.length - kept.length}
       isKept
+      defaultMinutes={idleMinutes}
     />
   )
 }
@@ -215,6 +232,7 @@ function TabRow({
   kept,
   elsewhere,
   isKept,
+  defaultMinutes,
 }: {
   target: Target
   /** Your open shells that belong on this page, oldest first. */
@@ -222,6 +240,8 @@ function TabRow({
   /** How many of your open shells on this server belong elsewhere. */
   elsewhere: number
   isKept: boolean
+  /** The server's idle limit, which the field starts with. */
+  defaultMinutes: number
 }) {
   const nextId = useRef(kept.length + 2)
   const [tabs, setTabs] = useState<Tab[]>(() =>
@@ -236,8 +256,9 @@ function TabRow({
       : // None opens by itself: the idle limit is picked first.
         []
   )
-  // Typed as text, so a half-typed number stays as it is.
-  const [minutes, setMinutes] = useState(String(DEFAULT_IDLE_MINUTES))
+  // Typed as text, so a half-typed number stays as it is. It starts with
+  // the server's own limit, read once: what is typed stays.
+  const [minutes, setMinutes] = useState(String(defaultMinutes))
   const pickedMinutes = parseMinutes(minutes)
   const [activeId, setActiveId] = useState(1)
   const [states, setStates] = useState<Record<number, TabState>>({})
@@ -341,7 +362,7 @@ function TabRow({
             {hasClosed
               ? "Every terminal on this page was closed, and its shell ended."
               : isKept
-                ? "Pick how many minutes it may sit unused while no window is connected, then open one. It ends a day after it opens in any case."
+                ? "Pick how many minutes it may go without typing or output, then open one. It ends a day after it opens in any case."
                 : "Open one to start a shell."}
           </EmptyDescription>
         </EmptyHeader>
@@ -530,7 +551,7 @@ function IdleMinutesField({
         "flex shrink-0 items-center gap-2 text-sm whitespace-nowrap text-muted-foreground",
         className
       )}
-      title="How long a new terminal may go without typing or output while no window is connected to it."
+      title="How long a new terminal may go without typing or output before it ends, with a window connected to it or not."
     >
       Idle limit
       <Input
@@ -548,9 +569,9 @@ function IdleMinutesField({
       />
       min
       <span id="terminal-idle-hint" className="sr-only">
-        How long a new terminal may go without typing or output while no window
-        is connected to it. From 1 to {MAX_IDLE_MINUTES}. Open terminals keep
-        theirs.
+        How long a new terminal may go without typing or output before it ends,
+        with a window connected to it or not. From 1 to {MAX_IDLE_MINUTES}. Open
+        terminals keep theirs.
       </span>
     </label>
   )
@@ -655,7 +676,7 @@ function TerminalSession({
   target: Target
   /** A shell the server keeps, to reconnect to; none opens a new one. */
   shellId: string | undefined
-  /** The idle limit to open a new shell with; none for Kaze's default. */
+  /** The idle limit to open a new shell with; none for the server's own. */
   idleMinutes: number | undefined
   /** When the server ends the kept shell however busy it is. */
   expiresAt: string | undefined
@@ -1076,8 +1097,8 @@ function TerminalSession({
 }
 
 /**
- * When the open shell ends on its own: after its idle limit with no window
- * connected, and a day after it opened in any case.
+ * When the open shell ends on its own: after its idle limit, and a day
+ * after it opened in any case.
  */
 function Limits({
   idleMinutes,
@@ -1098,8 +1119,8 @@ function Limits({
 
   return (
     <>
-      With no window connected it ends after {minutesText(idleMinutes)} without
-      activity, and by {end} at the latest.
+      It ends after {minutesText(idleMinutes)} without typing or output, and by{" "}
+      {end} at the latest.
     </>
   )
 }

@@ -58,7 +58,7 @@ func (s *Server) OpenTerminal(
 	return terminalResponse{serve: func(w http.ResponseWriter) error {
 		if s.terminal.KeepsShells(server.ID) {
 			return s.openKeptShell(ctx, w, terminal.OpenParams{
-				Record: record, Cols: cols, Rows: rows, DetachedIdle: idleMinutes(request.Params.IdleMinutes),
+				Record: record, Cols: cols, Rows: rows, Idle: idleMinutes(request.Params.IdleMinutes),
 			}, finishAudit)
 		}
 
@@ -86,12 +86,10 @@ func (s *Server) openKeptShell(
 	params.Record.UserID = user.ID
 	params.Record.UserEmail = user.Email
 	params.Record.ClientIP = clientIP(ctx)
-	// A user who asks for longer than KAZE_TERMINAL_IDLE gets it whether a
-	// browser is connected or not. Without asking, the shorter default
-	// applies only while none is.
-	params.Idle = max(s.terminalIdle, params.DetachedIdle)
-	params.DetachedIdle = min(cmp.Or(params.DetachedIdle, s.terminalDetachedIdle), params.Idle)
-	auditDetail(ctx, "idle_minutes", strconv.Itoa(int(params.DetachedIdle/time.Minute)))
+	// One limit, whether a browser is connected or not: the one the user
+	// asked for, or KAZE_TERMINAL_IDLE.
+	params.Idle = cmp.Or(params.Idle, s.terminalIdle)
+	auditDetail(ctx, "idle_minutes", strconv.Itoa(wholeMinutes(params.Idle)))
 
 	session, err := s.terminal.OpenKept(ctx, params)
 	if err != nil {
@@ -110,6 +108,19 @@ func (s *Server) openKeptShell(
 // they did not ask.
 func idleMinutes(minutes *int) time.Duration {
 	return time.Duration(valueOr(minutes, 0)) * time.Minute
+}
+
+// wholeMinutes is a limit in minutes, as idle_minutes takes it: rounded,
+// and at least one.
+func wholeMinutes(limit time.Duration) int {
+	return int(max(limit.Round(time.Minute)/time.Minute, 1))
+}
+
+// defaultIdleMinutes is the idle limit of a terminal opened without
+// idle_minutes, for the dashboard's field to start with: never more than
+// can be asked for.
+func (s *Server) defaultIdleMinutes() int {
+	return min(wholeMinutes(s.terminalIdle), int(terminal.MaxAge/time.Minute))
 }
 
 // ListTerminals lists the caller's kept shells on the server, or, for a

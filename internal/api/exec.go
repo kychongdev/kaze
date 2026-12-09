@@ -181,12 +181,12 @@ func (s *Server) ExecContainer(
 			}
 
 			return s.openKeptShell(ctx, w, terminal.OpenParams{
-				Record:       record,
-				Cols:         params.Cols,
-				Rows:         params.Rows,
-				DetachedIdle: idleMinutes(request.Params.IdleMinutes),
-				Command:      params.Command,
-				User:         params.User,
+				Record:  record,
+				Cols:    params.Cols,
+				Rows:    params.Rows,
+				Idle:    idleMinutes(request.Params.IdleMinutes),
+				Command: params.Command,
+				User:    params.User,
 			}, finishAudit)
 		}
 

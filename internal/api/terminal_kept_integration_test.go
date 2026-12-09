@@ -388,7 +388,14 @@ func TestKeptTerminal_IdleMinutes(t *testing.T) {
 		return len(minutes) == 2
 	}, waitFor, waitCheck)
 
-	assert.Equal(t, []any{"10", "90"}, minutes, "newest first")
+	// Without asking it is KAZE_TERMINAL_IDLE, which the server also tells
+	// the dashboard.
+	assert.Equal(t, []any{"30", "90"}, minutes, "newest first")
+
+	var server openapi.Server
+
+	admin.get("/servers/" + h.server.ID.String()).expect(http.StatusOK).decode(&server)
+	assert.Equal(t, 30, server.TerminalIdleMinutes)
 }
 
 func TestKeptTerminal_EndsAfterADay(t *testing.T) {

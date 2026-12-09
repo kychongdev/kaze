@@ -324,6 +324,7 @@ export function ContainerPage({
                   serverId={serverId}
                   containerId={containerId}
                   keepsTerminals={server.data.keeps_terminals}
+                  idleMinutes={server.data.terminal_idle_minutes}
                 />
               )}
             </Suspense>

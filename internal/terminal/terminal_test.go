@@ -1,6 +1,7 @@
 package terminal
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"io"
@@ -23,6 +24,8 @@ type pipeOpener struct {
 	agent net.Conn
 	size  tunnel.TerminalHeader
 	err   error
+	// protocol is what the agent speaks; zero for the oldest.
+	protocol int
 }
 
 func (o *pipeOpener) OpenTerminal(_ context.Context, _ uuid.UUID, size tunnel.TerminalHeader) (net.Conn, error) {
@@ -42,7 +45,7 @@ func (o *pipeOpener) OpenShell(context.Context, uuid.UUID, tunnel.ShellHeader) (
 }
 
 func (o *pipeOpener) Protocol(uuid.UUID) (int, bool) {
-	return tunnel.MinProtocolVersion, true
+	return cmp.Or(o.protocol, tunnel.MinProtocolVersion), true
 }
 
 // open returns a session and the agent's end of its stream. No database is
@@ -206,5 +209,43 @@ func TestService_Open(t *testing.T) {
 	for _, size := range [][2]uint{{0, 24}, {80, 0}, {tunnel.MaxTerminalSide + 1, 24}} {
 		_, err := service.Open(t.Context(), uuid.New(), size[0], size[1])
 		require.ErrorIs(t, err, ErrInvalidSize, "%v", size)
+	}
+}
+
+// A kept shell has one idle limit, whether someone is connected or not:
+// the agent gets the one that was asked for, and warns a while before.
+func TestService_OpenHeader_IdleLimit(t *testing.T) {
+	t.Parallel()
+
+	service := &Service{opener: &pipeOpener{protocol: tunnel.ProtocolKeepsShells}, now: time.Now}
+
+	tests := []struct {
+		name     string
+		idle     time.Duration
+		wantIdle uint32
+		wantWarn uint32
+	}{
+		{name: "none asked for", idle: 0, wantIdle: 1800, wantWarn: 60},
+		{name: "shorter than the default", idle: 5 * time.Minute, wantIdle: 300, wantWarn: 60},
+		{name: "a minute", idle: time.Minute, wantIdle: 60, wantWarn: 30},
+		{name: "a day", idle: 24 * time.Hour, wantIdle: 86400, wantWarn: 60},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			header, err := service.openHeader(OpenParams{
+				Record: Record{ServerID: uuid.New(), Kind: KindHost},
+				Cols:   80,
+				Rows:   24,
+				Idle:   test.idle,
+			})
+			require.NoError(t, err)
+
+			assert.Equal(t, tunnel.ShellOpen, header.Action)
+			assert.Equal(t, test.wantIdle, header.IdleSeconds)
+			assert.Equal(t, test.wantWarn, header.WarnSeconds)
+		})
 	}
 }

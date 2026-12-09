@@ -85,12 +85,11 @@ func (a *App) Serve(ctx context.Context, version string) error {
 	handler, err := api.New(
 		ctx,
 		api.Config{
-			PublicURL:            a.cfg.PublicURL,
-			SessionIdle:          a.cfg.SessionIdle,
-			SessionMax:           a.cfg.SessionMax,
-			TrustedProxies:       a.cfg.TrustedProxies,
-			TerminalIdle:         a.cfg.TerminalIdle,
-			TerminalDetachedIdle: a.cfg.TerminalDetachedIdle,
+			PublicURL:      a.cfg.PublicURL,
+			SessionIdle:    a.cfg.SessionIdle,
+			SessionMax:     a.cfg.SessionMax,
+			TrustedProxies: a.cfg.TrustedProxies,
+			TerminalIdle:   a.cfg.TerminalIdle,
 		},
 		api.Deps{
 			Pool:     a.pool,

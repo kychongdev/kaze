@@ -76,12 +76,17 @@ of its `terminal_sessions` record. What the plan did not say:
   shell; the agent warns the attached window and ends the shell, attached
   or not. Typing and output both count as activity, as in step A.
 - **The owner picks the idle limit** beside the tabs: the minutes a new
-  terminal may go without activity while no window is connected, 10 unless
-  changed, from 1 to 1440 (`idle_minutes`). More than Kaze's own limit for
-  a connected window (30 minutes) raises that one too. A terminal keeps
-  the limit it was opened with; its line under the tabs says it. So that
-  the limit is picked first, a page with none of your terminals opens
-  none by itself: it shows the field and "Open a terminal".
+  terminal may go without activity, from 1 to 1440 (`idle_minutes`). The
+  field starts with Kaze's own limit (`KAZE_TERMINAL_IDLE`, 30 minutes),
+  which the server gives as `terminal_idle_minutes`. A terminal keeps the
+  limit it was opened with; its line under the tabs says it. So that the
+  limit is picked first, a page with none of your terminals opens none by
+  itself: it shows the field and "Open a terminal".
+- **One limit, connected or not.** A shorter limit while no window is
+  connected was tried and dropped: it counted from the last activity, so
+  a terminal that was quiet for that long ended the moment its connection
+  dropped, on a reload or when Kaze restarted. With one limit a dropped
+  connection changes nothing.
 - **Every terminal ends 24 hours after it opened**, busy or not. Kaze's
   once-a-minute check ends it and the window says why
   (`{"type":"expired"}`); the line under the tabs says when.

@@ -70,9 +70,6 @@ type Config struct {
 	AuditRetention time.Duration
 	// TerminalIdle closes a terminal that got no input for this long.
 	TerminalIdle time.Duration
-	// TerminalDetachedIdle ends a terminal the agent keeps, with nobody
-	// connected to it, that got no input and printed nothing for this long.
-	TerminalDetachedIdle time.Duration
 	// Metrics says how long host metrics are kept at each resolution.
 	Metrics MetricsRetention
 	// PreviewDomain is where preview hostnames live: a scheme, a host and
@@ -185,20 +182,19 @@ type settings struct {
 	// security: the default binds to this machine only. Kaze expects a
 	// reverse proxy that ends TLS in front of it; inside a container, set
 	// KAZE_LISTEN_ADDR=:8080 and publish the port to the proxy only.
-	ListenAddr           string        `env:"KAZE_LISTEN_ADDR"     envDefault:"127.0.0.1:8080"`
-	PublicURL            string        `env:"KAZE_PUBLIC_URL,required,notEmpty"`
-	SecretKey            string        `env:"KAZE_SECRET_KEY,required,notEmpty"`
-	SessionIdle          time.Duration `env:"KAZE_SESSION_IDLE"    envDefault:"12h"`
-	SessionMax           time.Duration `env:"KAZE_SESSION_MAX"     envDefault:"168h"`
-	SetupLinkTTL         time.Duration `env:"KAZE_SETUP_LINK_TTL"  envDefault:"24h"`
-	AuditRetention       time.Duration `env:"KAZE_AUDIT_RETENTION" envDefault:"8760h"`
-	TerminalIdle         time.Duration `env:"KAZE_TERMINAL_IDLE"   envDefault:"30m"`
-	TerminalDetachedIdle time.Duration `env:"KAZE_TERMINAL_DETACHED_IDLE" envDefault:"10m"`
-	PreviewDomain        string        `env:"KAZE_PREVIEW_DOMAIN"`
-	TrustedProxies       []string      `env:"KAZE_TRUSTED_PROXIES" envSeparator:","`
-	DevDockerHost        string        `env:"KAZE_DEV_DOCKER_HOST"`
-	AgentDir             string        `env:"KAZE_AGENT_DIR"`
-	SMTP                 SMTP
+	ListenAddr     string        `env:"KAZE_LISTEN_ADDR"     envDefault:"127.0.0.1:8080"`
+	PublicURL      string        `env:"KAZE_PUBLIC_URL,required,notEmpty"`
+	SecretKey      string        `env:"KAZE_SECRET_KEY,required,notEmpty"`
+	SessionIdle    time.Duration `env:"KAZE_SESSION_IDLE"    envDefault:"12h"`
+	SessionMax     time.Duration `env:"KAZE_SESSION_MAX"     envDefault:"168h"`
+	SetupLinkTTL   time.Duration `env:"KAZE_SETUP_LINK_TTL"  envDefault:"24h"`
+	AuditRetention time.Duration `env:"KAZE_AUDIT_RETENTION" envDefault:"8760h"`
+	TerminalIdle   time.Duration `env:"KAZE_TERMINAL_IDLE"   envDefault:"30m"`
+	PreviewDomain  string        `env:"KAZE_PREVIEW_DOMAIN"`
+	TrustedProxies []string      `env:"KAZE_TRUSTED_PROXIES" envSeparator:","`
+	DevDockerHost  string        `env:"KAZE_DEV_DOCKER_HOST"`
+	AgentDir       string        `env:"KAZE_AGENT_DIR"`
+	SMTP           SMTP
 }
 
 // Load reads and checks every setting.
@@ -209,20 +205,19 @@ func Load() (Config, error) {
 	}
 
 	cfg := Config{
-		Database:             raw.Database,
-		Log:                  raw.Log,
-		CanAutoMigrate:       raw.CanAutoMigrate,
-		ListenAddr:           raw.ListenAddr,
-		SessionIdle:          raw.SessionIdle,
-		SessionMax:           raw.SessionMax,
-		SetupLinkTTL:         raw.SetupLinkTTL,
-		AuditRetention:       raw.AuditRetention,
-		TerminalIdle:         raw.TerminalIdle,
-		TerminalDetachedIdle: raw.TerminalDetachedIdle,
-		Metrics:              raw.Metrics,
-		DevDockerHost:        strings.TrimSpace(raw.DevDockerHost),
-		AgentDir:             strings.TrimSpace(raw.AgentDir),
-		SMTP:                 raw.SMTP,
+		Database:       raw.Database,
+		Log:            raw.Log,
+		CanAutoMigrate: raw.CanAutoMigrate,
+		ListenAddr:     raw.ListenAddr,
+		SessionIdle:    raw.SessionIdle,
+		SessionMax:     raw.SessionMax,
+		SetupLinkTTL:   raw.SetupLinkTTL,
+		AuditRetention: raw.AuditRetention,
+		TerminalIdle:   raw.TerminalIdle,
+		Metrics:        raw.Metrics,
+		DevDockerHost:  strings.TrimSpace(raw.DevDockerHost),
+		AgentDir:       strings.TrimSpace(raw.AgentDir),
+		SMTP:           raw.SMTP,
 	}
 
 	cfg.SMTP.Host = strings.TrimSpace(cfg.SMTP.Host)
@@ -294,10 +289,6 @@ func (c Config) validate() error {
 
 	if c.TerminalIdle < minTerminalIdle {
 		return invalid("KAZE_TERMINAL_IDLE must be at least 1m")
-	}
-
-	if c.TerminalDetachedIdle < minTerminalIdle {
-		return invalid("KAZE_TERMINAL_DETACHED_IDLE must be at least 1m")
 	}
 
 	if err := c.SMTP.validate(); err != nil {

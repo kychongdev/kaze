@@ -66,9 +66,6 @@ const (
 
 	// defaultTerminalIdle closes a terminal that saw no typing and no output for this long.
 	defaultTerminalIdle = 30 * time.Minute
-	// defaultTerminalDetachedIdle ends a kept shell nobody is connected to
-	// that saw no typing and no output for this long.
-	defaultTerminalDetachedIdle = 10 * time.Minute
 )
 
 // Cookie names. The __Host- prefix makes browsers refuse the cookie unless
@@ -97,9 +94,6 @@ type Config struct {
 	// TerminalIdle closes a terminal that saw no typing and no output for this long. Zero
 	// means defaultTerminalIdle.
 	TerminalIdle time.Duration
-	// TerminalDetachedIdle is the shorter limit for a shell the agent keeps
-	// while nobody is connected to it. Zero means defaultTerminalDetachedIdle.
-	TerminalDetachedIdle time.Duration
 }
 
 // Deps are the services the HTTP layer calls.
@@ -175,12 +169,9 @@ type Server struct {
 	upgrades *upgrade.Service
 	// terminalIdle closes a terminal that saw no typing and no output for this long.
 	terminalIdle time.Duration
-	// terminalDetachedIdle is the shorter limit while nobody is connected
-	// to a kept shell.
-	terminalDetachedIdle time.Duration
-	ui                   fs.FS
-	logger               *slog.Logger
-	sessions             *scs.SessionManager
+	ui           fs.FS
+	logger       *slog.Logger
+	sessions     *scs.SessionManager
 	// sessionStore is kept so Close can stop its cleanup goroutine.
 	sessionStore *pgxstore.PostgresStore
 	now          func() time.Time
@@ -217,30 +208,29 @@ func New(ctx context.Context, cfg Config, deps Deps, opts ...Option) (*Server, e
 	}
 
 	s := &Server{
-		publicURL:            cfg.PublicURL,
-		isSecure:             cfg.PublicURL.Scheme == "https",
-		trustedProxies:       cfg.TrustedProxies,
-		pool:                 deps.Pool,
-		identity:             deps.Identity,
-		access:               deps.Access,
-		audit:                deps.Audit,
-		fleet:                deps.Fleet,
-		docker:               deps.Docker,
-		hub:                  deps.Hub,
-		terminal:             deps.Terminal,
-		previews:             deps.Previews,
-		compose:              deps.Compose,
-		alerts:               deps.Alerts,
-		upgrades:             deps.Upgrades,
-		metrics:              deps.Metrics,
-		terminalIdle:         cmp.Or(cfg.TerminalIdle, defaultTerminalIdle),
-		terminalDetachedIdle: cmp.Or(cfg.TerminalDetachedIdle, defaultTerminalDetachedIdle),
-		ui:                   deps.UI,
-		logger:               deps.Logger,
-		now:                  time.Now,
-		specRouter:           specRouter,
-		operations:           operations,
-		auditActions:         auditActionsOf(operations),
+		publicURL:      cfg.PublicURL,
+		isSecure:       cfg.PublicURL.Scheme == "https",
+		trustedProxies: cfg.TrustedProxies,
+		pool:           deps.Pool,
+		identity:       deps.Identity,
+		access:         deps.Access,
+		audit:          deps.Audit,
+		fleet:          deps.Fleet,
+		docker:         deps.Docker,
+		hub:            deps.Hub,
+		terminal:       deps.Terminal,
+		previews:       deps.Previews,
+		compose:        deps.Compose,
+		alerts:         deps.Alerts,
+		upgrades:       deps.Upgrades,
+		metrics:        deps.Metrics,
+		terminalIdle:   cmp.Or(cfg.TerminalIdle, defaultTerminalIdle),
+		ui:             deps.UI,
+		logger:         deps.Logger,
+		now:            time.Now,
+		specRouter:     specRouter,
+		operations:     operations,
+		auditActions:   auditActionsOf(operations),
 	}
 
 	for _, opt := range opts {

@@ -56,9 +56,6 @@ type OpenParams struct {
 	// Idle is how long the shell may see no activity, attached or not,
 	// before the agent ends it. Zero means DefaultIdle.
 	Idle time.Duration
-	// DetachedIdle is the shorter limit while nobody is connected to the
-	// shell. Zero means DefaultDetachedIdle; it is never more than Idle.
-	DetachedIdle time.Duration
 	// Command and User are for a shell inside a container: the program
 	// and its arguments, and who it runs as (empty for the container's
 	// own user).
@@ -182,18 +179,12 @@ func (s *Service) openHeader(params OpenParams) (tunnel.ShellHeader, error) {
 	idle := max(2, seconds(limit))
 	warn := min(max(1, seconds(IdleWarning(limit))), idle-1)
 
-	detached := params.DetachedIdle
-	if detached <= 0 {
-		detached = DefaultDetachedIdle
-	}
-
 	header := tunnel.ShellHeader{
-		Action:              tunnel.ShellOpen,
-		Cols:                cols,
-		Rows:                rows,
-		IdleSeconds:         idle,
-		WarnSeconds:         warn,
-		DetachedIdleSeconds: min(max(1, seconds(detached)), idle),
+		Action:      tunnel.ShellOpen,
+		Cols:        cols,
+		Rows:        rows,
+		IdleSeconds: idle,
+		WarnSeconds: warn,
 	}
 
 	if params.Record.Kind == KindExec {

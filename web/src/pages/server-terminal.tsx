@@ -118,6 +118,7 @@ export function ServerTerminalPage({ serverId }: { serverId: string }) {
           <HostTerminal
             serverId={serverId}
             keepsTerminals={server.data.keeps_terminals}
+            idleMinutes={server.data.terminal_idle_minutes}
           />
         </Suspense>
       )}
