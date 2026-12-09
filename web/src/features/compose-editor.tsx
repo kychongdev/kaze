@@ -57,7 +57,10 @@ export function ComposeEditor({
       </Field>
       <Field>
         <div className="flex items-center justify-between gap-2">
-          <FieldLabel htmlFor={`${idPrefix}-env`}>.env</FieldLabel>
+          {/* While the file is hidden there is no field to point at. */}
+          <FieldLabel htmlFor={isEnvShown ? `${idPrefix}-env` : undefined}>
+            .env
+          </FieldLabel>
           {files.env !== "" ? (
             <RevealButton
               isShown={isEnvShown}
@@ -82,10 +85,7 @@ export function ComposeEditor({
             className="min-h-20 font-mono text-base/6 sm:text-xs/5 md:text-xs/5"
           />
         ) : (
-          <p
-            id={`${idPrefix}-env`}
-            className="flex min-h-20 items-center border border-dashed px-3 text-sm text-muted-foreground"
-          >
+          <p className="flex min-h-20 items-center border border-dashed px-3 text-sm text-muted-foreground">
             {`Hidden: ${lineCount(files.env)} ${lineCount(files.env) === 1 ? "line" : "lines"}, which may hold passwords. Show it to read or change it.`}
           </p>
         )}
