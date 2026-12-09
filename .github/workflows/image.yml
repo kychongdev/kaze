@@ -72,6 +72,11 @@ jobs:
           # amd64 and arm64 servers either way.
           platforms: linux/amd64
           push: true
+          # One plain image per build. Attestations would add an image
+          # index and an "unknown/unknown" manifest next to it, which the
+          # registry lists as three images.
+          provenance: false
+          sbom: false
           build-args: |
             VERSION=${{ steps.version.outputs.version }}
             COMMIT=${{ steps.version.outputs.commit }}
