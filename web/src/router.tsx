@@ -17,6 +17,7 @@ import { LoadError } from "@/components/states"
 import { buttonVariants } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { dayOf, type AuditFilter } from "@/lib/audit"
+import { logViewOf, type LogView } from "@/lib/log-view"
 import { safePath } from "@/lib/safe-path"
 import { usePageTitle } from "@/lib/use-page-title"
 import { ALERT_TABS, AlertsPage, type AlertTab } from "@/pages/alerts"
@@ -262,14 +263,17 @@ const composeProjectRoute = createRoute({
 const containerRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/servers/$serverId/containers/$containerId",
+  // The log's view is kept beside the tab, so a link can open a container's
+  // log between two times.
   validateSearch: (
     search: Record<string, unknown>
-  ): { tab?: ContainerTab } => ({
+  ): { tab?: ContainerTab } & LogView => ({
     tab: CONTAINER_TABS.find((tab) => tab === search.tab),
+    ...logViewOf(search),
   }),
   component: function ContainerRoute() {
     const { serverId, containerId } = containerRoute.useParams()
-    const { tab } = containerRoute.useSearch()
+    const { tab, ...logView } = containerRoute.useSearch()
 
     return (
       <ContainerPage
@@ -277,6 +281,7 @@ const containerRoute = createRoute({
         serverId={serverId}
         containerId={containerId}
         tab={tab ?? "logs"}
+        logView={logView}
       />
     )
   },

@@ -1,7 +1,7 @@
 # Kaze: dashboard enhancements
 
-Status: agreed, 2026-12-09. Items 1, 5, 7 and 8 are built; the others are
-not yet. These are smaller changes than the phases in [PLAN-2.md](PLAN-2.md);
+Status: agreed, 2026-12-09. Items 1, 3, 5, 6, 7 and 8 are built; the
+others are not yet. These are smaller changes than the phases in [PLAN-2.md](PLAN-2.md);
 each item can be built and shipped on its own. Each says what is there today and what was decided. The
 rules of [PLAN.md](PLAN.md) hold: every new operation declares its access and
 audit, schema changes go in a new migration and need a human review, a
@@ -109,6 +109,17 @@ reasons below.
 
 ## 3. Container logs: how many lines, a time range, and paging
 
+**Status: built** (2026-12-09). Two things differ from the plan below:
+
+- Docker's `tail` with `until` does not give the last lines before a time:
+  it counts from the end of the whole log first. Kaze finds them itself
+  (`internal/docker/stream.go`, `tailBefore`): it reads back an hour, then
+  four times as far each time, until it has enough lines or reaches the
+  container's start.
+- In Live mode, Previous 1000 stops once 10 000 lines are on screen and says
+  to pick a range instead: dropping the newest lines would break following.
+  Between mode drops lines from the other end as planned.
+
 **Today.** The log always opens with the newest 500 lines and follows live
 (`features/log-viewer.tsx`, `TAIL = 500`; at most 5000 kept on screen). The
 API takes `tail`, `since`, `follow` and `timestamps`
@@ -204,6 +215,11 @@ This guards against eyes and screen sharing, not access: whoever may open
 the page may still read the values, and the API returns them as today.
 
 ## 6. The shadcn Calendar for dates, and better audit filters
+
+**Status: built** (2026-12-09). The list of actions comes from a new
+operation, `GET /audit/actions`, which reads the `x-kaze-audit` values of the
+spec Kaze runs with. It also lists `access.` and the operation's ID for each
+read that needs a permission, which is what a refused read records.
 
 **Today.** The audit log's "From" and "To" filters are browser date inputs
 (`pages/audit.tsx`, `type="date"`), which look different in every browser.

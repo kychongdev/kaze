@@ -1,5 +1,15 @@
-import { Fragment, useMemo, useRef, useState } from "react"
 import {
+  Fragment,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react"
+import { flushSync } from "react-dom"
+import {
+  ArrowDownIcon,
+  ArrowUpIcon,
   ChevronDownIcon,
   ChevronUpIcon,
   RefreshCwIcon,
@@ -7,6 +17,7 @@ import {
 } from "lucide-react"
 
 import { messageOf } from "@/api/client"
+import { DatePicker } from "@/components/date-picker"
 import {
   Alert,
   AlertAction,
@@ -17,79 +28,371 @@ import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import { Spinner } from "@/components/ui/spinner"
+import { dayOfDate, momentOf, timeOfDate } from "@/lib/dates"
 import { readEventStream } from "@/lib/event-stream"
 import { matcherFor, splitAtMatches } from "@/lib/log-search"
+import {
+  DEFAULT_LINES,
+  LINE_CHOICES,
+  MAX_LINES,
+  PAGE_LINES,
+  splitStamp,
+  stampText,
+  withoutShown,
+  type LogLine,
+  type LogView,
+} from "@/lib/log-view"
 import { useMountEffect } from "@/lib/use-mount-effect"
 import { cn } from "@/lib/utils"
 
-/** How many of the newest lines are asked for when the log opens. */
-const TAIL = 500
-/** How many lines are kept on screen. Older ones are dropped. */
-const MAX_LINES = 5000
 /** How close to the end counts as "at the end", in pixels. */
 const NEAR_END = 40
 
-type Line = { id: number; stream: "stdout" | "stderr"; text: string }
-type Status = "connecting" | "live" | "ended" | "failed"
+type Status = "connecting" | "live" | "ended" | "done" | "failed"
+type Range = { since: string; until: string }
+type Page = { lines: Omit<LogLine, "id">[]; isCut: boolean }
+
+const LINE_ITEMS = LINE_CHOICES.map((count) => ({
+  value: String(count),
+  label: count.toLocaleString("en"),
+}))
+
+const MODE_ITEMS = [
+  { value: "live", label: "Live" },
+  { value: "between", label: "Between two times" },
+]
+
+const lineTime = new Intl.DateTimeFormat("en", {
+  dateStyle: "medium",
+  timeStyle: "medium",
+})
 
 /**
- * The log of a container, followed live. It stays at the newest line until
- * the reader scrolls up, and then stays where the reader is.
+ * The log of a container: the newest lines followed live, or the lines
+ * between two times. What is shown lives in the page's address, so a view
+ * can be shared.
  */
 export function LogViewer({
   serverId,
   containerId,
+  view,
+  onViewChange,
 }: {
   serverId: string
   containerId: string
+  view: LogView
+  onViewChange: (view: LogView) => void
 }) {
   const [attempt, setAttempt] = useState(0)
+  const lineCount = view.lines ?? DEFAULT_LINES
+  const range: Range | undefined =
+    view.since !== undefined && view.until !== undefined
+      ? { since: view.since, until: view.until }
+      : undefined
 
-  // Another container or a new attempt starts from an empty log: the key
-  // mounts a fresh stream instead of an effect starting one over.
   return (
-    <LogStream
-      key={`${serverId}/${containerId}/${attempt}`}
-      serverId={serverId}
-      containerId={containerId}
-      onReconnect={() => setAttempt((count) => count + 1)}
-    />
+    <div className="flex flex-col gap-3">
+      {/* A changed view resets the fields to it. */}
+      <LogToolbar
+        key={`${view.since}/${view.until}`}
+        view={view}
+        onViewChange={onViewChange}
+      />
+      {/* Another container, view or attempt reads the log afresh: the key
+          mounts a new stream instead of an effect starting one over. */}
+      <LogStream
+        key={`${serverId}/${containerId}/${lineCount}/${view.since}/${view.until}/${attempt}`}
+        serverId={serverId}
+        containerId={containerId}
+        lineCount={lineCount}
+        range={range}
+        isShowingStamps={view.stamps === true}
+        onStampsChange={(stamps) =>
+          onViewChange({ ...view, stamps: stamps || undefined })
+        }
+        onReconnect={() => setAttempt((count) => count + 1)}
+      />
+    </div>
   )
+}
+
+/** How many lines, and live or between two times. */
+function LogToolbar({
+  view,
+  onViewChange,
+}: {
+  view: LogView
+  onViewChange: (view: LogView) => void
+}) {
+  const hasRange = view.since !== undefined && view.until !== undefined
+  const [mode, setMode] = useState(hasRange ? "between" : "live")
+  // Opens on the last hour when no range is shown yet.
+  const [from, setFrom] = useState(() =>
+    partsOf(view.since ?? new Date(Date.now() - 3_600_000).toISOString())
+  )
+  const [to, setTo] = useState(() =>
+    partsOf(view.until ?? new Date().toISOString())
+  )
+  const [rangeError, setRangeError] = useState<string | null>(null)
+
+  function showRange(event: FormEvent) {
+    event.preventDefault()
+
+    const since = momentOf(from.day, from.time)
+    const until = momentOf(to.day, to.time)
+
+    if (!since || !until) {
+      setRangeError("Pick a day and a time for both ends.")
+    } else if (since >= until) {
+      setRangeError("The start must be before the end.")
+    } else {
+      setRangeError(null)
+      onViewChange({
+        ...view,
+        since: since.toISOString(),
+        until: until.toISOString(),
+      })
+    }
+  }
+
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex flex-wrap items-end gap-x-4 gap-y-3">
+        <Field className="w-28 gap-1">
+          <FieldLabel htmlFor="log-lines">Lines</FieldLabel>
+          <Select
+            items={LINE_ITEMS}
+            value={String(view.lines ?? DEFAULT_LINES)}
+            onValueChange={(value) => {
+              const lines = Number(value)
+
+              onViewChange({
+                ...view,
+                lines: lines === DEFAULT_LINES ? undefined : lines,
+              })
+            }}
+          >
+            <SelectTrigger id="log-lines" className="w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                {LINE_ITEMS.map((item) => (
+                  <SelectItem key={item.value} value={item.value}>
+                    {item.label}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+        </Field>
+        <Field className="w-48 gap-1">
+          <FieldLabel htmlFor="log-mode">Show</FieldLabel>
+          <Select
+            items={MODE_ITEMS}
+            value={mode}
+            onValueChange={(value) => {
+              setMode(value as string)
+
+              // Live starts at once; a range waits for its times.
+              if (value === "live" && hasRange) {
+                onViewChange({ ...view, since: undefined, until: undefined })
+              }
+            }}
+          >
+            <SelectTrigger id="log-mode" className="w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                {MODE_ITEMS.map((item) => (
+                  <SelectItem key={item.value} value={item.value}>
+                    {item.label}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+        </Field>
+
+        {mode === "between" ? (
+          <form
+            onSubmit={showRange}
+            className="flex flex-wrap items-end gap-x-4 gap-y-3"
+          >
+            <MomentField
+              id="log-from"
+              label="From"
+              value={from}
+              onChange={setFrom}
+            />
+            <MomentField id="log-to" label="To" value={to} onChange={setTo} />
+            <Button type="submit" variant="outline">
+              Show
+            </Button>
+          </form>
+        ) : null}
+      </div>
+      {rangeError ? (
+        <p role="alert" className="text-sm text-destructive">
+          {rangeError}
+        </p>
+      ) : null}
+    </div>
+  )
+}
+
+type Moment = { day: string; time: string }
+
+/** A moment as the fields hold it: a local day and a time of day. */
+function partsOf(iso: string): Moment {
+  const date = new Date(iso)
+
+  return { day: dayOfDate(date), time: timeOfDate(date) }
+}
+
+/** A day in the calendar and a time of day, to the second. */
+function MomentField({
+  id,
+  label,
+  value,
+  onChange,
+}: {
+  id: string
+  label: string
+  value: Moment
+  onChange: (value: Moment) => void
+}) {
+  return (
+    <Field className="w-auto gap-1">
+      <FieldLabel htmlFor={id}>{label}</FieldLabel>
+      <div className="flex gap-1">
+        <DatePicker
+          id={id}
+          className="w-36"
+          value={value.day}
+          onChange={(day) => onChange({ ...value, day: day ?? "" })}
+        />
+        <Input
+          type="time"
+          step={1}
+          aria-label={`${label}, time of day`}
+          className="w-36"
+          value={value.time}
+          onChange={(event) => onChange({ ...value, time: event.target.value })}
+        />
+      </div>
+    </Field>
+  )
+}
+
+/** Reads one page of the log to its end. */
+async function readPage(path: string, signal: AbortSignal): Promise<Page> {
+  const page: Page = { lines: [], isCut: false }
+  let failure: string | null = null
+
+  await readEventStream(path, signal, (event) => {
+    if (event.event === "log") {
+      page.lines.push(parseLine(event.data))
+    } else if (event.event === "end") {
+      page.isCut = (JSON.parse(event.data) as { cut?: boolean }).cut === true
+    } else if (event.event === "error") {
+      failure =
+        (JSON.parse(event.data) as { detail?: string }).detail ||
+        "The log could not be read."
+    }
+  })
+
+  if (failure !== null) {
+    throw new Error(failure)
+  }
+
+  return page
+}
+
+function parseLine(data: string): Omit<LogLine, "id"> {
+  const line = JSON.parse(data) as { stream: LogLine["stream"]; text: string }
+
+  return { stream: line.stream, ...splitStamp(line.text) }
 }
 
 function LogStream({
   serverId,
   containerId,
+  lineCount,
+  range,
+  isShowingStamps,
+  onStampsChange,
   onReconnect,
 }: {
   serverId: string
   containerId: string
+  lineCount: number
+  range: Range | undefined
+  isShowingStamps: boolean
+  onStampsChange: (isShowing: boolean) => void
   onReconnect: () => void
 }) {
-  const [lines, setLines] = useState<Line[]>([])
+  const isLive = range === undefined
+  const [lines, setLines] = useState<LogLine[]>([])
   const [status, setStatus] = useState<Status>("connecting")
   const [error, setError] = useState<unknown>(null)
+  // Whether the line limit cut the range short.
+  const [isCut, setIsCut] = useState(false)
+  const [paging, setPaging] = useState<"older" | "newer" | null>(null)
+  const [pageError, setPageError] = useState<unknown>(null)
+  // The first line of the whole log and the newest one written, once a
+  // page has reached them. Lines dropped from the screen undo this, as the
+  // line on screen is then another one.
+  const [startId, setStartId] = useState<number | null>(null)
+  const [newestId, setNewestId] = useState<number | null>(null)
   const [isWrapping, setIsWrapping] = useState(true)
-  const [isAtEnd, setIsAtEnd] = useState(true)
+  const [isAtEnd, setIsAtEnd] = useState(isLive)
   const scroller = useRef<HTMLDivElement>(null)
   const searchField = useRef<HTMLInputElement>(null)
+  const nextId = useRef(0)
+  // Pages stop being read when the stream's view goes away.
+  const signal = useRef<AbortSignal | null>(null)
   const [query, setQuery] = useState("")
   // The current match as "lineId:offset", so it stays on the same text when
   // new lines arrive or old ones are dropped.
   const [currentMatch, setCurrentMatch] = useState<string | null>(null)
   const [isOnlyMatching, setIsOnlyMatching] = useState(false)
 
+  const basePath =
+    `/servers/${encodeURIComponent(serverId)}/docker/containers/` +
+    `${encodeURIComponent(containerId)}/logs`
+
   useMountEffect(() => {
     const abort = new AbortController()
-    const path =
-      `/servers/${encodeURIComponent(serverId)}/docker/containers/` +
-      `${encodeURIComponent(containerId)}/logs?follow=true&tail=${TAIL}`
+
+    signal.current = abort.signal
+
+    // Docker's timestamps are always asked for: paging starts at a line's
+    // own time. Whether they are shown is up to the reader.
+    const params = new URLSearchParams({ timestamps: "true" })
+
+    if (range) {
+      params.set("since", range.since)
+      params.set("until", range.until)
+      params.set("limit", String(lineCount))
+    } else {
+      params.set("follow", "true")
+      params.set("tail", String(lineCount))
+    }
 
     // Lines arrive in bursts. They are collected and shown once per frame,
     // so a chatty container does not make the page render per line.
-    let pending: Line[] = []
-    let nextId = 0
+    let pending: LogLine[] = []
     let frame = 0
 
     const flush = () => {
@@ -107,19 +410,19 @@ function LogStream({
       })
     }
 
-    readEventStream(path, abort.signal, (event) => {
+    readEventStream(`${basePath}?${params}`, abort.signal, (event) => {
       if (event.event === "log") {
-        const line = JSON.parse(event.data) as {
-          stream: Line["stream"]
-          text: string
-        }
+        pending.push({ id: nextId.current++, ...parseLine(event.data) })
 
-        pending.push({ id: nextId++, stream: line.stream, text: line.text })
-        setStatus("live")
+        if (isLive) {
+          setStatus("live")
+        }
 
         if (frame === 0) {
           frame = requestAnimationFrame(flush)
         }
+      } else if (event.event === "end") {
+        setIsCut((JSON.parse(event.data) as { cut?: boolean }).cut === true)
       } else if (event.event === "error") {
         const problem = JSON.parse(event.data) as { detail?: string }
 
@@ -129,8 +432,13 @@ function LogStream({
     })
       .then(() => {
         if (!abort.signal.aborted) {
-          // The stream closed by itself: the container stopped.
-          setStatus((current) => (current === "failed" ? current : "ended"))
+          cancelAnimationFrame(frame)
+          flush()
+          // A live log that closes by itself means the container stopped;
+          // a range is complete.
+          setStatus((current) =>
+            current === "failed" ? current : isLive ? "ended" : "done"
+          )
         }
       })
       .catch((reason: unknown) => {
@@ -146,9 +454,92 @@ function LogStream({
     }
   })
 
-  // Keeps the view on the newest line while the reader is at the end. A
-  // new function each render, so React calls it after every render: new
-  // lines, "Jump to newest" and wrapping on or off.
+  /**
+   * Adds the PAGE_LINES lines before the oldest one shown, or after the
+   * newest. The screen stays on the lines the reader was looking at.
+   */
+  async function loadPage(direction: "older" | "newer") {
+    const edge = direction === "older" ? lines[0] : lines[lines.length - 1]
+
+    if (!edge?.at || !signal.current) {
+      return
+    }
+
+    const params = new URLSearchParams({ timestamps: "true" })
+
+    if (direction === "older") {
+      params.set("until", edge.at)
+      params.set("tail", String(PAGE_LINES))
+    } else {
+      params.set("since", edge.at)
+      params.set("limit", String(PAGE_LINES))
+    }
+
+    setPaging(direction)
+    setPageError(null)
+
+    let page: Page
+
+    try {
+      page = await readPage(`${basePath}?${params}`, signal.current)
+    } catch (reason) {
+      if (!signal.current.aborted) {
+        setPageError(reason)
+        setPaging(null)
+      }
+
+      return
+    }
+
+    // New lines only arrive at the newest end, so the lines at the edge
+    // of the page are still the ones on screen.
+    const fresh = withoutShown(
+      page.lines.map((line) => ({ ...line, id: nextId.current++ })),
+      lines,
+      edge.at
+    )
+    const box = scroller.current
+    const heightBefore = box?.scrollHeight ?? 0
+
+    // Rendered at once, so the scroll position can be kept below.
+    flushSync(() => {
+      setLines((current) => {
+        if (direction === "older") {
+          // A range drops the newest lines past the limit; a live log does
+          // not page back that far.
+          return [...fresh, ...current].slice(0, MAX_LINES)
+        }
+
+        const merged = [...current, ...fresh]
+
+        return merged.slice(Math.max(0, merged.length - MAX_LINES))
+      })
+    })
+
+    if (direction === "older" && box) {
+      box.scrollTop += box.scrollHeight - heightBefore
+    }
+
+    // The note about the cut range is answered once Next has added lines.
+    if (direction === "newer") {
+      setIsCut(false)
+    }
+
+    // Without a cut the page reached the start or the newest line.
+    if (!page.isCut) {
+      if (direction === "older") {
+        setStartId(fresh[0]?.id ?? edge.id)
+      } else {
+        setNewestId(fresh.at(-1)?.id ?? edge.id)
+      }
+    }
+
+    setPaging(null)
+  }
+
+  // Keeps the view on the newest line while the reader is at the end of a
+  // live log. A new function each render, so React calls it after every
+  // render: new lines, "Jump to newest" and wrapping on or off.
   const keepAtEnd = (node: HTMLDivElement | null) => {
     const element = scroller.current
 
@@ -186,6 +577,11 @@ function LogStream({
     query !== "" && isOnlyMatching
       ? lines.filter((line) => offsetsByLine.has(line.id))
       : lines
+
+  const isAtStart = startId !== null && lines[0]?.id === startId
+  const isAtNewest = newestId !== null && lines.at(-1)?.id === newestId
+  const isFull = isLive && lines.length + PAGE_LINES > MAX_LINES
+  const isReady = status !== "connecting" && lines.length > 0
 
   /**
    * Moves to the next (1, newer) or previous (-1, older) match. The first
@@ -229,7 +625,7 @@ function LogStream({
   function onScroll() {
     const element = scroller.current
 
-    if (element) {
+    if (element && isLive) {
       const distance =
         element.scrollHeight - element.scrollTop - element.clientHeight
 
@@ -249,14 +645,29 @@ function LogStream({
               <Spinner /> Opening the log
             </>
           ) : status === "live" ? (
-            `Following live, ${lines.length} ${lines.length === 1 ? "line" : "lines"} shown`
+            `Following live, ${linesText(lines.length)} shown`
           ) : status === "ended" ? (
             "The log ended. The container is not running."
+          ) : status === "done" ? (
+            spanText(lines)
           ) : (
             "The log stopped."
           )}
         </p>
         <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
+          <Field orientation="horizontal" className="w-auto">
+            <Checkbox
+              id="log-stamps"
+              checked={isShowingStamps}
+              onCheckedChange={(checked) => onStampsChange(checked === true)}
+            />
+            <FieldLabel
+              htmlFor="log-stamps"
+              className="font-normal tracking-normal normal-case"
+            >
+              Timestamps
+            </FieldLabel>
+          </Field>
           <Field orientation="horizontal" className="w-auto">
             <Checkbox
               id="wrap-lines"
@@ -342,7 +753,7 @@ function LogStream({
                   : `${currentIndex === -1 ? "–" : currentIndex + 1} of ${matchKeys.length} ${matchKeys.length === 1 ? "match" : "matches"}`}
               </span>
               {matchKeys.length === 0 ? " in " : ", in "}
-              {`${lines.length} ${lines.length === 1 ? "line" : "lines"}`}
+              {linesText(lines.length)}
             </p>
             <Field orientation="horizontal" className="w-auto">
               <Checkbox
@@ -365,7 +776,7 @@ function LogStream({
 
       {status === "failed" ? (
         <Alert variant="destructive">
-          <AlertTitle>The log could not be followed</AlertTitle>
+          <AlertTitle>The log could not be read</AlertTitle>
           <AlertDescription>{messageOf(error)}</AlertDescription>
           <AlertAction>
             <Button variant="outline" size="sm" onClick={onReconnect}>
@@ -374,6 +785,43 @@ function LogStream({
             </Button>
           </AlertAction>
         </Alert>
+      ) : null}
+
+      {isReady ? (
+        <PageBar>
+          {isAtStart ? (
+            <span>This is the start of the log.</span>
+          ) : isFull ? (
+            <span>
+              {`At most ${MAX_LINES.toLocaleString("en")} lines are kept on screen. Pick a range to read further back.`}
+            </span>
+          ) : (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={paging !== null}
+              onClick={() => void loadPage("older")}
+            >
+              {paging === "older" ? (
+                <Spinner data-icon="inline-start" />
+              ) : (
+                <ArrowUpIcon data-icon="inline-start" />
+              )}
+              {`Previous ${PAGE_LINES.toLocaleString("en")}`}
+            </Button>
+          )}
+          {isCut && !isLive ? (
+            <span>
+              {`The range has more than ${linesText(lineCount)}. Next ${PAGE_LINES.toLocaleString("en")} adds the lines after these.`}
+            </span>
+          ) : null}
+        </PageBar>
+      ) : null}
+
+      {pageError !== null ? (
+        <p role="alert" className="text-sm text-destructive">
+          {`More lines could not be read: ${messageOf(pageError)}`}
+        </p>
       ) : null}
 
       {/* A log is read like a terminal, so it is dark in both themes. */}
@@ -399,19 +847,30 @@ function LogStream({
         >
           {lines.length === 0 && status !== "connecting" ? (
             <p className="text-muted-foreground">
-              This container has not written anything yet.
+              {isLive
+                ? "This container has not written anything yet."
+                : "Nothing was written between these times."}
             </p>
           ) : null}
           {shownLines.map((line, index) => (
             <div
               key={line.id}
-              ref={index === shownLines.length - 1 ? keepAtEnd : undefined}
+              ref={
+                isLive && index === shownLines.length - 1
+                  ? keepAtEnd
+                  : undefined
+              }
               className={cn(
                 isWrapping ? "break-all whitespace-pre-wrap" : "whitespace-pre",
                 // Error output is marked by weight as well as by color.
                 line.stream === "stderr" && "font-semibold text-destructive"
               )}
             >
+              {isShowingStamps && line.at ? (
+                <span className="font-normal text-muted-foreground">
+                  {`${stampText(line.at)} `}
+                </span>
+              ) : null}
               {line.stream === "stderr" ? (
                 <span className="sr-only">Error output: </span>
               ) : null}
@@ -425,7 +884,7 @@ function LogStream({
             </div>
           ))}
         </div>
-        {!isAtEnd && lines.length > 0 ? (
+        {isLive && !isAtEnd && lines.length > 0 ? (
           <Button
             size="sm"
             className="absolute right-4 bottom-4"
@@ -435,8 +894,55 @@ function LogStream({
           </Button>
         ) : null}
       </div>
+
+      {/* A live log already has the newest lines. */}
+      {isReady && !isLive ? (
+        <PageBar>
+          {isAtNewest ? (
+            <span>This is the newest line. Pick Live to follow the log.</span>
+          ) : (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={paging !== null}
+              onClick={() => void loadPage("newer")}
+            >
+              {paging === "newer" ? (
+                <Spinner data-icon="inline-start" />
+              ) : (
+                <ArrowDownIcon data-icon="inline-start" />
+              )}
+              {`Next ${PAGE_LINES.toLocaleString("en")}`}
+            </Button>
+          )}
+        </PageBar>
+      ) : null}
     </div>
   )
+}
+
+function PageBar({ children }: { children: ReactNode }) {
+  return (
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-muted-foreground">
+      {children}
+    </div>
+  )
+}
+
+function linesText(count: number): string {
+  return `${count.toLocaleString("en")} ${count === 1 ? "line" : "lines"}`
+}
+
+/** "1,000 lines, from 8 Dec 2026, 14:00:01 to 8 Dec 2026, 14:09:58". */
+function spanText(lines: LogLine[]): string {
+  const first = lines[0]?.at
+  const last = lines.at(-1)?.at
+
+  if (!first || !last) {
+    return `${linesText(lines.length)} shown`
+  }
+
+  return `${linesText(lines.length)}, from ${lineTime.format(Date.parse(first))} to ${lineTime.format(Date.parse(last))}`
 }
 
 /** One line of the log, with the search's matches marked. */

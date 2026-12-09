@@ -55,6 +55,7 @@ import { ContainerActions } from "@/features/container-actions"
 import { LogViewer } from "@/features/log-viewer"
 import { OpenPreview } from "@/features/open-preview"
 import { dateTime, shortId, timeAgo } from "@/lib/format"
+import type { LogView } from "@/lib/log-view"
 import { usePageTitle } from "@/lib/use-page-title"
 
 // The terminal brings a large library with it. It is fetched when someone
@@ -73,10 +74,12 @@ export function ContainerPage({
   serverId,
   containerId,
   tab,
+  logView,
 }: {
   serverId: string
   containerId: string
   tab: ContainerTab
+  logView: LogView
 }) {
   const { data: me } = useSuspenseQuery(meQuery)
   const server = useQuery(serverQuery(serverId))
@@ -211,7 +214,8 @@ export function ContainerPage({
           void navigate({
             to: "/servers/$serverId/containers/$containerId",
             params: { serverId, containerId },
-            search: { tab: value as ContainerTab },
+            // The log's view stays for when the Logs tab is opened again.
+            search: { ...logView, tab: value as ContainerTab },
             replace: true,
           })
         }
@@ -224,7 +228,19 @@ export function ContainerPage({
 
         <TabsContent value="logs">
           {canReadLogs ? (
-            <LogViewer serverId={serverId} containerId={containerId} />
+            <LogViewer
+              serverId={serverId}
+              containerId={containerId}
+              view={logView}
+              onViewChange={(view) =>
+                void navigate({
+                  to: "/servers/$serverId/containers/$containerId",
+                  params: { serverId, containerId },
+                  search: { ...view, tab },
+                  replace: true,
+                })
+              }
+            />
           ) : (
             <NotAllowed>
               Your account may not read the logs of containers in this server's
