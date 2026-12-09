@@ -2,7 +2,7 @@
 
 Server management tool: one Go binary (`kaze server`, admin commands, and `kaze agent`
 which runs on managed servers) with a React dashboard in `web/`. The agreed design is
-in `docs/PLAN.md`; the next features are proposed in `docs/PLAN-2.md`.
+in `docs/PLAN.md`; the next features are proposed in `docs/PLAN-2.md`, and smaller dashboard changes in `docs/ENHANCEMENTS.md`.
 
 ## Go development
 
