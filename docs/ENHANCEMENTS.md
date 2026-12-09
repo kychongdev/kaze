@@ -289,5 +289,5 @@ the dashboard: someone has to replace the binary on every server by hand.
 
 **Not this item:** an agent whose new binary passes the checks of an
 upgrade and then fails to run. It never connects, so the versions Kaze
-accepts do not help it. That needs the old binary kept as `kaze.old`, and
-possibly put back on its own when the new one does not connect.
+accepts do not help it. Decided to leave it: the old binary is not kept,
+and such a server is fixed by hand.
