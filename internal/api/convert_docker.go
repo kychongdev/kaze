@@ -15,8 +15,9 @@ import (
 // takes. Lists are always non-nil, so they are sent as [] and never as null.
 
 // toAPIServer adds what only the hub knows, whether the server can be
-// reached right now, to what is stored about it.
-func (s *Server) toAPIServer(server fleet.Server) openapi.Server {
+// reached right now, to what is stored about it. openTerminals is how many
+// terminals are open on it.
+func (s *Server) toAPIServer(server fleet.Server, openTerminals int) openapi.Server {
 	status := openapi.ServerStatusOffline
 
 	switch s.hub.Status(server.ID) {
@@ -48,6 +49,8 @@ func (s *Server) toAPIServer(server fleet.Server) openapi.Server {
 		AgentVersion:      server.AgentVersion,
 		DockerVersion:     server.DockerVersion,
 		IsKazeHost:        server.IsKazeHost,
+		KeepsTerminals:    s.terminal.KeepsShells(server.ID),
+		OpenTerminals:     openTerminals,
 		LastSeenAt:        server.LastSeenAt,
 		CreatedAt:         server.CreatedAt,
 	}

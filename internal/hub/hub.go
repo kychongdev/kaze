@@ -327,6 +327,15 @@ func (h *Hub) OpenUpgrade(ctx context.Context, serverID uuid.UUID, header tunnel
 	return h.open(ctx, serverID, tunnel.StreamUpgrade, header)
 }
 
+// OpenShell opens a shell stream: it opens, attaches to, ends or lists the
+// shells the agent keeps (see tunnel.ShellHeader). Only an agent of
+// tunnel.ProtocolKeepsShells or later serves it; check Protocol first.
+//
+// The errors are those of OpenTerminal.
+func (h *Hub) OpenShell(ctx context.Context, serverID uuid.UUID, header tunnel.ShellHeader) (net.Conn, error) {
+	return h.open(ctx, serverID, tunnel.StreamShell, header)
+}
+
 // open starts a stream that only an agent can serve.
 func (h *Hub) open(ctx context.Context, serverID uuid.UUID, kind tunnel.StreamType, header any) (net.Conn, error) {
 	h.mu.Lock()

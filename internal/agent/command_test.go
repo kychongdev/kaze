@@ -90,6 +90,8 @@ type commandResult struct {
 	stdout string
 	stderr string
 	code   int32
+	// isInstalled is true when the agent said the files were written.
+	isInstalled bool
 }
 
 // sendCommand opens a command stream, sends the files and reads until the
@@ -132,6 +134,8 @@ func readResult(t *testing.T, conn net.Conn) commandResult {
 
 	var stdout, stderr strings.Builder
 
+	isInstalled := false
+
 	for {
 		output, err := tunnel.ReadOutput(conn, nil)
 		require.NoError(t, err, "stdout so far: %q, stderr so far: %q", stdout.String(), stderr.String())
@@ -141,8 +145,12 @@ func readResult(t *testing.T, conn net.Conn) commandResult {
 			stdout.Write(output.Data)
 		case tunnel.OutputStderr:
 			stderr.Write(output.Data)
+		case tunnel.OutputInstalled:
+			require.Empty(t, stdout.String()+stderr.String(), "the files are written before Compose runs")
+
+			isInstalled = true
 		case tunnel.OutputExit:
-			return commandResult{stdout: stdout.String(), stderr: stderr.String(), code: output.Code}
+			return commandResult{stdout: stdout.String(), stderr: stderr.String(), code: output.Code, isInstalled: isInstalled}
 		}
 	}
 }
@@ -201,6 +209,25 @@ func TestAgent_Command_ReportsTheExitCode(t *testing.T) {
 
 	assert.Equal(t, int32(3), result.code)
 	assert.Contains(t, result.stdout, "args: compose --project-name shop --file compose.yaml pull")
+	assert.True(t, result.isInstalled, "Compose failed, but the files were written")
+}
+
+func TestAgent_Command_SaysWhenTheFilesCannotBeWritten(t *testing.T) {
+	t.Parallel()
+
+	session, projectsDir := commandAgent(t, writeScript(t, fakeDockerCLI))
+
+	// A file where the project's folder should be.
+	require.NoError(t, os.MkdirAll(projectsDir, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(projectsDir, "shop"), nil, 0o600))
+
+	result := sendCommand(t, session,
+		tunnel.CommandHeader{Name: tunnel.CommandComposeUp, Project: "shop", Files: composeFiles(false)},
+		"services: {}")
+
+	assert.Equal(t, int32(-1), result.code)
+	assert.False(t, result.isInstalled)
+	assert.Contains(t, result.stderr, "files could not be written")
 }
 
 func TestAgent_Command_Restart(t *testing.T) {

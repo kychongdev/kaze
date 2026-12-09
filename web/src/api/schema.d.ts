@@ -1007,11 +1007,10 @@ export interface paths {
          * Open a shell inside the container (WebSocket).
          * @description The request must be a WebSocket upgrade from the dashboard's own origin.
          *
-         *     Binary messages carry terminal bytes in both directions. The client may
-         *     send the text message `{"type":"resize","cols":120,"rows":40}`. When the
-         *     command ends the server sends `{"type":"exit","code":0}` and closes.
-         *     After 30 minutes without input from the client (`KAZE_TERMINAL_IDLE`)
-         *     the server sends `{"type":"idle"}` and closes.
+         *     The messages are those of the host terminal (`openTerminal`), and so is
+         *     what happens on a reload: an agent that keeps shells keeps this one
+         *     running too, until it times out, its tab is closed or the container
+         *     stops.
          */
         get: operations["execContainer"];
         put?: never;
@@ -1040,16 +1039,113 @@ export interface paths {
          *     config sets `no_terminal` refuses with 409, and so does a server
          *     whose agent is too old to open a shell.
          *
-         *     The messages are those of the container shell: binary messages carry
-         *     terminal bytes in both directions, the client may send
-         *     `{"type":"resize","cols":120,"rows":40}`, the server sends
-         *     `{"type":"exit","code":0}` when the shell ends and `{"type":"idle"}`
-         *     after 30 minutes without input (`KAZE_TERMINAL_IDLE`), and closes.
+         *     Binary messages carry terminal bytes in both directions. The client may
+         *     send the text message `{"type":"resize","cols":120,"rows":40}`. The
+         *     server sends these text messages:
+         *
+         *     - `{"type":"opened","id":"…","kept":true}` first. `kept` is true when
+         *       the server's agent keeps the shell running when this connection
+         *       ends (`keeps_terminals` on the server); `id` then reconnects to it
+         *       (`attachTerminal`).
+         *     - `{"type":"idle_warning","seconds":60}` a while before an idle shell
+         *       is closed. Typing, or output, keeps it open.
+         *     - Then one of these, and the connection closes:
+         *       `{"type":"exit","code":0}` when the shell ended by itself,
+         *       `{"type":"idle"}` after 30 minutes without input or output
+         *       (`KAZE_TERMINAL_IDLE`), `{"type":"ended"}` when it was ended from
+         *       elsewhere (closed in another window, by a superadmin, or because
+         *       its owner lost the permission), or `{"type":"taken_over"}` when it
+         *       was opened in another window and goes on there.
+         *
+         *     A user may have 5 kept shells open on one server, container shells
+         *     included; one more is refused with 409.
          *
          *     Who opened a shell, on which server and when is recorded. What is
          *     typed and shown is not.
          */
         get: operations["openTerminal"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/servers/{id}/terminals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The caller's open terminals on the server that its agent keeps running.
+         * @description Only shells the agent keeps (`keeps_terminals` on the server) are
+         *     listed, oldest first: on the server itself and inside its containers.
+         *     A superadmin may ask for everyone's with `everyone=true`; they still
+         *     cannot see inside one or reconnect to it.
+         */
+        get: operations["listTerminals"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/servers/{id}/terminals/{tid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                /** @description The ID of an open terminal. */
+                tid: components["parameters"]["TerminalId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * End an open terminal the agent keeps.
+         * @description Its owner may end their own; a superadmin may end anyone's. A
+         *     connection attached to it gets `{"type":"ended"}`. The answer comes
+         *     once the shell is gone.
+         */
+        delete: operations["endTerminal"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/servers/{id}/terminals/{tid}/attach": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                /** @description The ID of an open terminal. */
+                tid: components["parameters"]["TerminalId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Reconnect to an open terminal the agent keeps (WebSocket).
+         * @description Only the user who opened the shell may reconnect, and only while they
+         *     may still open one of its kind (`terminal.open`, or `container.exec`
+         *     for a shell in a container). The server sends what the shell printed
+         *     lately, at most 256 KiB, then goes on live. A connection that was
+         *     attached before gets `{"type":"taken_over"}`.
+         *
+         *     The messages are those of `openTerminal`. A shell that has ended is
+         *     answered with 404.
+         */
+        get: operations["attachTerminal"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2089,8 +2185,41 @@ export interface components {
              *     when it is behind. Left out when the clock is fine.
              */
             clock_ahead_seconds?: number;
+            /**
+             * @description True while the server's agent is connected and keeps terminals
+             *     running when the browser reloads or leaves. An older agent ends
+             *     them with the connection.
+             */
+            keeps_terminals: boolean;
+            /**
+             * @description How many terminals are open on the server, everyone's. Upgrading
+             *     the agent ends them.
+             */
+            open_terminals: number;
             /** Format: date-time */
             created_at: string;
+        };
+        OpenTerminal: {
+            /** Format: uuid */
+            id: string;
+            /**
+             * @description `host` on the server itself, `exec` inside a container.
+             * @enum {string}
+             */
+            kind: "host" | "exec";
+            /** @description The container of an `exec` terminal, as it was opened; empty for `host`. */
+            container_id: string;
+            /** Format: date-time */
+            started_at: string;
+            /**
+             * Format: date-time
+             * @description When something was last typed or printed in it.
+             */
+            last_activity_at: string;
+            /** @description True while a browser is connected to it. */
+            is_attached: boolean;
+            /** @description Whose terminal it is. */
+            user_email: string;
         };
         UpdateServerRequest: {
             name: string;
@@ -2717,6 +2846,8 @@ export interface components {
         RegistryId: string;
         /** @description A Compose project name. */
         ProjectName: string;
+        /** @description The ID of an open terminal. */
+        TerminalId: string;
         /** @description A container ID or name. */
         ContainerId: string;
         /** @description An image ID, with or without the `sha256:` prefix. */
@@ -4247,6 +4378,81 @@ export interface operations {
             header?: never;
             path: {
                 id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Switching to the WebSocket protocol. */
+            101: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listTerminals: {
+        parameters: {
+            query?: {
+                /** @description Everyone's open terminals. Superadmins only. */
+                everyone?: boolean;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The open terminals. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpenTerminal"][];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    endTerminal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                /** @description The ID of an open terminal. */
+                tid: components["parameters"]["TerminalId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Ended. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    attachTerminal: {
+        parameters: {
+            query?: {
+                cols?: number;
+                rows?: number;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                /** @description The ID of an open terminal. */
+                tid: components["parameters"]["TerminalId"];
             };
             cookie?: never;
         };

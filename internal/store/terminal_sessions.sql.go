@@ -13,6 +13,54 @@ import (
 	"github.com/google/uuid"
 )
 
+const countOpenTerminalSessionsByServer = `-- name: CountOpenTerminalSessionsByServer :many
+SELECT server_id::uuid AS server_id, count(*) AS open_sessions FROM terminal_sessions
+WHERE ended_at IS NULL AND server_id IS NOT NULL
+GROUP BY server_id
+`
+
+type CountOpenTerminalSessionsByServerRow struct {
+	ServerID     uuid.UUID
+	OpenSessions int64
+}
+
+func (q *Queries) CountOpenTerminalSessionsByServer(ctx context.Context) ([]CountOpenTerminalSessionsByServerRow, error) {
+	rows, err := q.db.Query(ctx, countOpenTerminalSessionsByServer)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CountOpenTerminalSessionsByServerRow{}
+	for rows.Next() {
+		var i CountOpenTerminalSessionsByServerRow
+		if err := rows.Scan(&i.ServerID, &i.OpenSessions); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const countOpenTerminalSessionsOfUser = `-- name: CountOpenTerminalSessionsOfUser :one
+SELECT count(*) FROM terminal_sessions
+WHERE server_id = $1 AND user_id = $2 AND ended_at IS NULL
+`
+
+type CountOpenTerminalSessionsOfUserParams struct {
+	ServerID *uuid.UUID
+	UserID   *uuid.UUID
+}
+
+func (q *Queries) CountOpenTerminalSessionsOfUser(ctx context.Context, arg CountOpenTerminalSessionsOfUserParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countOpenTerminalSessionsOfUser, arg.ServerID, arg.UserID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createTerminalSession = `-- name: CreateTerminalSession :exec
 INSERT INTO terminal_sessions (id, user_id, user_email, server_id, server_name, kind, container_id, client_ip, started_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
@@ -45,14 +93,30 @@ func (q *Queries) CreateTerminalSession(ctx context.Context, arg CreateTerminalS
 	return err
 }
 
-const endOpenTerminalSessions = `-- name: EndOpenTerminalSessions :execrows
-UPDATE terminal_sessions SET ended_at = $1 WHERE ended_at IS NULL
+const endOpenTerminalSessionsOfServer = `-- name: EndOpenTerminalSessionsOfServer :execrows
+UPDATE terminal_sessions SET ended_at = $1 WHERE server_id = $2 AND ended_at IS NULL
 `
 
-// Every terminal runs through this process, so after a restart none of the
-// sessions that still look open can be.
-func (q *Queries) EndOpenTerminalSessions(ctx context.Context, now *time.Time) (int64, error) {
-	result, err := q.db.Exec(ctx, endOpenTerminalSessions, now)
+type EndOpenTerminalSessionsOfServerParams struct {
+	Now      *time.Time
+	ServerID *uuid.UUID
+}
+
+func (q *Queries) EndOpenTerminalSessionsOfServer(ctx context.Context, arg EndOpenTerminalSessionsOfServerParams) (int64, error) {
+	result, err := q.db.Exec(ctx, endOpenTerminalSessionsOfServer, arg.Now, arg.ServerID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const endOrphanTerminalSessions = `-- name: EndOrphanTerminalSessions :execrows
+UPDATE terminal_sessions SET ended_at = $1 WHERE server_id IS NULL AND ended_at IS NULL
+`
+
+// A session of a server that was removed cannot be reached any more.
+func (q *Queries) EndOrphanTerminalSessions(ctx context.Context, now *time.Time) (int64, error) {
+	result, err := q.db.Exec(ctx, endOrphanTerminalSessions, now)
 	if err != nil {
 		return 0, err
 	}
@@ -93,6 +157,68 @@ func (q *Queries) GetTerminalSession(ctx context.Context, id uuid.UUID) (Termina
 		&i.EndedAt,
 	)
 	return i, err
+}
+
+const listOpenTerminalSessionsOfServer = `-- name: ListOpenTerminalSessionsOfServer :many
+SELECT id, user_id, user_email, server_id, server_name, kind, container_id, client_ip, started_at, ended_at FROM terminal_sessions
+WHERE server_id = $1 AND ended_at IS NULL
+ORDER BY started_at
+`
+
+func (q *Queries) ListOpenTerminalSessionsOfServer(ctx context.Context, serverID *uuid.UUID) ([]TerminalSession, error) {
+	rows, err := q.db.Query(ctx, listOpenTerminalSessionsOfServer, serverID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []TerminalSession{}
+	for rows.Next() {
+		var i TerminalSession
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.UserEmail,
+			&i.ServerID,
+			&i.ServerName,
+			&i.Kind,
+			&i.ContainerID,
+			&i.ClientIp,
+			&i.StartedAt,
+			&i.EndedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listServersWithOpenTerminalSessions = `-- name: ListServersWithOpenTerminalSessions :many
+SELECT DISTINCT server_id::uuid AS server_id FROM terminal_sessions
+WHERE ended_at IS NULL AND server_id IS NOT NULL
+`
+
+func (q *Queries) ListServersWithOpenTerminalSessions(ctx context.Context) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listServersWithOpenTerminalSessions)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var server_id uuid.UUID
+		if err := rows.Scan(&server_id); err != nil {
+			return nil, err
+		}
+		items = append(items, server_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listTerminalSessionsOfServer = `-- name: ListTerminalSessionsOfServer :many

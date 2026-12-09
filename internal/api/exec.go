@@ -17,6 +17,7 @@ import (
 	"github.com/kychongdev/kaze/internal/api/openapi"
 	"github.com/kychongdev/kaze/internal/docker"
 	"github.com/kychongdev/kaze/internal/terminal"
+	"github.com/kychongdev/kaze/internal/tunnel"
 )
 
 const (
@@ -51,10 +52,18 @@ const (
 	// execMessageIdleWarning is sent a while before that, with the seconds
 	// left. Any key, or any output, keeps the terminal open.
 	execMessageIdleWarning = "idle_warning"
+	// execMessageOpened is the first message: the shell's ID, and whether
+	// the agent keeps it when the WebSocket ends.
+	execMessageOpened = "opened"
+	// execMessageEnded is sent when a kept shell was ended from elsewhere.
+	execMessageEnded = "ended"
+	// execMessageTakenOver is sent when a kept shell was opened in another
+	// window. It goes on there.
+	execMessageTakenOver = "taken_over"
 )
 
-// idleWarning is how long before an idle terminal closes the user is told.
-const idleWarning = time.Minute
+// auditKindTerminal is the audit target kind of a kept shell.
+const auditKindTerminal = "terminal"
 
 // recordTimeout bounds writing down that a terminal session ended, which
 // happens after its request is over.
@@ -83,6 +92,16 @@ type execMessage struct {
 	// Seconds is how long until an idle terminal closes, in an idle_warning
 	// message, from the server.
 	Seconds int `json:"seconds,omitempty"`
+	// ID and Kept are set in the opened message, from the server.
+	ID   string `json:"id,omitempty"`
+	Kept *bool  `json:"kept,omitempty"`
+}
+
+// keptShell is a shell its agent keeps: the agent does the idle timing and
+// says when the shell was ended from elsewhere.
+type keptShell interface {
+	shell
+	OnIdleWarning(warn func(seconds int))
 }
 
 // execResponse is the response of the exec operation: it turns the request
@@ -135,6 +154,24 @@ func (s *Server) ExecContainer(
 	}
 
 	return execResponse{serve: func(w http.ResponseWriter) error {
+		if s.terminal.KeepsShells(server.ID) {
+			// The agent's refusal would be a sentence; a container that
+			// is not there is answered with 404, as without the agent.
+			if _, err := s.docker.InspectContainer(ctx, server.ID, request.Cid, false); err != nil {
+				finishAudit(err)
+
+				return err
+			}
+
+			return s.openKeptShell(ctx, w, terminal.OpenParams{
+				Record:  record,
+				Cols:    params.Cols,
+				Rows:    params.Rows,
+				Command: params.Command,
+				User:    params.User,
+			}, finishAudit)
+		}
+
 		session, err := s.docker.Exec(ctx, server.ID, request.Cid, params)
 		if err != nil {
 			finishAudit(err)
@@ -194,7 +231,59 @@ func (s *Server) serveShell(
 	}
 
 	finishAudit(nil)
+
+	if !sendControl(ctx, conn, execMessage{Type: execMessageOpened, ID: recordID.String(), Kept: new(false)}) {
+		s.closeShell(ctx, session)
+
+		_ = conn.CloseNow()
+
+		return nil
+	}
+
 	s.runTerminal(ctx, conn, session)
+
+	return nil
+}
+
+// serveKeptShell turns the request into a WebSocket and runs a kept shell
+// over it until one of them ends. Its record was begun when it opened.
+// When the WebSocket ends the agent keeps the shell; when the shell is
+// over, its record is ended.
+func (s *Server) serveKeptShell(
+	ctx context.Context,
+	w http.ResponseWriter,
+	session *terminal.Session,
+	finishAudit func(error),
+) error {
+	httpRequest := stateFrom(ctx).request
+
+	controller := http.NewResponseController(w)
+	_ = controller.SetReadDeadline(time.Time{})
+	_ = controller.SetWriteDeadline(time.Time{})
+
+	conn, err := websocket.Accept(w, httpRequest, nil)
+	if err != nil {
+		// Accept has already answered the client. The shell is kept.
+		s.logger.DebugContext(ctx, "websocket upgrade failed", "error", err)
+		s.closeShell(ctx, session)
+		finishAudit(errUpgradeFailed)
+
+		return nil
+	}
+
+	finishAudit(nil)
+
+	if sendControl(ctx, conn, execMessage{Type: execMessageOpened, ID: session.ID().String(), Kept: new(true)}) {
+		s.runTerminal(ctx, conn, session)
+	} else {
+		s.closeShell(ctx, session)
+
+		_ = conn.CloseNow()
+	}
+
+	if session.HasEnded() {
+		s.endRecord(ctx, session.ID())
+	}
 
 	return nil
 }
@@ -262,6 +351,19 @@ func (s *Server) runTerminal(ctx context.Context, conn *websocket.Conn, session 
 
 	var pumps sync.WaitGroup
 
+	// Set before the output pump reads, which is what calls it.
+	kept, isKept := session.(keptShell)
+	if isKept {
+		// The agent times a kept shell, attached or not, and warns.
+		kept.OnIdleWarning(func(seconds int) {
+			sendControl(ctx, conn, execMessage{Type: execMessageIdleWarning, Seconds: seconds})
+		})
+	} else {
+		pumps.Go(func() {
+			s.watchIdle(ctx, conn, activity)
+		})
+	}
+
 	pumps.Go(func() {
 		defer cancel()
 
@@ -271,9 +373,6 @@ func (s *Server) runTerminal(ctx context.Context, conn *websocket.Conn, session 
 		defer cancel()
 
 		keepAlive(ctx, conn)
-	})
-	pumps.Go(func() {
-		s.watchIdle(ctx, conn, activity)
 	})
 
 	pumpInput(ctx, conn, session, touch)
@@ -291,11 +390,7 @@ func (s *Server) runTerminal(ctx context.Context, conn *websocket.Conn, session 
 // terminalIdle. A while before, it warns the user; any activity starts the
 // wait over.
 func (s *Server) watchIdle(ctx context.Context, conn *websocket.Conn, activity <-chan struct{}) {
-	warning := idleWarning
-	if warning >= s.terminalIdle {
-		// A limit shorter than the warning, as in tests, warns half way.
-		warning = s.terminalIdle / 2
-	}
+	warning := terminal.IdleWarning(s.terminalIdle)
 
 	timer := time.NewTimer(s.terminalIdle - warning)
 	defer timer.Stop()
@@ -349,6 +444,10 @@ func (s *Server) pumpOutput(ctx context.Context, conn *websocket.Conn, session s
 		// because the client left.
 		if errors.Is(err, io.EOF) {
 			s.sendExit(ctx, conn, session)
+		}
+
+		if closed, isClosed := errors.AsType[*terminal.ClosedError](err); isClosed {
+			sendClosed(ctx, conn, closed.Reason)
 		}
 
 		return
@@ -433,6 +532,29 @@ func applyControl(ctx context.Context, session shell, data []byte) bool {
 	_ = session.Resize(ctx, message.Cols, message.Rows)
 
 	return true
+}
+
+// sendClosed tells the client why the agent closed a kept shell's stream,
+// and closes the WebSocket.
+func sendClosed(ctx context.Context, conn *websocket.Conn, reason tunnel.ClosedReason) {
+	message := execMessageEnded
+
+	switch reason {
+	case tunnel.ClosedIdle:
+		closeIdle(ctx, conn)
+
+		return
+	case tunnel.ClosedTakenOver:
+		message = execMessageTakenOver
+	case tunnel.ClosedEnded, tunnel.ClosedAgentStopping:
+	}
+
+	if !sendControl(ctx, conn, execMessage{Type: message}) {
+		return
+	}
+
+	// A close error means the client was already gone.
+	_ = conn.Close(websocket.StatusNormalClosure, message)
 }
 
 // closeIdle tells the client that the terminal is closed because nothing

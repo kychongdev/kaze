@@ -5,13 +5,15 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/google/uuid"
+
 	"github.com/kychongdev/kaze/internal/api/openapi"
 	"github.com/kychongdev/kaze/internal/terminal"
 	"github.com/kychongdev/kaze/internal/tunnel"
 )
 
-// terminalResponse is the response of the host terminal operation: it
-// turns the request into a WebSocket and runs the shell over it.
+// terminalResponse is the response of the terminal operations that turn
+// the request into a WebSocket and run a shell over it.
 type terminalResponse struct {
 	serve func(w http.ResponseWriter) error
 }
@@ -21,7 +23,13 @@ func (r terminalResponse) VisitOpenTerminalResponse(w http.ResponseWriter) error
 	return r.serve(w)
 }
 
-// OpenTerminal opens a shell on the server itself over a WebSocket.
+// VisitAttachTerminalResponse implements the generated response type.
+func (r terminalResponse) VisitAttachTerminalResponse(w http.ResponseWriter) error {
+	return r.serve(w)
+}
+
+// OpenTerminal opens a shell on the server itself over a WebSocket. An
+// agent that keeps shells keeps this one when the WebSocket ends.
 //
 // security: this is a shell as root on the server unless its agent says
 // otherwise. It is behind its own permission, terminal.open, which only
@@ -45,6 +53,10 @@ func (s *Server) OpenTerminal(
 	record := terminal.Record{ServerID: server.ID, ServerName: server.Name, Kind: terminal.KindHost}
 
 	return terminalResponse{serve: func(w http.ResponseWriter) error {
+		if s.terminal.KeepsShells(server.ID) {
+			return s.openKeptShell(ctx, w, terminal.OpenParams{Record: record, Cols: cols, Rows: rows}, finishAudit)
+		}
+
 		session, err := s.terminal.Open(ctx, server.ID, cols, rows)
 		if err != nil {
 			err = refusalProblem(err)
@@ -55,6 +67,183 @@ func (s *Server) OpenTerminal(
 
 		return s.serveShell(ctx, w, session, record, finishAudit)
 	}}, nil
+}
+
+// openKeptShell opens a shell the agent keeps and serves it over the
+// request's WebSocket.
+func (s *Server) openKeptShell(
+	ctx context.Context,
+	w http.ResponseWriter,
+	params terminal.OpenParams,
+	finishAudit func(error),
+) error {
+	user, _ := currentUser(ctx)
+	params.Record.UserID = user.ID
+	params.Record.UserEmail = user.Email
+	params.Record.ClientIP = clientIP(ctx)
+	params.Idle = s.terminalIdle
+
+	session, err := s.terminal.OpenKept(ctx, params)
+	if err != nil {
+		err = refusalProblem(err)
+		finishAudit(err)
+
+		return err
+	}
+
+	auditDetail(ctx, "terminal", session.ID().String())
+
+	return s.serveKeptShell(ctx, w, session, finishAudit)
+}
+
+// ListTerminals lists the caller's kept shells on the server, or, for a
+// superadmin who asks, everyone's.
+func (s *Server) ListTerminals(
+	ctx context.Context,
+	request openapi.ListTerminalsRequestObject,
+) (openapi.ListTerminalsResponseObject, error) {
+	server := serverFrom(ctx)
+	user, _ := currentUser(ctx)
+
+	isEveryone := valueOr(request.Params.Everyone, false)
+	if isEveryone && !user.IsSuperadmin {
+		return nil, newProblem(http.StatusForbidden, "Only superadmins may see everyone's terminals.")
+	}
+
+	shells, err := s.terminal.ListOpen(ctx, server.ID)
+	if err != nil {
+		return nil, err
+	}
+
+	response := make(openapi.ListTerminals200JSONResponse, 0, len(shells))
+
+	for _, shell := range shells {
+		isOwn := shell.UserID != nil && *shell.UserID == user.ID
+		if !isOwn && !isEveryone {
+			continue
+		}
+
+		response = append(response, openapi.OpenTerminal{
+			Id:             shell.ID,
+			Kind:           openapi.OpenTerminalKind(shell.Kind),
+			ContainerId:    shell.ContainerID,
+			StartedAt:      shell.StartedAt,
+			LastActivityAt: shell.LastActivityAt,
+			IsAttached:     shell.IsAttached,
+			UserEmail:      shell.UserEmail,
+		})
+	}
+
+	return response, nil
+}
+
+// AttachTerminal reconnects the caller to one of their kept shells over a
+// WebSocket.
+//
+// security: only the shell's owner may reconnect, never a superadmin, and
+// only while they may still open a shell of its kind on this server.
+func (s *Server) AttachTerminal(
+	ctx context.Context,
+	request openapi.AttachTerminalRequestObject,
+) (openapi.AttachTerminalResponseObject, error) {
+	server := serverFrom(ctx)
+	user, _ := currentUser(ctx)
+
+	cols := toTerminalSide(valueOr(request.Params.Cols, defaultTerminalCols))
+	rows := toTerminalSide(valueOr(request.Params.Rows, defaultTerminalRows))
+
+	auditObject(ctx, auditKindTerminal, request.Tid.String())
+
+	if err := checkUpgrade(stateFrom(ctx).request); err != nil {
+		return nil, err
+	}
+
+	shell, err := s.terminal.Get(ctx, server.ID, request.Tid)
+	if err != nil {
+		return nil, err
+	}
+
+	if shell.UserID == nil || *shell.UserID != user.ID {
+		// Someone else's shell is as good as not there.
+		return nil, terminal.ErrNotFound
+	}
+
+	if shell.Kind == terminal.KindExec {
+		auditDetail(ctx, "container", shell.ContainerID)
+	}
+
+	isAllowed, err := s.access.Can(ctx, subjectOf(user), terminal.PermissionFor(shell.Kind), server.GroupID)
+	if err != nil {
+		return nil, err
+	}
+
+	if !isAllowed {
+		return nil, newProblem(http.StatusForbidden, "You may no longer open this kind of terminal on this server.")
+	}
+
+	finishAudit := s.deferAudit(ctx)
+
+	return terminalResponse{serve: func(w http.ResponseWriter) error {
+		session, err := s.terminal.Attach(ctx, server.ID, request.Tid, cols, rows)
+		if err != nil {
+			err = refusalProblem(err)
+			finishAudit(err)
+
+			return err
+		}
+
+		return s.serveKeptShell(ctx, w, session, finishAudit)
+	}}, nil
+}
+
+// EndTerminal ends a kept shell: the caller's own, or anyone's for a
+// superadmin.
+func (s *Server) EndTerminal(
+	ctx context.Context,
+	request openapi.EndTerminalRequestObject,
+) (openapi.EndTerminalResponseObject, error) {
+	server := serverFrom(ctx)
+	user, _ := currentUser(ctx)
+
+	auditObject(ctx, auditKindTerminal, request.Tid.String())
+
+	shell, err := s.terminal.Get(ctx, server.ID, request.Tid)
+	if err != nil {
+		return nil, err
+	}
+
+	isOwn := shell.UserID != nil && *shell.UserID == user.ID
+	if !isOwn {
+		if !user.IsSuperadmin {
+			return nil, terminal.ErrNotFound
+		}
+
+		// Ending someone else's shell is written down with whose it was.
+		auditDetail(ctx, "owner", shell.UserEmail)
+	}
+
+	if err := s.terminal.EndKept(ctx, server.ID, request.Tid); err != nil {
+		return nil, err
+	}
+
+	return openapi.EndTerminal204Response{}, nil
+}
+
+// endKeptShells ends every kept shell of a server, for a server that is
+// removed. What cannot be ended is logged.
+func (s *Server) endKeptShells(ctx context.Context, serverID uuid.UUID) {
+	shells, err := s.terminal.ListOpen(ctx, serverID)
+	if err != nil {
+		s.logger.WarnContext(ctx, "listing the terminals of a removed server", "error", err)
+
+		return
+	}
+
+	for _, shell := range shells {
+		if err := s.terminal.EndKept(ctx, serverID, shell.ID); err != nil {
+			s.logger.WarnContext(ctx, "ending a terminal of a removed server", "error", err)
+		}
+	}
 }
 
 // refusalProblem turns an agent's refusal to open a shell into an answer

@@ -722,12 +722,28 @@ func (s *Server) auditOperation(next openapi.StrictHandlerFunc, operationID stri
 			markFailed(draft, err)
 		}
 
+		if err == nil && takesAccessAway[action] {
+			// security: open terminals of someone who lost the right to
+			// have them end now, not at the next sweep.
+			s.terminal.Nudge()
+		}
+
 		if !draft.isSkipped {
 			s.audit.Record(ctx, draft.entry)
 		}
 
 		return response, err
 	}
+}
+
+// takesAccessAway lists the audit actions of operations after which a user
+// may no longer have a terminal they have open.
+var takesAccessAway = map[string]bool{
+	"user.update":     true,
+	"user.delete":     true,
+	"user.set_access": true,
+	"role.update":     true,
+	"role.delete":     true,
 }
 
 // keepRequest stores the request and its writer in the shared state. The

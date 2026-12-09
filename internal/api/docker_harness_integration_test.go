@@ -396,6 +396,52 @@ type shellClient struct {
 	output strings.Builder
 	// warnings are the idle warnings readExit passed over.
 	warnings []execMessage
+	// opened is the first message of the server, once it was read.
+	opened *execMessage
+}
+
+// note keeps a text message that comes before the end: the opened message
+// and idle warnings. It returns false for any other.
+func (term *shellClient) note(message execMessage) bool {
+	switch message.Type {
+	case execMessageOpened:
+		term.opened = &message
+	case execMessageIdleWarning:
+		term.warnings = append(term.warnings, message)
+	default:
+		return false
+	}
+
+	return true
+}
+
+// id reads until the opened message and returns the shell's ID.
+func (term *shellClient) id() uuid.UUID {
+	term.t.Helper()
+
+	ctx, cancel := context.WithTimeout(term.t.Context(), waitFor)
+	defer cancel()
+
+	for term.opened == nil {
+		kind, data, err := term.conn.Read(ctx)
+		require.NoError(term.t, err, "waiting for the opened message")
+
+		if kind == websocket.MessageBinary {
+			term.output.Write(data)
+
+			continue
+		}
+
+		var message execMessage
+
+		require.NoError(term.t, json.Unmarshal(data, &message))
+		require.True(term.t, term.note(message), "unexpected text message: %s", data)
+	}
+
+	id, err := uuid.Parse(term.opened.ID)
+	require.NoError(term.t, err)
+
+	return id
 }
 
 // readUntil reads terminal output until it contains text.
@@ -413,9 +459,7 @@ func (term *shellClient) readUntil(text string) {
 			var message execMessage
 
 			require.NoError(term.t, json.Unmarshal(data, &message))
-			require.Equal(term.t, execMessageIdleWarning, message.Type, "unexpected text message: %s", data)
-
-			term.warnings = append(term.warnings, message)
+			require.True(term.t, term.note(message), "unexpected text message: %s", data)
 
 			continue
 		}
@@ -445,10 +489,9 @@ func (term *shellClient) readExit() execMessage {
 
 		require.NoError(term.t, json.Unmarshal(data, &message))
 
-		// A warning comes before an idle terminal closes; the end is next.
-		if message.Type == execMessageIdleWarning {
-			term.warnings = append(term.warnings, message)
-
+		// The opened message comes first, and a warning before an idle
+		// terminal closes; the end is next.
+		if term.note(message) {
 			continue
 		}
 

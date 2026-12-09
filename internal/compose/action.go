@@ -25,8 +25,10 @@ const finishTimeout = 10 * time.Second
 // not manage yet is created; one that runs on the server but was started
 // by hand must be imported first, so its history starts with what runs.
 //
-// The new version becomes the current one when its files have reached the
-// server, even when Compose then fails: the server has them from then on.
+// The new version becomes the current one when the agent has written its
+// files, even when Compose then fails: the server has them from then on.
+// An agent older than tunnel.ProtocolKeepsShells does not say so; for it
+// that is when the files were sent.
 // A deploy that never got that far (the server is offline, the agent
 // refuses) leaves the current version as it was. It returns a
 // *CommandError when Compose failed.
@@ -365,8 +367,8 @@ func (s *Service) deployVersion(
 ) (Version, error) {
 	header := tunnel.CommandHeader{Name: tunnel.CommandComposeUp, Project: name}
 
-	// Set once the files are on their way to the server. From then on the
-	// version is what the server has, whatever Compose makes of it.
+	// Set once the files are on the server. From then on the version is
+	// what the server has, whatever Compose makes of it.
 	hasStarted := false
 
 	var startErr error
@@ -446,8 +448,9 @@ func exitCodeOf(err error) (code int32, hasEnded bool) {
 // request, so a closed browser tab does not stop a deploy halfway. The
 // agent itself also finishes a command Kaze stopped listening to.
 //
-// onStarted, if not nil, is called once the files are sent: from then on
-// the server has them.
+// onStarted, if not nil, is called once the server has the files: when the
+// agent says it wrote them, or for an agent too old to say so, once they
+// are sent.
 func (s *Service) run(
 	ctx context.Context,
 	target Target,
@@ -470,6 +473,9 @@ func (s *Service) run(
 		header.Logins = logins
 	}
 
+	protocol, _ := s.runner.Protocol(target.ServerID)
+	saysInstalled := protocol >= tunnel.ProtocolKeepsShells && header.Name != tunnel.CommandComposeDown
+
 	conn, err := s.runner.OpenCommand(ctx, target.ServerID, header)
 	if err != nil {
 		return err
@@ -488,21 +494,28 @@ func (s *Service) run(
 		}
 	}
 
-	if onStarted != nil {
-		onStarted()
+	onInstalled := onStarted
+	if !saysInstalled {
+		if onStarted != nil {
+			onStarted()
+		}
+
+		onInstalled = nil
 	}
 
-	return s.passOutputOn(ctx, conn, target, header, output)
+	return s.passOutputOn(ctx, conn, target, header, output, onInstalled)
 }
 
 // passOutputOn reads what a command prints until its exit frame and hands
-// it to output. It returns a *CommandError when the command failed.
+// it to output. onInstalled, if not nil, is called when the agent says the
+// files are written. It returns a *CommandError when the command failed.
 func (s *Service) passOutputOn(
 	ctx context.Context,
 	conn net.Conn,
 	target Target,
 	header tunnel.CommandHeader,
 	output OutputFunc,
+	onInstalled func(),
 ) error {
 	// Output arrives cut by size, not by character. What is left of a
 	// character at the end of a piece waits for the rest of it.
@@ -521,6 +534,11 @@ func (s *Service) passOutputOn(
 		}
 
 		switch frame.Kind {
+		case tunnel.OutputInstalled:
+			if onInstalled != nil {
+				onInstalled()
+				onInstalled = nil
+			}
 		case tunnel.OutputExit:
 			if frame.Code != 0 {
 				return &CommandError{Command: header.Name, ExitCode: frame.Code}

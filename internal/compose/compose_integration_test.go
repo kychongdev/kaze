@@ -71,10 +71,22 @@ type fakeAgent struct {
 	hang     chan struct{}
 	release  chan struct{}
 	refusal  error
+	// protocol is the version the agent speaks. From
+	// tunnel.ProtocolKeepsShells on it says when the files are written.
+	protocol int
+	// cannotWrite makes it fail to write the files, as on a full disk.
+	cannotWrite bool
 }
 
 func newFakeAgent() *fakeAgent {
-	return &fakeAgent{codes: map[tunnel.CommandName]int32{}}
+	return &fakeAgent{codes: map[tunnel.CommandName]int32{}, protocol: tunnel.ProtocolVersion}
+}
+
+func (a *fakeAgent) Protocol(uuid.UUID) (int, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	return a.protocol, true
 }
 
 func (a *fakeAgent) OpenCommand(_ context.Context, _ uuid.UUID, header tunnel.CommandHeader) (net.Conn, error) {
@@ -111,7 +123,20 @@ func (a *fakeAgent) serve(conn net.Conn, header tunnel.CommandHeader) {
 	a.commands = append(a.commands, received{header: header, files: files})
 	code := a.codes[header.Name]
 	hang, release := a.hang, a.release
+	saysInstalled := a.protocol >= tunnel.ProtocolKeepsShells && header.Name != tunnel.CommandComposeDown
+	cannotWrite := a.cannotWrite
 	a.mu.Unlock()
+
+	if cannotWrite {
+		_ = tunnel.WriteOutput(conn, tunnel.OutputStderr, []byte("kaze-agent: the project's files could not be written\n"))
+		_ = tunnel.WriteOutputExit(conn, -1)
+
+		return
+	}
+
+	if saysInstalled {
+		_ = tunnel.WriteOutputInstalled(conn)
+	}
 
 	_ = tunnel.WriteOutput(conn, tunnel.OutputStderr, []byte("running "+string(header.Name)+"\n"))
 
@@ -287,6 +312,37 @@ func TestDeploy_FailureIsRecorded(t *testing.T) {
 	project, err := f.service.Get(t.Context(), f.target.ServerID, "shop")
 	require.NoError(t, err)
 	assert.Equal(t, 3, *project.Current.ExitCode)
+}
+
+func TestDeploy_FilesThatCouldNotBeWrittenChangeNothing(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+
+	_, err := f.service.Deploy(t.Context(), f.target, "shop", Files{Compose: shopV1}, &f.user, ignore)
+	require.NoError(t, err)
+
+	// The agent got the files but could not write them, as on a full
+	// disk: the server still has version 1.
+	f.agent.cannotWrite = true
+
+	_, err = f.service.Deploy(t.Context(), f.target, "shop", Files{Compose: shopV2}, &f.user, ignore)
+	require.Error(t, err)
+
+	project, err := f.service.Get(t.Context(), f.target.ServerID, "shop")
+	require.NoError(t, err)
+	assert.Equal(t, 1, project.Current.Number, "what the server has is still version 1")
+
+	// An agent too old to say when the files are written: they count as
+	// written once sent, as before.
+	f.agent.protocol = 1
+
+	_, err = f.service.Deploy(t.Context(), f.target, "shop", Files{Compose: shopV2}, &f.user, ignore)
+	require.Error(t, err)
+
+	project, err = f.service.Get(t.Context(), f.target.ServerID, "shop")
+	require.NoError(t, err)
+	assert.Equal(t, 3, project.Current.Number)
 }
 
 func TestDeploy_LostConnectionLeavesTheVersionUnfinished(t *testing.T) {

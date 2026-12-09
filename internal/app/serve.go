@@ -61,17 +61,13 @@ func (a *App) Serve(ctx context.Context, version string) error {
 	}
 	defer closeLocal()
 
-	shells := terminal.New(a.pool, agents)
+	shells := terminal.New(a.pool, agents,
+		terminal.WithAllowed(terminal.Permitted(a.identity, a.fleet, a.access)),
+		terminal.WithLogger(a.logger),
+	)
 
-	// Every terminal runs through this process. A session that still looks
-	// open was cut off when Kaze last stopped.
-	leftOpen, err := shells.EndOpen(ctx)
-	if err != nil {
+	if err := a.endLostShells(ctx, shells); err != nil {
 		return err
-	}
-
-	if leftOpen > 0 {
-		a.logger.InfoContext(ctx, "ended terminal sessions left open by the last run", slog.Int64("sessions", leftOpen))
 	}
 
 	previews := preview.New(a.pool, agents, a.cfg.PreviewDomain, a.logger)
@@ -139,7 +135,34 @@ func (a *App) Serve(ctx context.Context, version string) error {
 		ErrorLog:          slog.NewLogLogger(a.logger.Handler(), slog.LevelWarn),
 	}
 
-	return a.run(ctx, server, listener, agents, hostMetrics.Run, watcher.Run)
+	return a.run(ctx, server, listener, agents, hostMetrics.Run, watcher.Run, shells.Run)
+}
+
+// endLostShells ends the records of terminals that cannot have outlived the
+// last run of Kaze: those of removed servers, and those of the development
+// server, whose shells ran inside Kaze. The other records are brought up to
+// date when each server's agent connects, since an agent may keep its
+// shells running while Kaze is away.
+func (a *App) endLostShells(ctx context.Context, shells *terminal.Service) error {
+	orphans, err := shells.EndOrphans(ctx)
+	if err != nil {
+		return err
+	}
+
+	if orphans > 0 {
+		a.logger.InfoContext(ctx, "ended terminal sessions of removed servers", slog.Int64("sessions", orphans))
+	}
+
+	if a.cfg.DevDockerHost == "" {
+		return nil
+	}
+
+	server, err := a.ensureDevServer(ctx)
+	if err != nil {
+		return err
+	}
+
+	return shells.EndOpenOf(ctx, server.ID)
 }
 
 // mailer returns what sends email, or nil when no mail server is set up.

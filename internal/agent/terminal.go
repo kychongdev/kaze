@@ -222,8 +222,8 @@ func copyInput(terminal *os.File, kaze io.Reader) {
 			// A resize can fail when the shell has just ended. The
 			// terminal keeps its old size then, which harms nothing.
 			_ = pty.Setsize(terminal, &pty.Winsize{Cols: frame.Cols, Rows: frame.Rows})
-		case tunnel.FrameExit:
-			// Only the agent sends this one.
+		case tunnel.FrameExit, tunnel.FrameIdleWarning, tunnel.FrameClosed:
+			// Only the agent sends these.
 			return
 		}
 	}

@@ -110,6 +110,9 @@ var knownProblems = []struct {
 	{err: upgrade.ErrTooOld, status: http.StatusConflict, detail: "This agent is from before Kaze could upgrade agents. Upgrade it by hand once; later upgrades work from here."},
 	{err: hub.ErrNoAgent, status: http.StatusConflict, detail: "This server is reached without an agent, so it cannot run Compose projects or open a host terminal."},
 	{err: terminal.ErrInvalidSize, status: http.StatusBadRequest, detail: "The terminal size is out of range."},
+	{err: terminal.ErrTooManyShells, status: http.StatusConflict, detail: "Close one of your open terminals on this server first."},
+	{err: terminal.ErrNotFound, status: http.StatusNotFound, detail: "This terminal has ended."},
+	{err: terminal.ErrNotKept, status: http.StatusConflict, detail: "This server's agent does not keep terminals open. Upgrade the agent to keep terminals open across reloads."},
 }
 
 // dockerStatus maps the reason Docker refused something to an HTTP status.

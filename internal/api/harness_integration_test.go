@@ -269,6 +269,13 @@ func newHarness(t *testing.T, options ...harnessOption) *harness {
 	// The alert checks do not run: the alerts package tests them.
 	watcher := alerts.New(pool, sealer, fleetService, agents, hostMetrics, nil, publicURL, logger)
 
+	// The check of open terminals runs, as in the real server, so a lost
+	// permission ends them.
+	terminals := terminal.New(pool, agents,
+		terminal.WithAllowed(terminal.Permitted(identityService, fleetService, accessService)),
+		terminal.WithLogger(logger),
+	)
+
 	server, err := New(
 		t.Context(),
 		Config{PublicURL: publicURL, SessionIdle: time.Hour, SessionMax: 2 * time.Hour},
@@ -280,7 +287,7 @@ func newHarness(t *testing.T, options ...harnessOption) *harness {
 			Fleet:    fleetService,
 			Docker:   dockerService,
 			Hub:      agents,
-			Terminal: terminal.New(pool, agents),
+			Terminal: terminals,
 			Previews: previews,
 			Metrics:  hostMetrics,
 			Compose:  projects,
@@ -317,6 +324,16 @@ func newHarness(t *testing.T, options ...harnessOption) *harness {
 	// Runs before the HTTP server is closed: a tunnel is a connection the
 	// server would otherwise wait for.
 	t.Cleanup(agents.Close)
+
+	sweepCtx, stopSweep := context.WithCancel(context.WithoutCancel(t.Context()))
+
+	var sweeping sync.WaitGroup
+
+	sweeping.Go(func() { terminals.Run(sweepCtx) })
+	t.Cleanup(func() {
+		stopSweep()
+		sweeping.Wait()
+	})
 
 	h := &harness{
 		t:         t,

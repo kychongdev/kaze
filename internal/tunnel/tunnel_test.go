@@ -555,6 +555,8 @@ func TestStreamType_String(t *testing.T) {
 	assert.Equal(t, "tcp", StreamTCP.String())
 	assert.Equal(t, "command", StreamCommand.String())
 	assert.Equal(t, "metrics", StreamMetrics.String())
+	assert.Equal(t, "upgrade", StreamUpgrade.String())
+	assert.Equal(t, "shell", StreamShell.String())
 	assert.Equal(t, "unknown(0)", StreamType(0).String())
 	assert.Equal(t, "unknown(99)", StreamType(99).String())
 }
@@ -564,12 +566,20 @@ func TestStreamType_String(t *testing.T) {
 func TestStreamType_ValuesAreFixed(t *testing.T) {
 	t.Parallel()
 
-	assert.Equal(t, 1, ProtocolVersion)
+	assert.Equal(t, 2, ProtocolVersion)
+	assert.Equal(t, 2, ProtocolKeepsShells)
 	assert.Equal(t, StreamDocker, StreamType(1))
 	assert.Equal(t, StreamTerminal, StreamType(2))
 	assert.Equal(t, StreamTCP, StreamType(3))
 	assert.Equal(t, StreamCommand, StreamType(4))
 	assert.Equal(t, StreamMetrics, StreamType(5))
+	assert.Equal(t, StreamUpgrade, StreamType(6))
+	assert.Equal(t, StreamShell, StreamType(7))
+
+	assert.Equal(t, FrameIdleWarning, FrameKind(4))
+	assert.Equal(t, FrameClosed, FrameKind(5))
+	assert.Equal(t, []ClosedReason{1, 2, 3, 4}, []ClosedReason{ClosedIdle, ClosedEnded, ClosedTakenOver, ClosedAgentStopping})
+	assert.Equal(t, OutputInstalled, OutputKind(4))
 }
 
 func TestIncoming_HeaderDecodes(t *testing.T) {

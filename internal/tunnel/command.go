@@ -167,6 +167,11 @@ const (
 	// OutputExit carries the exit code as four bytes. It is the last
 	// frame.
 	OutputExit OutputKind = 3
+	// OutputInstalled says the files the command carried are written on
+	// the server, and has no payload. An agent of ProtocolKeepsShells or
+	// later sends it before Compose runs; when writing fails it sends the
+	// exit frame without it.
+	OutputInstalled OutputKind = 4
 )
 
 // Output is one decoded output frame.
@@ -201,6 +206,11 @@ func WriteOutputExit(w io.Writer, code int32) error {
 	return writeFrame(w, FrameKind(OutputExit), payload)
 }
 
+// WriteOutputInstalled says the command's files are written on the server.
+func WriteOutputInstalled(w io.Writer) error {
+	return writeFrame(w, FrameKind(OutputInstalled), nil)
+}
+
 // ReadOutput reads the next output frame. buffer is used for the payload
 // when it is large enough.
 //
@@ -221,6 +231,12 @@ func ReadOutput(r io.Reader, buffer []byte) (Output, error) {
 		}
 
 		return Output{Kind: OutputExit, Code: int32(binary.BigEndian.Uint32(payload))}, nil // #nosec G115 -- the bits WriteOutputExit sent
+	case OutputInstalled:
+		if len(payload) != 0 {
+			return Output{}, fmt.Errorf("%w: installed frame has a payload", errProtocol)
+		}
+
+		return Output{Kind: OutputInstalled}, nil
 	default:
 		return Output{}, fmt.Errorf("%w: unknown output frame %d", errProtocol, kind)
 	}

@@ -29,6 +29,10 @@ const (
 	StreamMetrics StreamType = 5
 	// StreamUpgrade asks the agent to replace itself with another version.
 	StreamUpgrade StreamType = 6
+	// StreamShell works with a shell the agent keeps running when nobody
+	// is attached: it opens, attaches to, ends or lists them. Since
+	// ProtocolKeepsShells.
+	StreamShell StreamType = 7
 )
 
 const (
@@ -63,6 +67,8 @@ func (t StreamType) String() string {
 		return "metrics"
 	case StreamUpgrade:
 		return "upgrade"
+	case StreamShell:
+		return "shell"
 	default:
 		return fmt.Sprintf("unknown(%d)", byte(t))
 	}

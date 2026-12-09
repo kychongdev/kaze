@@ -79,6 +79,8 @@ func (e *CommandError) Error() string {
 // agents is the one in production.
 type Runner interface {
 	OpenCommand(ctx context.Context, serverID uuid.UUID, header tunnel.CommandHeader) (net.Conn, error)
+	// Protocol returns the tunnel.ProtocolVersion of the server's agent.
+	Protocol(serverID uuid.UUID) (version int, isConnected bool)
 }
 
 // ContainerLister lists the containers of a server.

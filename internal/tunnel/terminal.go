@@ -16,9 +16,11 @@ const maxFramePayload = 32 << 10
 
 // Sizes of the fixed payloads.
 const (
-	resizePayloadBytes = 4
-	exitPayloadBytes   = 4
-	sideBytes          = 2
+	resizePayloadBytes  = 4
+	exitPayloadBytes    = 4
+	warningPayloadBytes = 4
+	closedPayloadBytes  = 1
+	sideBytes           = 2
 )
 
 // TerminalHeader is the header of a terminal stream: the size of the
@@ -53,6 +55,35 @@ const (
 	// FrameExit says the shell has ended and carries its exit code as four
 	// bytes. Only the agent sends it, as the last frame.
 	FrameExit FrameKind = 3
+	// FrameIdleWarning says the shell is ended soon for lack of activity,
+	// and carries the seconds left as four bytes. Only the agent sends it,
+	// on shell streams.
+	FrameIdleWarning FrameKind = 4
+	// FrameClosed says the stream ends without the shell having exited by
+	// itself, and carries a ClosedReason as one byte. Only the agent sends
+	// it, as the last frame of a shell stream.
+	FrameClosed FrameKind = 5
+)
+
+// ClosedReason says why a shell stream ended without an exit code. The
+// values are part of the protocol and must not change.
+type ClosedReason byte
+
+// The reasons a shell stream ends without an exit code.
+const (
+	// ClosedIdle means the shell was ended because nothing happened in it
+	// for the time Kaze gave.
+	ClosedIdle ClosedReason = 1
+	// ClosedEnded means the shell was ended on request: closed from
+	// another window, by an administrator, or when its owner lost the
+	// right to have it.
+	ClosedEnded ClosedReason = 2
+	// ClosedTakenOver means another stream attached to the shell. The
+	// shell goes on there.
+	ClosedTakenOver ClosedReason = 3
+	// ClosedAgentStopping means the agent is stopping, which ends every
+	// shell it keeps.
+	ClosedAgentStopping ClosedReason = 4
 )
 
 // Frame is one decoded frame of a terminal stream. Which fields are set
@@ -67,6 +98,10 @@ type Frame struct {
 	Rows uint16
 	// Code is set for FrameExit.
 	Code int32
+	// Seconds is set for FrameIdleWarning.
+	Seconds uint32
+	// Reason is set for FrameClosed.
+	Reason ClosedReason
 }
 
 // WriteData sends terminal bytes, as more than one frame when there are
@@ -99,6 +134,17 @@ func WriteExit(w io.Writer, code int32) error {
 	payload := binary.BigEndian.AppendUint32(make([]byte, 0, exitPayloadBytes), uint32(code)) // #nosec G115 -- the bits are kept; ReadFrame turns them back
 
 	return writeFrame(w, FrameExit, payload)
+}
+
+// WriteIdleWarning says the shell is ended in seconds unless something
+// happens in it.
+func WriteIdleWarning(w io.Writer, seconds uint32) error {
+	return writeFrame(w, FrameIdleWarning, binary.BigEndian.AppendUint32(make([]byte, 0, warningPayloadBytes), seconds))
+}
+
+// WriteClosed says why the stream ends. It is the last frame of a stream.
+func WriteClosed(w io.Writer, reason ClosedReason) error {
+	return writeFrame(w, FrameClosed, []byte{byte(reason)})
 }
 
 func writeFrame(w io.Writer, kind FrameKind, payload []byte) error {
@@ -152,6 +198,18 @@ func ReadFrame(r io.Reader, buffer []byte) (Frame, error) {
 		}
 
 		return Frame{Kind: FrameExit, Code: int32(binary.BigEndian.Uint32(payload))}, nil // #nosec G115 -- the bits WriteExit sent
+	case FrameIdleWarning:
+		if len(payload) != warningPayloadBytes {
+			return Frame{}, fmt.Errorf("%w: idle warning frame has the wrong size", errProtocol)
+		}
+
+		return Frame{Kind: FrameIdleWarning, Seconds: binary.BigEndian.Uint32(payload)}, nil
+	case FrameClosed:
+		if len(payload) != closedPayloadBytes {
+			return Frame{}, fmt.Errorf("%w: closed frame has the wrong size", errProtocol)
+		}
+
+		return Frame{Kind: FrameClosed, Reason: ClosedReason(payload[0])}, nil
 	default:
 		return Frame{}, fmt.Errorf("%w: unknown terminal frame %d", errProtocol, raw)
 	}

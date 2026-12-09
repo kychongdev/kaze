@@ -1,6 +1,12 @@
 // Package terminal opens shells on managed servers and keeps the record of
 // who had one, where and when.
 //
+// An agent of tunnel.ProtocolKeepsShells or later keeps each shell running
+// when nobody is attached, so a reload or a lost connection does not end
+// it: these are kept shells, and their owner can attach to them again. With
+// an older agent, and on the development server, a shell lives as long as
+// its stream.
+//
 // What is typed and shown in a shell is never stored or logged.
 package terminal
 
@@ -9,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/netip"
 	"sync"
@@ -40,18 +47,39 @@ const outputChunk = 32 << 10
 // between 1 and tunnel.MaxTerminalSide on both sides.
 var ErrInvalidSize = errors.New("terminal: invalid size")
 
-// Opener starts a shell on a server and returns the stream that carries
-// it. The hub of connected agents is the one in production.
+// Opener reaches the shells of a server's agent. The hub of connected
+// agents is the one in production.
 type Opener interface {
+	// OpenTerminal starts a shell that lives as long as its stream.
 	OpenTerminal(ctx context.Context, serverID uuid.UUID, size tunnel.TerminalHeader) (net.Conn, error)
+	// OpenShell opens a stream about the shells the agent keeps.
+	OpenShell(ctx context.Context, serverID uuid.UUID, header tunnel.ShellHeader) (net.Conn, error)
+	// Protocol returns the tunnel.ProtocolVersion of the server's agent.
+	Protocol(serverID uuid.UUID) (version int, isConnected bool)
 }
 
-// Service opens host terminals and records terminal sessions. Create one
-// with New. It is safe for use by several goroutines.
+// Allowed reports whether a user may still have a shell of the given kind
+// on a server: the account is enabled and holds the permission for the
+// server's group. A user that was deleted has no ID.
+type Allowed func(ctx context.Context, userID *uuid.UUID, serverID uuid.UUID, kind Kind) (bool, error)
+
+// Service opens terminals and records terminal sessions. Create one with
+// New. It is safe for use by several goroutines.
 type Service struct {
 	opener  Opener
 	queries *store.Queries
 	now     func() time.Time
+	logger  *slog.Logger
+
+	// allowed, when set, is asked by Sweep about each kept shell.
+	allowed Allowed
+
+	// serverLocks keeps opening a shell and comparing the records with
+	// the agent's list apart, per server: a shell that is being opened is
+	// recorded before the agent knows of it.
+	serverLocks sync.Map
+	// nudge asks Run to sweep now.
+	nudge chan struct{}
 }
 
 // Option changes how a Service behaves.
@@ -64,9 +92,43 @@ func WithClock(now func() time.Time) Option {
 	}
 }
 
+// WithAllowed makes Sweep end the kept shells whose owner may no longer
+// have them.
+func WithAllowed(allowed Allowed) Option {
+	return func(s *Service) {
+		s.allowed = allowed
+	}
+}
+
+// WithLogger sets where Sweep reports what it ended.
+func WithLogger(logger *slog.Logger) Option {
+	return func(s *Service) {
+		s.logger = logger
+	}
+}
+
+// DefaultIdle is how long a terminal may see no activity by default.
+const DefaultIdle = 30 * time.Minute
+
+// IdleWarning is how long before an idle terminal closes its user is
+// warned: a minute, or half the limit when that is shorter.
+func IdleWarning(idle time.Duration) time.Duration {
+	if warning := time.Minute; warning < idle {
+		return warning
+	}
+
+	return idle / 2
+}
+
 // New returns a Service that reaches servers through opener.
 func New(pool *pgxpool.Pool, opener Opener, opts ...Option) *Service {
-	s := &Service{opener: opener, queries: store.New(pool), now: time.Now}
+	s := &Service{
+		opener:  opener,
+		queries: store.New(pool),
+		now:     time.Now,
+		logger:  slog.New(slog.DiscardHandler),
+		nudge:   make(chan struct{}, 1),
+	}
 
 	for _, opt := range opts {
 		opt(s)
@@ -91,7 +153,7 @@ func (s *Service) Open(ctx context.Context, serverID uuid.UUID, cols, rows uint)
 		return nil, err //nolint:wrapcheck // callers match the opener's errors
 	}
 
-	return &Session{stream: stream, buffer: make([]byte, outputChunk)}, nil
+	return newSession(stream, uuid.Nil, false), nil
 }
 
 // Record describes a terminal session for the record of who had a shell.
@@ -117,7 +179,11 @@ func (s *Service) Begin(ctx context.Context, record Record) (uuid.UUID, error) {
 		return uuid.Nil, fmt.Errorf("generating terminal session id: %w", err)
 	}
 
-	err = s.queries.CreateTerminalSession(ctx, store.CreateTerminalSessionParams{
+	return id, s.begin(ctx, id, record)
+}
+
+func (s *Service) begin(ctx context.Context, id uuid.UUID, record Record) error {
+	err := s.queries.CreateTerminalSession(ctx, store.CreateTerminalSessionParams{
 		ID:          id,
 		UserID:      &record.UserID,
 		UserEmail:   record.UserEmail,
@@ -129,10 +195,10 @@ func (s *Service) Begin(ctx context.Context, record Record) (uuid.UUID, error) {
 		StartedAt:   s.now(),
 	})
 	if err != nil {
-		return uuid.Nil, fmt.Errorf("recording terminal session: %w", err)
+		return fmt.Errorf("recording terminal session: %w", err)
 	}
 
-	return id, nil
+	return nil
 }
 
 // End writes down that a session is over. Ending one twice is fine.
@@ -145,23 +211,21 @@ func (s *Service) End(ctx context.Context, id uuid.UUID) error {
 	return nil
 }
 
-// EndOpen ends every session that still looks open and returns how many
-// there were. It is for the start of the server: every terminal runs
-// through this process, so none can have survived a restart.
-func (s *Service) EndOpen(ctx context.Context) (int64, error) {
-	ended, err := s.queries.EndOpenTerminalSessions(ctx, new(s.now()))
-	if err != nil {
-		return 0, fmt.Errorf("ending terminal sessions left open: %w", err)
-	}
-
-	return ended, nil
-}
-
-// Session is a shell running on a server. Read gives what it prints and
-// Write sends what the user types. One goroutine may read while another
-// writes and resizes.
+// Session is the stream of a shell running on a server. Read gives what it
+// prints and Write sends what the user types. One goroutine may read while
+// another writes and resizes.
+//
+// For a kept shell, closing the session lets go of the shell, which goes on
+// running; for another one it ends the shell.
 type Session struct {
 	stream net.Conn
+	// id is the shell's record; uuid.Nil until the caller begins one for a
+	// shell that is not kept.
+	id     uuid.UUID
+	isKept bool
+	// onIdleWarning, when set, is told the seconds left when the agent
+	// warns that a kept shell is idle.
+	onIdleWarning func(seconds int)
 
 	// buffer and pending belong to the reader.
 	buffer  []byte
@@ -172,6 +236,60 @@ type Session struct {
 
 	hasExited atomic.Bool
 	exitCode  atomic.Int32
+	// closedReason is set when the agent closed a kept shell's stream
+	// without an exit code.
+	closedReason atomic.Uint32
+}
+
+func newSession(stream net.Conn, id uuid.UUID, isKept bool) *Session {
+	return &Session{stream: stream, id: id, isKept: isKept, buffer: make([]byte, outputChunk)}
+}
+
+// ID returns the ID of the shell's record. For a kept shell it is also the
+// ID to attach to it again with.
+func (s *Session) ID() uuid.UUID {
+	return s.id
+}
+
+// IsKept reports whether the agent keeps the shell running when the
+// session is closed.
+func (s *Session) IsKept() bool {
+	return s.isKept
+}
+
+// OnIdleWarning sets what is told the seconds left when the agent warns
+// that a kept shell is about to be ended for lack of activity. Set it
+// before the first Read.
+func (s *Session) OnIdleWarning(warn func(seconds int)) {
+	s.onIdleWarning = warn
+}
+
+// ClosedError is returned by Read when the agent closed a kept shell's
+// stream without the shell having exited by itself.
+type ClosedError struct {
+	Reason tunnel.ClosedReason
+}
+
+func (e *ClosedError) Error() string {
+	return fmt.Sprintf("terminal: the agent closed the shell's stream (reason %d)", e.Reason)
+}
+
+// HasEnded reports whether the shell is over: it exited, or the agent
+// ended it. A kept shell that another stream took over has not ended.
+func (s *Session) HasEnded() bool {
+	if s.hasExited.Load() {
+		return true
+	}
+
+	reason := tunnel.ClosedReason(s.closedReason.Load()) // #nosec G115 -- holds one byte
+	switch reason {
+	case tunnel.ClosedIdle, tunnel.ClosedEnded, tunnel.ClosedAgentStopping:
+		return true
+	case tunnel.ClosedTakenOver:
+		return false
+	default:
+		return false
+	}
 }
 
 // Read reads what the shell printed. It returns io.EOF when the shell has
@@ -181,6 +299,10 @@ func (s *Session) Read(output []byte) (int, error) {
 	for len(s.pending) == 0 {
 		if s.hasExited.Load() {
 			return 0, io.EOF
+		}
+
+		if reason := s.closedReason.Load(); reason != 0 {
+			return 0, &ClosedError{Reason: tunnel.ClosedReason(reason)} // #nosec G115 -- holds one byte
 		}
 
 		frame, err := tunnel.ReadFrame(s.stream, s.buffer)
@@ -200,6 +322,12 @@ func (s *Session) Read(output []byte) (int, error) {
 		case tunnel.FrameExit:
 			s.exitCode.Store(frame.Code)
 			s.hasExited.Store(true)
+		case tunnel.FrameIdleWarning:
+			if s.onIdleWarning != nil {
+				s.onIdleWarning(int(frame.Seconds))
+			}
+		case tunnel.FrameClosed:
+			s.closedReason.Store(uint32(frame.Reason))
 		case tunnel.FrameResize:
 			// Only Kaze sends this one; an agent that does is ignored.
 		}

@@ -220,6 +220,10 @@ func (a *Agent) runCommand(ctx context.Context, header tunnel.CommandHeader, fil
 		if err := writeProjectFiles(projectDir, files); err != nil {
 			return fail("the project's files could not be written", err)
 		}
+
+		// Kaze makes this version of the project the current one only
+		// once its files are on disk.
+		output.installed()
 	}
 
 	env, cleanup, err := a.commandEnv(header.Logins)
@@ -519,6 +523,20 @@ func (o *outputWriter) write(kind tunnel.OutputKind, p []byte) {
 	}
 
 	if err := tunnel.WriteOutput(o.conn, kind, p); err != nil {
+		o.isBroken = true
+	}
+}
+
+// installed says the command's files are written.
+func (o *outputWriter) installed() {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+
+	if o.isBroken {
+		return
+	}
+
+	if err := tunnel.WriteOutputInstalled(o.conn); err != nil {
 		o.isBroken = true
 	}
 }

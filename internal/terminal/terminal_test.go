@@ -37,6 +37,14 @@ func (o *pipeOpener) OpenTerminal(_ context.Context, _ uuid.UUID, size tunnel.Te
 	return kaze, nil
 }
 
+func (o *pipeOpener) OpenShell(context.Context, uuid.UUID, tunnel.ShellHeader) (net.Conn, error) {
+	return nil, errors.New("not served")
+}
+
+func (o *pipeOpener) Protocol(uuid.UUID) (int, bool) {
+	return tunnel.MinProtocolVersion, true
+}
+
 // open returns a session and the agent's end of its stream. No database is
 // needed to open a session, only to record one.
 func open(t *testing.T) (*Session, net.Conn) {

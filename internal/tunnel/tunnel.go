@@ -35,12 +35,21 @@ import (
 // cannot read, or Kaze cannot read from one. Two things never change in a
 // way an older agent cannot follow, because upgrading an agent depends on
 // them: how a stream starts, and the upgrade stream.
-const ProtocolVersion = 1
+const ProtocolVersion = 2
 
 // MinProtocolVersion is the oldest version Kaze still speaks. Raising it
 // turns the agents below it away, and they must be replaced by hand; it is
 // done on purpose, in a release whose notes say so.
 const MinProtocolVersion = 1
+
+// The protocol versions that brought something an older agent does not
+// have. A feature checks the agent's version against its own constant.
+const (
+	// ProtocolKeepsShells brought StreamShell, the terminal frames
+	// FrameIdleWarning and FrameClosed, and OutputInstalled on command
+	// streams.
+	ProtocolKeepsShells = 2
+)
 
 // SupportsProtocol reports whether Kaze speaks the given version of an
 // agent.

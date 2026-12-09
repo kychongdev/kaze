@@ -29,9 +29,14 @@ func (s *Server) ListServers(
 		return nil, err
 	}
 
+	openTerminals, err := s.terminal.OpenCounts(ctx)
+	if err != nil {
+		return nil, err
+	}
+
 	response := make(openapi.ListServers200JSONResponse, 0, len(servers))
 	for _, server := range servers {
-		response = append(response, s.toAPIServer(server))
+		response = append(response, s.toAPIServer(server, openTerminals[server.ID]))
 	}
 
 	return response, nil
@@ -42,7 +47,14 @@ func (s *Server) GetServer(
 	ctx context.Context,
 	_ openapi.GetServerRequestObject,
 ) (openapi.GetServerResponseObject, error) {
-	return openapi.GetServer200JSONResponse(s.toAPIServer(serverFrom(ctx))), nil
+	server := serverFrom(ctx)
+
+	openTerminals, err := s.terminal.OpenCounts(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	return openapi.GetServer200JSONResponse(s.toAPIServer(server, openTerminals[server.ID])), nil
 }
 
 // UpdateServer renames a server.
@@ -60,7 +72,12 @@ func (s *Server) UpdateServer(
 		return nil, err
 	}
 
-	return openapi.UpdateServer200JSONResponse(s.toAPIServer(renamed)), nil
+	openTerminals, err := s.terminal.OpenCounts(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	return openapi.UpdateServer200JSONResponse(s.toAPIServer(renamed, openTerminals[server.ID])), nil
 }
 
 // DeleteServer removes a server from Kaze and disconnects its agent, which
@@ -74,6 +91,9 @@ func (s *Server) DeleteServer(
 	auditTarget(ctx, "server", server.ID)
 	auditDetail(ctx, "name", server.Name)
 
+	// Nobody could reach its open terminals once it is gone.
+	s.endKeptShells(ctx, server.ID)
+
 	if err := s.fleet.DeleteServer(ctx, server.ID); err != nil {
 		return nil, err
 	}
@@ -81,6 +101,10 @@ func (s *Server) DeleteServer(
 	// The credential is gone with the server, so its agent must go too.
 	s.hub.Disconnect(server.ID)
 	s.metrics.Forget(server.ID)
+
+	if _, err := s.terminal.EndOrphans(ctx); err != nil {
+		s.logger.ErrorContext(ctx, "ending the terminal records of a removed server", "error", err)
+	}
 
 	return openapi.DeleteServer204Response{}, nil
 }

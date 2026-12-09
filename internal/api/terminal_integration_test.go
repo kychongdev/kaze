@@ -25,6 +25,11 @@ func terminalRoute(serverID uuid.UUID) string {
 	return "/servers/" + serverID.String() + "/terminal"
 }
 
+// terminalsRoute is the list of a server's open terminals.
+func terminalsRoute(serverID uuid.UUID) string {
+	return "/servers/" + serverID.String() + "/terminals"
+}
+
 // sessionsOf returns the terminal session records of a server, newest
 // first.
 func (h *harness) sessionsOf(serverID uuid.UUID) []store.TerminalSession {
@@ -91,6 +96,9 @@ func TestTerminal_Host(t *testing.T) {
 	assert.Nil(t, sessions[0].EndedAt, "the session is still open")
 
 	term := &shellClient{t: t, conn: conn}
+	assert.Equal(t, sessions[0].ID, term.id(), "the shell's ID is its record's")
+	require.NotNil(t, term.opened.Kept)
+	assert.True(t, *term.opened.Kept, "the test agent keeps shells")
 
 	// The terminal echoes what is typed, so the marker is computed by the
 	// shell: "marker-42" can only come from the command having run.
@@ -118,14 +126,18 @@ func TestTerminal_Host(t *testing.T) {
 	ended := h.awaitEnded(h.server.ID, 1)
 	assert.False(t, ended[0].EndedAt.Before(ended[0].StartedAt))
 
-	// A message that is not part of the protocol ends the session.
+	// A message that is not part of the protocol ends the connection. The
+	// agent keeps the shell, which is then closed from the list.
 	conn, _, err = admin.dialExec(route, nil)
 	require.NoError(t, err)
 
 	term = &shellClient{t: t, conn: conn}
+	second := term.id()
+
 	term.control(`{"type":"resize","cols":0,"rows":43}`)
 	assert.Equal(t, websocket.StatusUnsupportedData, term.readClose())
 
+	admin.delete(terminalsRoute(h.server.ID) + "/" + second.String()).expect(http.StatusNoContent)
 	h.awaitEnded(h.server.ID, 2)
 }
 
@@ -163,9 +175,11 @@ func TestTerminal_WhoMayOpenIt(t *testing.T) {
 	require.NoError(t, conn.Close(websocket.StatusNormalClosure, ""))
 
 	// Nobody got a shell without it being written down, and nothing is
-	// written down for those who got none.
-	sessions := h.awaitEnded(h.server.ID, 1)
+	// written down for those who got none. The agent keeps the one shell.
+	sessions := h.sessionsOf(h.server.ID)
+	require.Len(t, sessions, 1)
 	assert.Equal(t, "trusted@example.com", sessions[0].UserEmail)
+	assert.Nil(t, sessions[0].EndedAt)
 
 	assert.NotEmpty(t, h.auditEntries(admin, "terminal.open"))
 	h.awaitAudit(admin, "terminal.open", openapi.Denied)
@@ -321,25 +335,27 @@ func TestTerminal_RecordOutlivesTheUserAndARestart(t *testing.T) {
 	conn, _, err := trusted.dialExec(terminalRoute(h.server.ID), nil)
 	require.NoError(t, err)
 
-	// Kaze stops while the shell is open: the connection is simply gone
-	// and nothing ends the record. The next start does.
-	require.Len(t, h.sessionsOf(h.server.ID), 1)
+	term := &shellClient{t: t, conn: conn}
+	term.id()
 
-	ended, err := terminal.New(h.pool, h.hub).EndOpen(t.Context())
+	// Kaze stops while the shell is open. The agent keeps the shell, so
+	// the next start leaves its record open.
+	restarted := terminal.New(h.pool, h.hub)
+
+	orphans, err := restarted.EndOrphans(t.Context())
 	require.NoError(t, err)
-	assert.Equal(t, int64(1), ended)
+	assert.Zero(t, orphans)
 
 	require.NoError(t, conn.Close(websocket.StatusNormalClosure, ""))
+	require.Len(t, h.sessionsOf(h.server.ID), 1)
+	assert.Nil(t, h.sessionsOf(h.server.ID)[0].EndedAt)
 
-	sessions := h.awaitEnded(h.server.ID, 1)
-	firstEnd := *sessions[0].EndedAt
-
-	// The record still says who it was after the account is deleted.
+	// Deleting the account ends the shell at once, and the record still
+	// says whose it was.
 	admin.delete("/users/" + who.id.String()).expect(http.StatusNoContent)
 
-	sessions = h.sessionsOf(h.server.ID)
-	require.Len(t, sessions, 1)
+	sessions := h.awaitEnded(h.server.ID, 1)
 	assert.Nil(t, sessions[0].UserID)
 	assert.Equal(t, "leaver@example.com", sessions[0].UserEmail)
-	assert.Equal(t, firstEnd, *sessions[0].EndedAt, "an ended session is not ended again")
+	assert.False(t, sessions[0].EndedAt.Before(sessions[0].StartedAt))
 }

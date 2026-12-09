@@ -86,6 +86,9 @@ type Agent struct {
 	lifetime context.Context //nolint:containedctx // set once by Run; see above
 	// commands counts the Compose commands that are running.
 	commands sync.WaitGroup
+
+	// shells holds the shells kept between streams.
+	shells *shellKeeper
 }
 
 // Option changes how an Agent behaves.
@@ -161,6 +164,8 @@ func New(cfg Config, version string, logger *slog.Logger, opts ...Option) (*Agen
 
 		projectsDir: cfg.projectsDir(),
 		dockerCLI:   defaultDockerCLI,
+
+		shells: newShellKeeper(logger),
 	}
 
 	if self, err := os.Executable(); err == nil {
@@ -205,6 +210,9 @@ func (a *Agent) run(ctx context.Context) error {
 	// When the agent stops, running commands are interrupted through
 	// lifetime and get their grace period to end.
 	defer a.commands.Wait()
+	// Shells outlive a lost connection to Kaze, but not the agent: an
+	// upgrade, which restarts it, ends them too.
+	defer a.shells.closeAll()
 
 	a.logger.InfoContext(ctx, "agent started",
 		slog.String("server", a.cfg.ServerURL),
@@ -375,6 +383,8 @@ func (a *Agent) handleStream(ctx context.Context, stream *tunnel.Incoming) {
 		a.refuse(ctx, stream, "The agent opens metrics streams itself; Kaze does not.")
 	case tunnel.StreamUpgrade:
 		a.serveUpgrade(ctx, stream)
+	case tunnel.StreamShell:
+		a.serveShell(ctx, stream)
 	default:
 		a.refuse(ctx, stream, "This agent does not know this kind of stream. Upgrade the agent.")
 	}

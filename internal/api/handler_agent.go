@@ -261,6 +261,7 @@ func (s *Server) serveAgent(
 	s.logger.InfoContext(ctx, "agent connected", attributes...)
 
 	err = s.hub.Serve(ctx, server.ID, agent.protocol, websocket.NetConn(ctx, conn, websocket.MessageBinary), func(ctx context.Context) {
+		s.updateTerminalRecords(ctx, server)
 		s.recordAgentFacts(ctx, server)
 	})
 
@@ -273,6 +274,19 @@ func (s *Server) serveAgent(
 
 	if err := s.fleet.TouchServer(cleanupCtx, server.ID); err != nil {
 		s.logger.ErrorContext(ctx, "recording last seen", append(attributes, "error", err)...)
+	}
+}
+
+// updateTerminalRecords brings the records of a server's terminals up to
+// date once its agent is connected: an agent that keeps shells says which
+// it still has, and with any other none survived the last connection.
+func (s *Server) updateTerminalRecords(ctx context.Context, server fleet.Server) {
+	ctx, cancel := context.WithTimeout(ctx, agentFactsTimeout)
+	defer cancel()
+
+	if err := s.terminal.AgentConnected(ctx, server.ID); err != nil && ctx.Err() == nil {
+		s.logger.WarnContext(ctx, "updating the terminal records of a connected server",
+			slog.String("server_id", server.ID.String()), slog.Any("error", err))
 	}
 }
 
