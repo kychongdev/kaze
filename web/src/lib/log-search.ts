@@ -4,8 +4,16 @@
  * "*" mean themselves.
  */
 export function findMatches(text: string, needle: string): number[] {
+  return matcherFor(needle)(text)
+}
+
+/**
+ * The same search as findMatches, prepared once for many texts: a log is
+ * thousands of lines, and all of them are searched for the same needle.
+ */
+export function matcherFor(needle: string): (text: string) => number[] {
   if (needle === "") {
-    return []
+    return () => []
   }
 
   // A regular expression with the "i" flag keeps the offsets of the
@@ -13,7 +21,7 @@ export function findMatches(text: string, needle: string): number[] {
   // alphabet.
   const pattern = new RegExp(escapeRegExp(needle), "giu")
 
-  return Array.from(text.matchAll(pattern), (match) => match.index)
+  return (text) => Array.from(text.matchAll(pattern), (match) => match.index)
 }
 
 /**

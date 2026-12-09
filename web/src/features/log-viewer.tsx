@@ -1,4 +1,4 @@
-import { Fragment, useRef, useState } from "react"
+import { Fragment, useMemo, useRef, useState } from "react"
 import {
   ChevronDownIcon,
   ChevronUpIcon,
@@ -19,7 +19,7 @@ import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
 import { readEventStream } from "@/lib/event-stream"
-import { findMatches, splitAtMatches } from "@/lib/log-search"
+import { matcherFor, splitAtMatches } from "@/lib/log-search"
 import { useMountEffect } from "@/lib/use-mount-effect"
 import { cn } from "@/lib/utils"
 
@@ -157,20 +157,28 @@ function LogStream({
     }
   }
 
-  // Every match in the lines on screen, oldest first.
-  const offsetsByLine = new Map<number, number[]>()
-  const matchKeys: string[] = []
+  // Every match in the lines on screen, oldest first. Searched again only
+  // when the lines or the search change, not when the reader scrolls or
+  // moves between matches.
+  const { offsetsByLine, matchKeys } = useMemo(() => {
+    const offsetsByLine = new Map<number, number[]>()
+    const matchKeys: string[] = []
 
-  if (query !== "") {
-    for (const line of lines) {
-      const offsets = findMatches(line.text, query)
+    if (query !== "") {
+      const find = matcherFor(query)
 
-      if (offsets.length > 0) {
-        offsetsByLine.set(line.id, offsets)
-        offsets.forEach((offset) => matchKeys.push(`${line.id}:${offset}`))
+      for (const line of lines) {
+        const offsets = find(line.text)
+
+        if (offsets.length > 0) {
+          offsetsByLine.set(line.id, offsets)
+          offsets.forEach((offset) => matchKeys.push(`${line.id}:${offset}`))
+        }
       }
     }
-  }
+
+    return { offsetsByLine, matchKeys }
+  }, [lines, query])
 
   const currentIndex =
     currentMatch === null ? -1 : matchKeys.indexOf(currentMatch)

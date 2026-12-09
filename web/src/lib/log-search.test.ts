@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { findMatches, splitAtMatches } from "./log-search"
+import { findMatches, matcherFor, splitAtMatches } from "./log-search"
 
 describe("findMatches", () => {
   it("ignores upper and lower case", () => {
@@ -37,5 +37,21 @@ describe("splitAtMatches", () => {
 
   it("returns the whole text without matches", () => {
     expect(splitAtMatches("quiet", [], 3)).toEqual([{ text: "quiet" }])
+  })
+})
+
+describe("matcherFor", () => {
+  it("finds the matches of every text it is given, from the start", () => {
+    const find = matcherFor("err")
+
+    expect(find("an error, an Error")).toEqual([3, 13])
+    // The second text is searched from its own start, not from where the
+    // first search ended.
+    expect(find("err")).toEqual([0])
+    expect(find("fine")).toEqual([])
+  })
+
+  it("finds nothing for an empty search", () => {
+    expect(matcherFor("")("anything")).toEqual([])
   })
 })
