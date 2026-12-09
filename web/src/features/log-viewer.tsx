@@ -1,5 +1,10 @@
-import { useRef, useState } from "react"
-import { RefreshCwIcon } from "lucide-react"
+import { Fragment, useRef, useState } from "react"
+import {
+  ChevronDownIcon,
+  ChevronUpIcon,
+  RefreshCwIcon,
+  SearchIcon,
+} from "lucide-react"
 
 import { messageOf } from "@/api/client"
 import {
@@ -11,8 +16,10 @@ import {
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Field, FieldLabel } from "@/components/ui/field"
+import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
 import { readEventStream } from "@/lib/event-stream"
+import { findMatches, splitAtMatches } from "@/lib/log-search"
 import { useMountEffect } from "@/lib/use-mount-effect"
 import { cn } from "@/lib/utils"
 
@@ -66,6 +73,12 @@ function LogStream({
   const [isWrapping, setIsWrapping] = useState(true)
   const [isAtEnd, setIsAtEnd] = useState(true)
   const scroller = useRef<HTMLDivElement>(null)
+  const searchField = useRef<HTMLInputElement>(null)
+  const [query, setQuery] = useState("")
+  // The current match as "lineId:offset", so it stays on the same text when
+  // new lines arrive or old ones are dropped.
+  const [currentMatch, setCurrentMatch] = useState<string | null>(null)
+  const [isOnlyMatching, setIsOnlyMatching] = useState(false)
 
   useMountEffect(() => {
     const abort = new AbortController()
@@ -144,6 +157,51 @@ function LogStream({
     }
   }
 
+  // Every match in the lines on screen, oldest first.
+  const offsetsByLine = new Map<number, number[]>()
+  const matchKeys: string[] = []
+
+  if (query !== "") {
+    for (const line of lines) {
+      const offsets = findMatches(line.text, query)
+
+      if (offsets.length > 0) {
+        offsetsByLine.set(line.id, offsets)
+        offsets.forEach((offset) => matchKeys.push(`${line.id}:${offset}`))
+      }
+    }
+  }
+
+  const currentIndex =
+    currentMatch === null ? -1 : matchKeys.indexOf(currentMatch)
+  const shownLines =
+    query !== "" && isOnlyMatching
+      ? lines.filter((line) => offsetsByLine.has(line.id))
+      : lines
+
+  /**
+   * Moves to the next (1, newer) or previous (-1, older) match. The first
+   * move goes to the newest match, next to where a followed log is read.
+   * It stops following live, so the match stays in view.
+   */
+  function goToMatch(step: 1 | -1) {
+    if (matchKeys.length === 0) {
+      return
+    }
+
+    const next =
+      currentIndex === -1
+        ? matchKeys.length - 1
+        : (currentIndex + step + matchKeys.length) % matchKeys.length
+    const key = matchKeys[next]
+
+    setCurrentMatch(key)
+    setIsAtEnd(false)
+    scroller.current
+      ?.querySelector(`[data-match="${key}"]`)
+      ?.scrollIntoView({ block: "center" })
+  }
+
   function onScroll() {
     const element = scroller.current
 
@@ -197,6 +255,86 @@ function LogStream({
         </div>
       </div>
 
+      <search className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <div className="relative w-full max-w-xs">
+          <SearchIcon
+            aria-hidden="true"
+            className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
+          />
+          <Input
+            ref={searchField}
+            type="search"
+            aria-label="Search the log"
+            placeholder="Search the log"
+            value={query}
+            onChange={(event) => {
+              setQuery(event.target.value)
+              setCurrentMatch(null)
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault()
+                goToMatch(event.shiftKey ? -1 : 1)
+              } else if (event.key === "Escape" && query !== "") {
+                event.preventDefault()
+                setQuery("")
+                setCurrentMatch(null)
+              }
+            }}
+            className="pl-8"
+          />
+        </div>
+        {query !== "" ? (
+          <>
+            <div className="flex items-center gap-1">
+              <Button
+                variant="outline"
+                size="icon-sm"
+                aria-label="Previous match"
+                title="Previous match (Shift+Enter)"
+                disabled={matchKeys.length === 0}
+                onClick={() => goToMatch(-1)}
+              >
+                <ChevronUpIcon />
+              </Button>
+              <Button
+                variant="outline"
+                size="icon-sm"
+                aria-label="Next match"
+                title="Next match (Enter)"
+                disabled={matchKeys.length === 0}
+                onClick={() => goToMatch(1)}
+              >
+                <ChevronDownIcon />
+              </Button>
+            </div>
+            <p
+              className="text-sm text-muted-foreground tabular-nums"
+              aria-live="polite"
+            >
+              {matchKeys.length === 0
+                ? `No matches in ${lines.length} ${lines.length === 1 ? "line" : "lines"}`
+                : `${currentIndex === -1 ? "–" : currentIndex + 1} of ${matchKeys.length} ${matchKeys.length === 1 ? "match" : "matches"}, in ${lines.length} ${lines.length === 1 ? "line" : "lines"}`}
+            </p>
+            <Field orientation="horizontal" className="w-auto">
+              <Checkbox
+                id="only-matching"
+                checked={isOnlyMatching}
+                onCheckedChange={(checked) =>
+                  setIsOnlyMatching(checked === true)
+                }
+              />
+              <FieldLabel
+                htmlFor="only-matching"
+                className="font-normal tracking-normal normal-case"
+              >
+                Only matching lines
+              </FieldLabel>
+            </Field>
+          </>
+        ) : null}
+      </search>
+
       {status === "failed" ? (
         <Alert variant="destructive">
           <AlertTitle>The log could not be followed</AlertTitle>
@@ -215,21 +353,31 @@ function LogStream({
         <div
           ref={scroller}
           onScroll={onScroll}
+          // "/" jumps to the search field, as in many log and code viewers.
+          onKeyDown={(event) => {
+            if (event.key === "/") {
+              event.preventDefault()
+              searchField.current?.focus()
+            }
+          }}
           tabIndex={0}
           role="log"
           aria-label="Container log"
           aria-live="off"
-          className="h-[60svh] min-h-64 overflow-auto bg-background p-3 font-mono text-xs/5 text-foreground [color-scheme:dark]"
+          // "relative" keeps the screen-reader labels of the lines, which are
+          // positioned absolutely, inside the scroller. Without it they
+          // stretch the whole page to the length of the log.
+          className="relative h-[60svh] min-h-64 overflow-auto bg-background p-3 font-mono text-xs/5 text-foreground [color-scheme:dark]"
         >
           {lines.length === 0 && status !== "connecting" ? (
             <p className="text-muted-foreground">
               This container has not written anything yet.
             </p>
           ) : null}
-          {lines.map((line, index) => (
+          {shownLines.map((line, index) => (
             <div
               key={line.id}
-              ref={index === lines.length - 1 ? keepAtEnd : undefined}
+              ref={index === shownLines.length - 1 ? keepAtEnd : undefined}
               className={cn(
                 isWrapping ? "break-all whitespace-pre-wrap" : "whitespace-pre",
                 // Error output is marked by weight as well as by color.
@@ -239,7 +387,13 @@ function LogStream({
               {line.stream === "stderr" ? (
                 <span className="sr-only">Error output: </span>
               ) : null}
-              {line.text || " "}
+              <LineText
+                text={line.text}
+                lineId={line.id}
+                offsets={offsetsByLine.get(line.id)}
+                length={query.length}
+                currentMatch={currentMatch}
+              />
             </div>
           ))}
         </div>
@@ -255,4 +409,49 @@ function LogStream({
       </div>
     </div>
   )
+}
+
+/** One line of the log, with the search's matches marked. */
+function LineText({
+  text,
+  lineId,
+  offsets,
+  length,
+  currentMatch,
+}: {
+  text: string
+  lineId: number
+  offsets: number[] | undefined
+  length: number
+  currentMatch: string | null
+}) {
+  if (!offsets) {
+    return text || " "
+  }
+
+  return splitAtMatches(text, offsets, length).map((part, index) => {
+    if (part.match === undefined) {
+      return <Fragment key={index}>{part.text}</Fragment>
+    }
+
+    const key = `${lineId}:${offsets[part.match]}`
+    const isCurrent = key === currentMatch
+
+    return (
+      <mark
+        key={index}
+        data-match={key}
+        aria-current={isCurrent ? "true" : undefined}
+        className={cn(
+          "text-foreground",
+          // The current match is solid and outlined; the others a tint.
+          isCurrent
+            ? "bg-warning text-background outline-2 outline-foreground"
+            : "bg-warning/35"
+        )}
+      >
+        {part.text}
+      </mark>
+    )
+  })
 }
