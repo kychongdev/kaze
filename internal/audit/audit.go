@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/netip"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -27,7 +28,10 @@ const (
 	recordTimeout = 5 * time.Second
 
 	defaultListLimit = 100
-	maxListLimit     = 500
+	// areaSuffix ends an action filter that matches a whole area, such as
+	// "container.*".
+	areaSuffix   = ".*"
+	maxListLimit = 500
 )
 
 // ErrInvalidOption is returned by New when an option has a bad value.
@@ -74,7 +78,8 @@ type Filter struct {
 	GroupIDs  []uuid.UUID
 
 	UserID *uuid.UUID
-	// Action matches one action name exactly; empty matches all.
+	// Action matches one action name exactly, or every action of an area
+	// when written as "container.*". Empty matches all.
 	Action string
 	From   *time.Time
 	To     *time.Time
@@ -189,8 +194,14 @@ func (l *Log) List(ctx context.Context, filter Filter) ([]Entry, error) {
 
 	limit = min(limit, maxListLimit)
 
-	var action *string
-	if filter.Action != "" {
+	var action, prefix *string
+
+	switch {
+	case strings.HasSuffix(filter.Action, areaSuffix):
+		// "container.*" keeps its dot: "container" alone would also match
+		// "containers.list".
+		prefix = new(strings.TrimSuffix(filter.Action, "*"))
+	case filter.Action != "":
 		action = &filter.Action
 	}
 
@@ -205,6 +216,7 @@ func (l *Log) List(ctx context.Context, filter Filter) ([]Entry, error) {
 		GroupIds:      groupIDs,
 		UserID:        filter.UserID,
 		Action:        action,
+		ActionPrefix:  prefix,
 		FromAt:        filter.From,
 		ToAt:          filter.To,
 		BeforeID:      filter.BeforeID,

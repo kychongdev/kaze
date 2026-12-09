@@ -52,11 +52,12 @@ WHERE ((group_id IS NULL AND $1::boolean)
        OR (group_id IS NOT NULL AND ($2::boolean OR group_id = ANY ($3::uuid[]))))
   AND ($4::uuid IS NULL OR user_id = $4::uuid)
   AND ($5::text IS NULL OR action = $5::text)
-  AND ($6::timestamptz IS NULL OR at >= $6::timestamptz)
-  AND ($7::timestamptz IS NULL OR at < $7::timestamptz)
-  AND ($8::bigint IS NULL OR id < $8::bigint)
+  AND ($6::text IS NULL OR starts_with(action, $6::text))
+  AND ($7::timestamptz IS NULL OR at >= $7::timestamptz)
+  AND ($8::timestamptz IS NULL OR at < $8::timestamptz)
+  AND ($9::bigint IS NULL OR id < $9::bigint)
 ORDER BY id DESC
-LIMIT $9
+LIMIT $10
 `
 
 type ListAuditParams struct {
@@ -65,6 +66,7 @@ type ListAuditParams struct {
 	GroupIds      []uuid.UUID
 	UserID        *uuid.UUID
 	Action        *string
+	ActionPrefix  *string
 	FromAt        *time.Time
 	ToAt          *time.Time
 	BeforeID      *int64
@@ -81,6 +83,7 @@ func (q *Queries) ListAudit(ctx context.Context, arg ListAuditParams) ([]AuditLo
 		arg.GroupIds,
 		arg.UserID,
 		arg.Action,
+		arg.ActionPrefix,
 		arg.FromAt,
 		arg.ToAt,
 		arg.BeforeID,

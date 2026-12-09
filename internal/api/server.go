@@ -178,7 +178,9 @@ type Server struct {
 
 	specRouter routers.Router
 	operations map[string]operation
-	handler    http.Handler
+	// auditActions is every action the audit log can record, sorted.
+	auditActions []string
+	handler      http.Handler
 }
 
 // The compiler checks that Server serves HTTP and implements every operation
@@ -228,6 +230,7 @@ func New(ctx context.Context, cfg Config, deps Deps, opts ...Option) (*Server, e
 		now:            time.Now,
 		specRouter:     specRouter,
 		operations:     operations,
+		auditActions:   auditActionsOf(operations),
 	}
 
 	for _, opt := range opts {

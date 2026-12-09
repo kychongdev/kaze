@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"net/http"
 	"path"
+	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -504,6 +506,14 @@ func TestServer_Audit(t *testing.T) {
 	admin.get("/audit?action=user.create").expect(http.StatusOK).decode(&filtered)
 	require.Len(t, filtered, 1)
 
+	// An area: every auth action, and nothing else.
+	admin.get("/audit?action=auth.*").expect(http.StatusOK).decode(&filtered)
+	require.NotEmpty(t, filtered)
+
+	for _, entry := range filtered {
+		assert.True(t, strings.HasPrefix(entry.Action, "auth."), entry.Action)
+	}
+
 	admin.get("/audit?user_id=" + bob.id.String()).expect(http.StatusOK).decode(&filtered)
 	require.NotEmpty(t, filtered)
 
@@ -536,6 +546,15 @@ func TestServer_Audit(t *testing.T) {
 
 	bobBrowser.get("/audit").expect(http.StatusOK).decode(&visible)
 	assert.Empty(t, visible)
+
+	// The list of actions has what was recorded above.
+	var actions []string
+
+	admin.get("/audit/actions").expect(http.StatusOK).decode(&actions)
+	assert.Contains(t, actions, "user.create")
+	assert.Contains(t, actions, "access.ListUsers")
+	assert.True(t, slices.IsSorted(actions))
+	h.login(h.createUser(admin, "carol@example.com", false)).get("/audit/actions").problem(http.StatusForbidden)
 }
 
 func TestServer_RequestHandling(t *testing.T) {

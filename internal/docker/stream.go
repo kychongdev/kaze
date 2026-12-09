@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"time"
 
@@ -27,16 +28,39 @@ const (
 // process that never prints a newline cannot use up memory.
 const maxLogLine = 64 << 10
 
+// firstLogWindow is how far back the newest lines before a time are looked
+// for first. Each further try looks logWindowGrowth times as far back.
+const (
+	firstLogWindow  = time.Hour
+	logWindowGrowth = 4
+)
+
+// errLogLimit stops a read once it has seen one line more than it may send.
+var errLogLimit = errors.New("docker: log limit reached")
+
 // LogParams says which part of a container's log to read.
 type LogParams struct {
 	// Tail is how many lines from the end to start with; 0 means all.
 	Tail int
 	// Since leaves out lines older than this; the zero time means no limit.
 	Since time.Time
+	// Until leaves out lines newer than this; the zero time means no
+	// limit. With Until the read does not follow.
+	Until time.Time
+	// Limit sends at most this many lines, the oldest first; 0 means no
+	// limit. With Limit the read does not follow.
+	Limit int
 	// Follow keeps the stream open and sends new lines as they are written.
 	Follow bool
 	// WithTimestamps puts Docker's timestamp in front of every line.
 	WithTimestamps bool
+}
+
+// LogResult says how a read of a log ended.
+type LogResult struct {
+	// IsCut is true when Tail or Limit left out lines that match the rest
+	// of the request.
+	IsCut bool
 }
 
 // LogLine is one line a container wrote.
@@ -81,38 +105,73 @@ func (s *Service) Logs(
 	containerID string,
 	params LogParams,
 	emit func(LogLine) error,
-) error {
+) (LogResult, error) {
 	docker, err := s.connector.Client(ctx, serverID)
 	if err != nil {
-		return err
+		return LogResult{}, err
 	}
 
 	// A container with a TTY writes one raw stream; without one, Docker
 	// mixes stdout and stderr in a framed stream that has to be split.
 	inspected, err := docker.ContainerInspect(ctx, containerID, client.ContainerInspectOptions{})
 	if err != nil {
-		return classify(err, "inspecting container")
+		return LogResult{}, classify(err, "inspecting container")
 	}
 
-	hasTTY := inspected.Container.Config != nil && inspected.Container.Config.Tty
+	reader := logReader{
+		docker:      docker,
+		containerID: containerID,
+		hasTTY:      inspected.Container.Config != nil && inspected.Container.Config.Tty,
+		firstWindow: firstLogWindow,
+	}
 
+	switch {
+	case params.Tail > 0 && !params.Until.IsZero():
+		// Docker counts tail from the end of the whole log before it applies
+		// until, so the newest lines before a time are found here instead.
+		created, _ := time.Parse(time.RFC3339Nano, inspected.Container.Created)
+
+		return reader.tailBefore(ctx, params, created, emit)
+	case params.Limit > 0:
+		return reader.first(ctx, params, emit)
+	default:
+		return LogResult{}, reader.read(ctx, params, emit)
+	}
+}
+
+// logReader reads the log of one container.
+type logReader struct {
+	docker      *client.Client
+	containerID string
+	hasTTY      bool
+	// firstWindow is how far back tailBefore looks first.
+	firstWindow time.Duration
+}
+
+// read hands every line params selects to emit. An error from emit is
+// returned as it is.
+func (r logReader) read(ctx context.Context, params LogParams, emit func(LogLine) error) error {
 	options := client.ContainerLogsOptions{
 		ShowStdout: true,
 		ShowStderr: true,
-		Follow:     params.Follow,
+		Follow:     params.Follow && params.Until.IsZero() && params.Limit == 0,
 		Timestamps: params.WithTimestamps,
 		Tail:       "all",
 	}
 
-	if params.Tail > 0 {
+	if params.Tail > 0 && params.Until.IsZero() {
 		options.Tail = strconv.Itoa(params.Tail)
 	}
 
 	if !params.Since.IsZero() {
-		options.Since = strconv.FormatInt(params.Since.Unix(), 10)
+		options.Since = dockerTime(params.Since)
 	}
 
-	body, err := docker.ContainerLogs(ctx, containerID, options)
+	if !params.Until.IsZero() {
+		options.Until = dockerTime(params.Until)
+	}
+
+	body, err := r.docker.ContainerLogs(ctx, r.containerID, options)
 	if err != nil {
 		return classify(err, "reading container logs")
 	}
@@ -122,13 +181,27 @@ func (s *Service) Logs(
 		_ = body.Close()
 	}()
 
-	stdout := &lineWriter{stream: StreamStdout, emit: emit}
-	stderr := &lineWriter{stream: StreamStderr, emit: emit}
+	var emitErr error
 
-	if hasTTY {
+	// The writers wrap what emit returns; it is kept here to be returned
+	// unchanged.
+	keep := func(line LogLine) error {
+		emitErr = emit(line)
+
+		return emitErr
+	}
+
+	stdout := &lineWriter{stream: StreamStdout, emit: keep}
+	stderr := &lineWriter{stream: StreamStderr, emit: keep}
+
+	if r.hasTTY {
 		_, err = io.Copy(stdout, body)
 	} else {
 		_, err = stdcopy.StdCopy(stdout, stderr, body)
+	}
+
+	if emitErr != nil {
+		return emitErr
 	}
 
 	if err := endOfStream(ctx, err, "reading container logs"); err != nil {
@@ -136,6 +209,113 @@ func (s *Service) Logs(
 	}
 
 	return errors.Join(stdout.flush(), stderr.flush())
+}
+
+// first sends the oldest params.Limit lines params selects.
+func (r logReader) first(ctx context.Context, params LogParams, emit func(LogLine) error) (LogResult, error) {
+	sent := 0
+
+	err := r.read(ctx, params, func(line LogLine) error {
+		// One line more than the limit says the limit cut the log short.
+		if sent == params.Limit {
+			return errLogLimit
+		}
+
+		sent++
+
+		return emit(line)
+	})
+	if errors.Is(err, errLogLimit) {
+		return LogResult{IsCut: true}, nil
+	}
+
+	return LogResult{}, err
+}
+
+// tailBefore sends the newest params.Tail lines up to params.Until. It
+// looks back a while first, and further while it has found too few lines
+// and the container is older than where it looked.
+func (r logReader) tailBefore(
+	ctx context.Context,
+	params LogParams,
+	created time.Time,
+	emit func(LogLine) error,
+) (LogResult, error) {
+	window := r.firstWindow
+
+	for {
+		from := params.Until.Add(-window)
+		// A container of unknown age is read back to its start at once.
+		reachesStart := created.IsZero() || !from.After(created)
+
+		if reachesStart || from.Before(params.Since) {
+			from = params.Since
+		}
+
+		// One line more than wanted, to know whether the tail cut the log.
+		kept := newLineRing(params.Tail + 1)
+
+		read := params
+		read.Since = from
+
+		if err := r.read(ctx, read, kept.add); err != nil {
+			return LogResult{}, err
+		}
+
+		lines := kept.lines()
+
+		isCut := len(lines) > params.Tail
+		if isCut || reachesStart || from.Equal(params.Since) {
+			if isCut {
+				lines = lines[1:]
+			}
+
+			for _, line := range lines {
+				if err := emit(line); err != nil {
+					return LogResult{}, err
+				}
+			}
+
+			return LogResult{IsCut: isCut}, nil
+		}
+
+		window *= logWindowGrowth
+	}
+}
+
+// lineRing keeps the newest lines it is given, up to its size.
+type lineRing struct {
+	buffer []LogLine
+	// next is where the next line goes once the buffer is full.
+	next int
+}
+
+func newLineRing(size int) *lineRing {
+	return &lineRing{buffer: make([]LogLine, 0, size)}
+}
+
+func (r *lineRing) add(line LogLine) error {
+	if len(r.buffer) < cap(r.buffer) {
+		r.buffer = append(r.buffer, line)
+
+		return nil
+	}
+
+	r.buffer[r.next] = line
+	r.next = (r.next + 1) % len(r.buffer)
+
+	return nil
+}
+
+// lines returns the kept lines, the oldest first.
+func (r *lineRing) lines() []LogLine {
+	return append(slices.Clone(r.buffer[r.next:]), r.buffer[:r.next]...)
+}
+
+// dockerTime writes a time the way Docker's log options take it: seconds
+// and nanoseconds since 1970, so paging by a line's timestamp is exact.
+func dockerTime(at time.Time) string {
+	return fmt.Sprintf("%d.%09d", at.Unix(), at.Nanosecond())
 }
 
 // StatsStream samples a container about once a second and hands each sample

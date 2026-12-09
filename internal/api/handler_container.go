@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/netip"
 	"strconv"
@@ -301,6 +302,9 @@ func changedFields(edit docker.Edit) []string {
 	return changed
 }
 
+// maxTailBefore caps the lines asked for before a time.
+const maxTailBefore = 10_000
+
 // StreamContainerLogs sends the log of a container, line by line.
 func (s *Server) StreamContainerLogs(
 	ctx context.Context,
@@ -309,6 +313,7 @@ func (s *Server) StreamContainerLogs(
 	serverID := serverFrom(ctx).ID
 	params := docker.LogParams{
 		Tail:           valueOr(request.Params.Tail, 0),
+		Limit:          valueOr(request.Params.Limit, 0),
 		Follow:         valueOr(request.Params.Follow, false),
 		WithTimestamps: valueOr(request.Params.Timestamps, false),
 	}
@@ -317,8 +322,21 @@ func (s *Server) StreamContainerLogs(
 		params.Since = *request.Params.Since
 	}
 
+	if request.Params.Until != nil {
+		params.Until = *request.Params.Until
+	}
+
+	if params.Limit > 0 && params.Tail > 0 {
+		return nil, newProblem(http.StatusBadRequest, "Ask for the newest lines (tail) or the first ones (limit), not both.")
+	}
+
+	// The newest lines before a time are gathered in Kaze's memory.
+	if params.Tail > maxTailBefore && !params.Until.IsZero() {
+		return nil, newProblem(http.StatusBadRequest, fmt.Sprintf("Ask for at most %d lines before a time.", maxTailBefore))
+	}
+
 	return s.stream(ctx, func(send sendFunc) error {
-		err := s.docker.Logs(ctx, serverID, request.Cid, params, func(line docker.LogLine) error {
+		result, err := s.docker.Logs(ctx, serverID, request.Cid, params, func(line docker.LogLine) error {
 			return send(eventLog, openapi.LogLine{Stream: openapi.LogLineStream(line.Stream), Text: line.Text})
 		})
 		if err != nil {
@@ -326,7 +344,7 @@ func (s *Server) StreamContainerLogs(
 		}
 
 		// Tells the client the log is complete, so it does not reconnect.
-		return send(eventEnd, struct{}{})
+		return send(eventEnd, openapi.LogEnd{Cut: result.IsCut})
 	}), nil
 }
 

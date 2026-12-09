@@ -567,13 +567,20 @@ func (s *Server) isAllowed(ctx context.Context, user identity.User, op *operatio
 	}
 }
 
+// deniedAction is what the audit log records when a request for op is
+// refused: its own action, or for a read, "access." and its ID.
+func deniedAction(op operation) string {
+	if op.auditAction != "" {
+		return op.auditAction
+	}
+
+	return "access." + op.id
+}
+
 func (s *Server) recordDenied(ctx context.Context, r *http.Request, user identity.User) {
 	state := stateFrom(ctx)
 
-	action := state.op.auditAction
-	if action == "" {
-		action = "access." + state.op.id
-	}
+	action := deniedAction(*state.op)
 
 	entry := audit.Entry{
 		UserID:    &user.ID,

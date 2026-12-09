@@ -2,11 +2,41 @@ package api
 
 import (
 	"context"
+	"slices"
 
 	"github.com/kychongdev/kaze/internal/access"
 	"github.com/kychongdev/kaze/internal/api/openapi"
 	"github.com/kychongdev/kaze/internal/audit"
 )
+
+// ListAuditActions returns every action the audit log can record, from the
+// operations in the spec.
+func (s *Server) ListAuditActions(
+	_ context.Context,
+	_ openapi.ListAuditActionsRequestObject,
+) (openapi.ListAuditActionsResponseObject, error) {
+	return openapi.ListAuditActions200JSONResponse(s.auditActions), nil
+}
+
+// auditActionsOf lists, sorted and without repeats, the actions the audit
+// log records for these operations: each one's own action, and for a
+// read that needs a permission the action of a denied request.
+func auditActionsOf(operations map[string]operation) []string {
+	actions := make([]string, 0, len(operations))
+
+	for _, op := range operations {
+		switch {
+		case op.auditAction != "":
+			actions = append(actions, op.auditAction)
+		case op.access == accessPermission || op.access == accessSuperadmin:
+			actions = append(actions, deniedAction(op))
+		}
+	}
+
+	slices.Sort(actions)
+
+	return slices.Compact(actions)
+}
 
 // ListAudit returns audit entries, newest first.
 //

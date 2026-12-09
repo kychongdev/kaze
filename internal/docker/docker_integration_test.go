@@ -376,7 +376,7 @@ func TestLogs(t *testing.T) {
 	collect := func(params LogParams) []LogLine {
 		var lines []LogLine
 
-		err := f.service.Logs(ctx, f.serverID, name, params, func(line LogLine) error {
+		_, err := f.service.Logs(ctx, f.serverID, name, params, func(line LogLine) error {
 			lines = append(lines, line)
 
 			return nil
@@ -404,8 +404,125 @@ func TestLogs(t *testing.T) {
 	future := collect(LogParams{Since: time.Now().Add(time.Hour)})
 	assert.Empty(t, future)
 
-	err := f.service.Logs(ctx, f.serverID, unique("missing"), LogParams{}, func(LogLine) error { return nil })
+	_, err := f.service.Logs(ctx, f.serverID, unique("missing"), LogParams{}, func(LogLine) error { return nil })
 	requireKind(t, KindNotFound, err)
+}
+
+// A log of 12 lines, written in three bursts a little apart, read in parts
+// the way the dashboard pages through it.
+func TestLogs_Range(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	ctx := t.Context()
+	name := unique("range")
+
+	f.create(ContainerSpec{
+		Name: name,
+		Command: []string{
+			"sh", "-c",
+			`for burst in 1 2 3; do for i in 1 2 3 4; do echo "line $(( (burst-1)*4 + i ))"; done; sleep 0.2; done`,
+		},
+		ShouldStart: true,
+	})
+	require.Eventually(t, func() bool { return f.state(name) == "exited" }, waitFor, waitCheck)
+
+	type read struct {
+		texts []string
+		at    []time.Time
+		cut   bool
+	}
+
+	collect := func(params LogParams) read {
+		t.Helper()
+
+		var got read
+
+		params.WithTimestamps = true
+
+		result, err := f.service.Logs(ctx, f.serverID, name, params, func(line LogLine) error {
+			stamp, text, _ := strings.Cut(line.Text, " ")
+			at, err := time.Parse(time.RFC3339Nano, stamp)
+			require.NoError(t, err)
+
+			got.texts = append(got.texts, text)
+			got.at = append(got.at, at)
+
+			return nil
+		})
+		require.NoError(t, err)
+
+		got.cut = result.IsCut
+
+		return got
+	}
+
+	all := collect(LogParams{})
+	require.Len(t, all.texts, 12)
+
+	// The first lines from a time on, as "Next 1000" asks.
+	next := collect(LogParams{Since: all.at[4], Limit: 3})
+	assert.Equal(t, []string{"line 5", "line 6", "line 7"}, next.texts)
+	assert.True(t, next.cut)
+
+	rest := collect(LogParams{Since: all.at[8], Limit: 10})
+	assert.Equal(t, []string{"line 9", "line 10", "line 11", "line 12"}, rest.texts)
+	assert.False(t, rest.cut)
+
+	// The newest lines up to a time, as "Previous 1000" asks.
+	previous := collect(LogParams{Until: all.at[7], Tail: 3})
+	assert.Equal(t, []string{"line 6", "line 7", "line 8"}, previous.texts)
+	assert.True(t, previous.cut)
+
+	start := collect(LogParams{Until: all.at[2], Tail: 10})
+	assert.Equal(t, []string{"line 1", "line 2", "line 3"}, start.texts)
+	assert.False(t, start.cut)
+
+	// Between two times, both included.
+	between := collect(LogParams{Since: all.at[3], Until: all.at[5]})
+	assert.Equal(t, []string{"line 4", "line 5", "line 6"}, between.texts)
+
+	// Following ends with until or limit.
+	followed := collect(LogParams{Since: all.at[10], Limit: 5, Follow: true})
+	assert.Equal(t, []string{"line 11", "line 12"}, followed.texts)
+}
+
+// Looking back from a time widens until it has enough lines or reaches the
+// container's start.
+func TestLogs_TailBeforeLooksFurtherBack(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	ctx := t.Context()
+	name := unique("further")
+
+	f.create(ContainerSpec{
+		Name:        name,
+		Command:     []string{"sh", "-c", `echo early; sleep 0.5; echo late`},
+		ShouldStart: true,
+	})
+	require.Eventually(t, func() bool { return f.state(name) == "exited" }, waitFor, waitCheck)
+
+	docker, err := f.service.connector.Client(ctx, f.serverID)
+	require.NoError(t, err)
+
+	inspected := f.inspect(name)
+	created, err := time.Parse(time.RFC3339Nano, inspected.Created)
+	require.NoError(t, err)
+
+	// A first window too short to hold both lines.
+	reader := logReader{docker: docker, containerID: name, firstWindow: 50 * time.Millisecond}
+
+	var texts []string
+
+	result, err := reader.tailBefore(ctx, LogParams{Until: time.Now(), Tail: 5}, created, func(line LogLine) error {
+		texts = append(texts, line.Text)
+
+		return nil
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"early", "late"}, texts)
+	assert.False(t, result.IsCut)
 }
 
 func TestLogs_Follow(t *testing.T) {
@@ -423,7 +540,7 @@ func TestLogs_Follow(t *testing.T) {
 	// The emit function ending the stream is how a slow or gone client
 	// stops the read.
 	seen := 0
-	err := f.service.Logs(t.Context(), f.serverID, name, LogParams{Follow: true}, func(line LogLine) error {
+	_, err := f.service.Logs(t.Context(), f.serverID, name, LogParams{Follow: true}, func(line LogLine) error {
 		assert.Regexp(t, `^tick \d+$`, line.Text)
 
 		seen++
@@ -438,7 +555,7 @@ func TestLogs_Follow(t *testing.T) {
 	// A cancelled context is a normal end, not an error.
 	ctx, cancel := context.WithCancel(t.Context())
 
-	err = f.service.Logs(ctx, f.serverID, name, LogParams{Follow: true, Tail: 1}, func(LogLine) error {
+	_, err = f.service.Logs(ctx, f.serverID, name, LogParams{Follow: true, Tail: 1}, func(LogLine) error {
 		cancel()
 
 		return nil

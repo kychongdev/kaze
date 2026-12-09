@@ -289,6 +289,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/audit/actions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Every action the audit log can record, for the action filter.
+         * @description Taken from the operations of this API, so the list cannot drift from
+         *     what Kaze records. A denied request to read something is recorded as
+         *     `access.` and the operation's ID.
+         */
+        get: operations["listAuditActions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/metrics/overview": {
         parameters: {
             query?: never;
@@ -908,7 +930,11 @@ export interface paths {
         };
         /**
          * The container's log (server-sent events).
-         * @description Each `log` message carries a `LogLine` as JSON. When the log is complete, or the container stops while following, the stream ends with an `end` message.
+         * @description Each `log` message carries a `LogLine` as JSON. When the log is complete, or the container stops while following, the stream ends with an `end` message carrying a `LogEnd`.
+         *
+         *     - `tail` alone: the newest lines. With `until`: the newest lines written up to that time.
+         *     - `since` with `limit`: the first lines written from that time on.
+         *     - `since` with `until`: the lines between the two times, both included.
          */
         get: operations["streamContainerLogs"];
         put?: never;
@@ -2239,6 +2265,11 @@ export interface components {
             stream: "stdout" | "stderr";
             text: string;
         };
+        /** @description The last message of a log stream. */
+        LogEnd: {
+            /** @description True when `tail` or `limit` left out lines that match the rest of the request. */
+            cut: boolean;
+        };
         ContainerStats: {
             /** Format: date-time */
             at: string;
@@ -3310,6 +3341,7 @@ export interface operations {
         parameters: {
             query?: {
                 user_id?: string;
+                /** @description One action, such as `container.start`, or every action of an area, written `container.*`. */
                 action?: string;
                 from?: string;
                 to?: string;
@@ -3330,6 +3362,27 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AuditEntry"][];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listAuditActions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The actions, sorted. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": string[];
                 };
             };
             default: components["responses"]["Problem"];
@@ -4085,11 +4138,15 @@ export interface operations {
     streamContainerLogs: {
         parameters: {
             query?: {
-                /** @description How many lines from the end to start with. Leave out for the whole log. */
+                /** @description How many lines from the end to start with. Leave out for the whole log. With `until`, at most 10000. */
                 tail?: number;
                 /** @description Leave out lines older than this. */
                 since?: string;
-                /** @description Keep the stream open and send new lines as they are written. */
+                /** @description Leave out lines newer than this. The stream does not follow then. */
+                until?: string;
+                /** @description Send at most this many lines, the oldest first, then end the stream. Not with `tail`. */
+                limit?: number;
+                /** @description Keep the stream open and send new lines as they are written. Ignored with `until`. */
                 follow?: boolean;
                 timestamps?: boolean;
             };

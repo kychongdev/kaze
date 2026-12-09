@@ -511,8 +511,10 @@ paths:
             format: uuid
         - name: action
           in: query
+          description: One action, such as `container.start`, or every action of an area, written `container.*`.
           schema:
             type: string
+            maxLength: 100
         - name: from
           in: query
           schema:
@@ -545,6 +547,28 @@ paths:
                 type: array
                 items:
                   $ref: "#/components/schemas/AuditEntry"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /audit/actions:
+    get:
+      tags: [audit]
+      operationId: listAuditActions
+      summary: Every action the audit log can record, for the action filter.
+      description: |
+        Taken from the operations of this API, so the list cannot drift from
+        what Kaze records. A denied request to read something is recorded as
+        `access.` and the operation's ID.
+      x-kaze-access: permission:audit.view
+      responses:
+        "200":
+          description: The actions, sorted.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: string
         default:
           $ref: "#/components/responses/Problem"
 
@@ -1244,12 +1268,17 @@ paths:
       tags: [containers]
       operationId: streamContainerLogs
       summary: The container's log (server-sent events).
-      description: Each `log` message carries a `LogLine` as JSON. When the log is complete, or the container stops while following, the stream ends with an `end` message.
+      description: |
+        Each `log` message carries a `LogLine` as JSON. When the log is complete, or the container stops while following, the stream ends with an `end` message carrying a `LogEnd`.
+
+        - `tail` alone: the newest lines. With `until`: the newest lines written up to that time.
+        - `since` with `limit`: the first lines written from that time on.
+        - `since` with `until`: the lines between the two times, both included.
       x-kaze-access: permission:container.logs
       parameters:
         - name: tail
           in: query
-          description: How many lines from the end to start with. Leave out for the whole log.
+          description: How many lines from the end to start with. Leave out for the whole log. With `until`, at most 10000.
           schema:
             type: integer
             minimum: 1
@@ -1260,9 +1289,22 @@ paths:
           schema:
             type: string
             format: date-time
+        - name: until
+          in: query
+          description: Leave out lines newer than this. The stream does not follow then.
+          schema:
+            type: string
+            format: date-time
+        - name: limit
+          in: query
+          description: Send at most this many lines, the oldest first, then end the stream. Not with `tail`.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 10000
         - name: follow
           in: query
-          description: Keep the stream open and send new lines as they are written.
+          description: Keep the stream open and send new lines as they are written. Ignored with `until`.
           schema:
             type: boolean
             default: false
@@ -3454,6 +3496,15 @@ components:
           enum: [stdout, stderr]
         text:
           type: string
+
+    LogEnd:
+      type: object
+      description: The last message of a log stream.
+      required: [cut]
+      properties:
+        cut:
+          type: boolean
+          description: True when `tail` or `limit` left out lines that match the rest of the request.
 
     ContainerStats:
       type: object
