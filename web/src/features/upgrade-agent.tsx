@@ -31,6 +31,16 @@ export function UpgradeAgent({
 }) {
   const queryClient = useQueryClient()
   const [isOpen, setIsOpen] = useState(false)
+  // The version the agent was just told to run. Kaze answers before the
+  // agent restarts, so for a few seconds the server still reports the old
+  // version; until it reports this one the banner says "restarting" and
+  // offers no second upgrade.
+  const [upgradedTo, setUpgradedTo] = useState<string | null>(null)
+  // Why the last attempt failed, kept in the banner: a toast is gone
+  // before a long reason is read.
+  const [failure, setFailure] = useState<string | null>(null)
+  const isRestarting =
+    upgradedTo !== null && server.agent_version !== upgradedTo
 
   const upgrade = useMutation({
     mutationFn: () =>
@@ -41,6 +51,8 @@ export function UpgradeAgent({
       ),
     onSuccess: async (result) => {
       setIsOpen(false)
+      setFailure(null)
+      setUpgradedTo(result.version)
       toast.success(
         `${server.name} is restarting with agent ${result.version}`,
         {
@@ -51,9 +63,8 @@ export function UpgradeAgent({
     },
     onError: (error) => {
       setIsOpen(false)
-      toast.error(`The agent of ${server.name} was not upgraded`, {
-        description: messageOf(error),
-      })
+      setFailure(messageOf(error))
+      toast.error(`The agent of ${server.name} was not upgraded`)
     },
   })
 
@@ -69,15 +80,27 @@ export function UpgradeAgent({
           <p>
             {`This server runs agent ${server.agent_version || "of an unknown version"}; Kaze is ${kazeVersion}. Upgrading gives the agent Kaze's version.`}
           </p>
+          {failure !== null && !isRestarting ? (
+            <p className="mt-1 text-destructive">
+              {`The last attempt failed: ${failure}`}
+            </p>
+          ) : null}
           {/* Under the text, not beside it: a phone has no room beside. */}
-          <Button
-            variant="outline"
-            size="sm"
-            className="mt-2"
-            onClick={() => setIsOpen(true)}
-          >
-            Upgrade agent
-          </Button>
+          {isRestarting ? (
+            <p className="mt-2 flex items-center gap-2" role="status">
+              <Spinner />
+              {`Restarting with agent ${upgradedTo}`}
+            </p>
+          ) : (
+            <Button
+              variant="outline"
+              size="sm"
+              className="mt-2"
+              onClick={() => setIsOpen(true)}
+            >
+              {failure === null ? "Upgrade agent" : "Try again"}
+            </Button>
+          )}
         </AlertDescription>
       </Alert>
 
