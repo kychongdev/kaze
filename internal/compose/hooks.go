@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -33,6 +35,9 @@ const (
 	// wakeQueue is how many calls may wait to be picked up at once. A call
 	// that finds the queue full is picked up by the next sweep.
 	wakeQueue = 64
+	// askersKept is how long the hooks that asked for a run are remembered
+	// when the run never ends, as when its project is removed.
+	askersKept = 24 * time.Hour
 )
 
 // Errors about hooks. Callers match them with errors.Is.
@@ -66,7 +71,9 @@ type DeployFailure struct {
 	ServerID   uuid.UUID
 	ServerName string
 	Project    string
-	Hook       string
+	// Hook names the hook that asked for the run; when several did, all
+	// of them, by name: "CI, Nightly".
+	Hook string
 	// Message says what went wrong, as a sentence.
 	Message string
 }
@@ -357,6 +364,10 @@ func (s *Service) CallHook(ctx context.Context, token string) (HookCall, error) 
 		return call, err
 	}
 
+	// The run names the hook that added it. This one may have joined a run
+	// of another hook, and is told of its failure all the same.
+	s.askers.add(call.RunID, hook.ID, hook.Name, time.Now())
+
 	select {
 	case s.wake <- hook.ProjectID:
 	default:
@@ -406,6 +417,8 @@ func (s *Service) Run(ctx context.Context) {
 		active:  map[uuid.UUID]bool{},
 		again:   map[uuid.UUID]bool{},
 	}
+	// Runs last: the workers start the messages it waits for.
+	defer s.notifying.Wait()
 	defer workers.wait()
 
 	workers.sweep(ctx)
@@ -489,6 +502,7 @@ func (d *dispatcher) sweep(ctx context.Context) {
 	}
 
 	d.service.calls.forget(time.Now())
+	d.service.askers.forget(time.Now())
 }
 
 func (d *dispatcher) wait() {
@@ -516,14 +530,18 @@ func (s *Service) work(ctx context.Context, projectID uuid.UUID) {
 		}
 
 		if failure != nil {
-			s.notify(ctx, failure)
+			// Not waited for: a channel that does not answer is tried
+			// again for a while, and the project's next run is not kept
+			// waiting for that.
+			s.notifying.Go(func() { s.notify(ctx, failure) })
 		}
 	}
 }
 
-// failedRun is a hook's run that failed, for its channels.
+// failedRun is a hook's run that failed, for the channels of the hooks
+// that asked for it.
 type failedRun struct {
-	hookID  uuid.UUID
+	hookIDs []uuid.UUID
 	failure DeployFailure
 }
 
@@ -550,6 +568,14 @@ func (s *Service) runWaiting(ctx context.Context, projectID uuid.UUID) (failure 
 	}
 	defer unlock()
 
+	if err := s.endLeftover(ctx, projectID); err != nil {
+		if ctx.Err() == nil {
+			s.logger.ErrorContext(ctx, "ending the leftover runs of a project", slog.Any("error", err))
+		}
+
+		return nil, false
+	}
+
 	run, err := s.queries.StartWaitingComposeRun(ctx, projectID)
 	if err != nil {
 		if !store.IsNotFound(err) && ctx.Err() == nil {
@@ -569,20 +595,44 @@ func (s *Service) runWaiting(ctx context.Context, projectID uuid.UUID) (failure 
 	runErr := s.execute(ctx, run.ID, nil, func(output OutputFunc) error {
 		return s.deployCurrent(ctx, target, current, run.ID, output)
 	})
-	if runErr == nil || run.HookID == nil {
-		return nil, true
+
+	return s.failureOf(ctx, row, run, runErr), true
+}
+
+// failureOf returns what to tell of a run that ended with runErr, and the
+// hooks whose channels to tell: nil when it did not fail or no hook asked
+// for it. It forgets who asked.
+func (s *Service) failureOf(ctx context.Context, row store.GetProjectForRunRow, run store.ComposeRun, runErr error) *failedRun {
+	// Taken when the run has ended: a call that joined it just as it
+	// started is in there too.
+	asked := s.askers.take(run.ID)
+
+	if runErr == nil {
+		return nil
 	}
 
+	// After a restart of Kaze only the run itself says who asked.
+	if run.HookID != nil {
+		asked[*run.HookID] = derefString(run.HookName)
+	}
+
+	if len(asked) == 0 {
+		return nil
+	}
+
+	hookIDs := slices.Collect(maps.Keys(asked))
+	names := slices.Sorted(maps.Values(asked))
+
 	return &failedRun{
-		hookID: *run.HookID,
+		hookIDs: hookIDs,
 		failure: DeployFailure{
-			ServerID:   project.ServerID,
+			ServerID:   row.Project.ServerID,
 			ServerName: row.ServerName,
-			Project:    project.Name,
-			Hook:       derefString(run.HookName),
+			Project:    row.Project.Name,
+			Hook:       strings.Join(names, ", "),
 			Message:    failureMessage(s.outcome(ctx, runErr)),
 		},
-	}, true
+	}
 }
 
 // deployCurrent pulls the images of the project's current version and
@@ -616,19 +666,30 @@ func (s *Service) deployCurrent(ctx context.Context, target Target, project stor
 	return err
 }
 
-// notify tells the channels of a failed run's hook.
+// notify tells the channels of the hooks that asked for a failed run. A
+// channel of several of them is told once.
 func (s *Service) notify(ctx context.Context, failed *failedRun) {
 	if s.notifier == nil {
 		return
 	}
 
-	channelIDs, err := s.queries.ListChannelIDsOfComposeHook(ctx, failed.hookID)
-	if err != nil {
-		if ctx.Err() == nil {
-			s.logger.ErrorContext(ctx, "listing the channels of a hook", slog.Any("error", err))
+	var channelIDs []uuid.UUID
+
+	for _, hookID := range failed.hookIDs {
+		ids, err := s.queries.ListChannelIDsOfComposeHook(ctx, hookID)
+		if err != nil {
+			if ctx.Err() == nil {
+				s.logger.ErrorContext(ctx, "listing the channels of a hook", slog.Any("error", err))
+			}
+
+			return
 		}
 
-		return
+		for _, id := range ids {
+			if !slices.Contains(channelIDs, id) {
+				channelIDs = append(channelIDs, id)
+			}
+		}
 	}
 
 	if len(channelIDs) > 0 {
@@ -743,6 +804,68 @@ func toHook(row store.ComposeHook, channels []HookChannel) Hook {
 		CreatedBy: row.CreatedBy,
 		CreatedAt: row.CreatedAt,
 		UpdatedAt: row.UpdatedAt,
+	}
+}
+
+// askers remembers which hooks asked for each run that waits or runs, so
+// that all of them hear of its failure and not only the one that added it.
+//
+// It is kept in memory: a run that waited through a restart of Kaze tells
+// only the hook it names.
+type askers struct {
+	mu    sync.Mutex
+	byRun map[uuid.UUID]runAskers
+}
+
+type runAskers struct {
+	since time.Time
+	// hooks maps the ID of each hook that asked to its name.
+	hooks map[uuid.UUID]string
+}
+
+// add notes that a hook asked for a run.
+func (a *askers) add(runID, hookID uuid.UUID, hookName string, now time.Time) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	if a.byRun == nil {
+		a.byRun = map[uuid.UUID]runAskers{}
+	}
+
+	asked, isKnown := a.byRun[runID]
+	if !isKnown {
+		asked = runAskers{since: now, hooks: map[uuid.UUID]string{}}
+		a.byRun[runID] = asked
+	}
+
+	asked.hooks[hookID] = hookName
+}
+
+// take returns the hooks that asked for a run, by ID with their names, and
+// forgets them. It is never nil.
+func (a *askers) take(runID uuid.UUID) map[uuid.UUID]string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	asked := a.byRun[runID].hooks
+	delete(a.byRun, runID)
+
+	if asked == nil {
+		asked = map[uuid.UUID]string{}
+	}
+
+	return asked
+}
+
+// forget drops the runs nobody took for askersKept.
+func (a *askers) forget(now time.Time) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	for runID, asked := range a.byRun {
+		if now.Sub(asked.since) >= askersKept {
+			delete(a.byRun, runID)
+		}
 	}
 }
 

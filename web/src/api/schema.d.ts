@@ -1914,7 +1914,12 @@ export interface paths {
          * @description Needs no login: the secret in the URL is the proof. Kaze answers at once;
          *     the deploy runs in the background, after any action that runs for the
          *     project. While a deploy waits, further calls add no other one and get
-         *     its run.
+         *     its run. When that run fails, the channels of every hook that was
+         *     called for it are told.
+         *
+         *     One address may make `KAZE_AUTH_RATE_LIMIT` calls a minute (20 unless
+         *     set), counted together with its logins; one hook takes 30 a minute.
+         *     Past either, the answer is 429.
          *
          *     The hook takes no input: a body the caller sends is not read. It deploys
          *     the project's current version with the images its Compose file names.
@@ -2131,12 +2136,19 @@ export interface components {
             name: string;
             /** @default true */
             enabled: boolean;
+            /**
+             * @description The alert channels told when a run the hook asked for fails. Naming
+             *     any takes `alert.view` as well.
+             */
             channel_ids?: string[];
         };
         UpdateComposeHookRequest: {
             name?: string;
             enabled?: boolean;
-            /** @description Replaces the hook's channels. */
+            /**
+             * @description Replaces the hook's channels. Sending it, even empty, takes
+             *     `alert.view` as well.
+             */
             channel_ids?: string[];
         };
         ComposeRun: {

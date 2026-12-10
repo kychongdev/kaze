@@ -298,7 +298,40 @@ func TestComposeHooks_RulesAndAccess(t *testing.T) {
 	viewer.post(route+"/hooks", map[string]any{"name": "Mine"}).problem(http.StatusForbidden)
 
 	_, deployer := h.member(admin, "deployer@example.com", "server.view", "compose.view", "compose.deploy")
-	deployer.post(route+"/hooks", map[string]any{"name": "Mine"}).expect(http.StatusCreated)
+
+	var mine openapi.ComposeHook
+
+	deployer.post(route+"/hooks", map[string]any{"name": "Mine"}).expect(http.StatusCreated).decode(&struct {
+		Hook *openapi.ComposeHook `json:"hook"`
+	}{Hook: &mine})
+
+	// Choosing channels takes seeing them: deploying is given per group,
+	// and alert channels belong to all of Kaze.
+	var channel openapi.AlertChannel
+
+	admin.post("/alert-channels", map[string]any{"name": "Ops", "kind": "webhook", "url": newWebhookCatcher(t).server.URL}).
+		expect(http.StatusCreated).decode(&channel)
+
+	chosen := []string{channel.Id.String()}
+	mineRoute := route + "/hooks/" + mine.Id.String()
+
+	deployer.post(route+"/hooks", map[string]any{"name": "Told", "channel_ids": chosen}).problem(http.StatusForbidden)
+	deployer.patch(mineRoute, map[string]any{"channel_ids": chosen}).problem(http.StatusForbidden)
+	deployer.patch(mineRoute, map[string]any{"channel_ids": []string{}}).problem(http.StatusForbidden)
+	// Without channels in the request nothing is chosen.
+	deployer.post(route+"/hooks", map[string]any{"name": "Quiet", "channel_ids": []string{}}).expect(http.StatusCreated)
+	deployer.patch(mineRoute, map[string]any{"name": "Renamed"}).expect(http.StatusOK)
+
+	_, watcher := h.member(admin, "watcher@example.com", "server.view", "compose.view", "compose.deploy", "alert.view")
+
+	var told openapi.ComposeHook
+
+	watcher.patch(mineRoute, map[string]any{"channel_ids": chosen}).expect(http.StatusOK).decode(&told)
+	require.Len(t, told.Channels, 1)
+
+	// A rename by someone who may not see channels keeps them.
+	deployer.patch(mineRoute, map[string]any{"name": "Mine"}).expect(http.StatusOK).decode(&told)
+	assert.Len(t, told.Channels, 1)
 
 	_, outsider := h.member(admin, "outsider@example.com")
 	outsider.get(route + "/hooks").problem(http.StatusForbidden)

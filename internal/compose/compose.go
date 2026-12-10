@@ -204,6 +204,10 @@ type Service struct {
 	wake chan uuid.UUID
 	// calls counts the calls of each hook, for its limit.
 	calls callCounter
+	// askers remembers which hooks asked for each waiting run.
+	askers askers
+	// notifying counts the messages about failed runs that are being sent.
+	notifying sync.WaitGroup
 
 	mu sync.Mutex
 	// busy holds the projects an action runs for, by server and name. The

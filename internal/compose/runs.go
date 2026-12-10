@@ -47,6 +47,7 @@ const (
 	reasonOffline     = "The server is offline."
 	reasonLost        = "The connection to the server's agent was lost before the command ended. It may still be running on the server."
 	reasonStopped     = "Kaze stopped during the run. The command may have gone on running on the server."
+	reasonUnrecorded  = "Kaze could not write down how this run ended. Its log from that time says why."
 	reasonNoVersion   = "The project has no version to deploy."
 	reasonUnexplained = "The run failed. Kaze's log says why."
 )
@@ -183,6 +184,10 @@ func (s *Service) recorded(ctx context.Context, params runParams, output OutputF
 		return fmt.Errorf("generating run id: %w", err)
 	}
 
+	if err := s.endLeftover(ctx, params.projectID); err != nil {
+		return err
+	}
+
 	_, err = s.queries.CreateComposeRun(ctx, store.CreateComposeRunParams{
 		ID:        id,
 		ProjectID: params.projectID,
@@ -195,6 +200,33 @@ func (s *Service) recorded(ctx context.Context, params runParams, output OutputF
 	}
 
 	return s.execute(ctx, id, output, action)
+}
+
+// endLeftover ends the runs of a project that still count as running. The
+// caller holds the project, so none of them is: how such a run ended could
+// not be written down, as when the database was away at that moment.
+//
+// A project may have one running run. Left as it is, such a run would
+// refuse every later one until Kaze starts again.
+func (s *Service) endLeftover(ctx context.Context, projectID uuid.UUID) error {
+	reason := reasonUnrecorded
+
+	ended, err := s.queries.EndLeftoverComposeRuns(ctx, store.EndLeftoverComposeRunsParams{
+		ProjectID: projectID,
+		Error:     &reason,
+	})
+	if err != nil {
+		return fmt.Errorf("ending leftover runs: %w", err)
+	}
+
+	if ended > 0 {
+		s.logger.WarnContext(ctx, "ended compose runs whose end was never written down",
+			slog.String("project_id", projectID.String()),
+			slog.Int64("runs", ended),
+		)
+	}
+
+	return nil
 }
 
 // execute runs action for a run that is written down already, and writes
@@ -218,7 +250,8 @@ func (s *Service) execute(ctx context.Context, runID uuid.UUID, output OutputFun
 }
 
 // finishRun writes down how a run ended. A failure to do so is logged: the
-// action has happened, and its result goes back to whoever asked.
+// action has happened, and its result goes back to whoever asked. The run
+// then still counts as running; the project's next run ends it first.
 func (s *Service) finishRun(ctx context.Context, runID uuid.UUID, kept *outputBuffer, runErr error) {
 	exitCode, reason := s.outcome(ctx, runErr)
 

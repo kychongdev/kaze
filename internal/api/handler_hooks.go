@@ -3,11 +3,13 @@ package api
 import (
 	"context"
 	"errors"
+	"net/http"
 	"net/url"
 	"strings"
 
 	"github.com/google/uuid"
 
+	"github.com/kychongdev/kaze/internal/access"
 	"github.com/kychongdev/kaze/internal/api/openapi"
 	"github.com/kychongdev/kaze/internal/compose"
 )
@@ -48,6 +50,12 @@ func (s *Server) CreateComposeHook(
 	auditObject(ctx, auditKindProject, request.Name)
 	auditDetail(ctx, "hook", body.Name)
 
+	if len(params.ChannelIDs) > 0 {
+		if err := s.requireAlertView(ctx); err != nil {
+			return nil, err
+		}
+	}
+
 	hook, token, err := s.compose.CreateHook(ctx, serverFrom(ctx).ID, request.Name, params, currentUserID(ctx))
 	if err != nil {
 		return nil, err
@@ -74,6 +82,13 @@ func (s *Server) UpdateComposeHook(
 		auditDetail(ctx, "enabled", *body.Enabled)
 	}
 
+	// Taking channels off is a choice of channels too.
+	if body.ChannelIds != nil {
+		if err := s.requireAlertView(ctx); err != nil {
+			return nil, err
+		}
+	}
+
 	hook, err := s.compose.UpdateHook(ctx, serverFrom(ctx).ID, request.Name, request.HookId, update)
 	if err != nil {
 		return nil, err
@@ -82,6 +97,27 @@ func (s *Server) UpdateComposeHook(
 	auditDetail(ctx, "hook", hook.Name)
 
 	return openapi.UpdateComposeHook200JSONResponse(toAPIComposeHook(hook)), nil
+}
+
+// requireAlertView returns a 403 unless the user may see alert channels,
+// which choosing the channels of a hook takes.
+//
+// security: deploying is given per group and alert channels belong to all
+// of Kaze. Without this check, anyone who may deploy one project could
+// have Kaze send to any channel whose ID they learned.
+func (s *Server) requireAlertView(ctx context.Context) error {
+	user, _ := currentUser(ctx)
+
+	scope, err := s.access.ScopeOf(ctx, subjectOf(user), access.AlertView)
+	if err != nil {
+		return err
+	}
+
+	if !scope.Any() {
+		return newProblem(http.StatusForbidden, "Choosing the alert channels of a hook takes the permission to see alert channels.")
+	}
+
+	return nil
 }
 
 // DeleteComposeHook removes a hook.

@@ -160,6 +160,26 @@ func (q *Queries) EndInterruptedComposeRuns(ctx context.Context, error *string) 
 	return result.RowsAffected(), nil
 }
 
+const endLeftoverComposeRuns = `-- name: EndLeftoverComposeRuns :execrows
+UPDATE compose_runs SET ended_at = now(), error = $1
+WHERE project_id = $2 AND started_at IS NOT NULL AND ended_at IS NULL
+`
+
+type EndLeftoverComposeRunsParams struct {
+	Error     *string
+	ProjectID uuid.UUID
+}
+
+// Ends the runs of one project that still count as running. Only for a
+// caller that holds the project, and so knows that none of them is.
+func (q *Queries) EndLeftoverComposeRuns(ctx context.Context, arg EndLeftoverComposeRunsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, endLeftoverComposeRuns, arg.Error, arg.ProjectID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const finishComposeRun = `-- name: FinishComposeRun :exec
 UPDATE compose_runs
 SET ended_at = now(), exit_code = $1, error = $2, output = $3, is_truncated = $4

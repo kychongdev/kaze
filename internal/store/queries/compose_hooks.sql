@@ -104,6 +104,12 @@ WHERE id = @id;
 UPDATE compose_runs SET ended_at = now(), error = @error
 WHERE started_at IS NOT NULL AND ended_at IS NULL;
 
+-- name: EndLeftoverComposeRuns :execrows
+-- Ends the runs of one project that still count as running. Only for a
+-- caller that holds the project, and so knows that none of them is.
+UPDATE compose_runs SET ended_at = now(), error = @error
+WHERE project_id = @project_id AND started_at IS NOT NULL AND ended_at IS NULL;
+
 -- name: ListProjectsWithWaitingRuns :many
 SELECT project_id FROM compose_runs WHERE started_at IS NULL;
 

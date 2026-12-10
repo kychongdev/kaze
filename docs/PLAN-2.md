@@ -31,14 +31,17 @@ build image → push to registry → curl -X POST https://kaze.example.com/api/v
 - The call answers `202 Accepted` at once with a run ID; the deploy goes on in the background. CI does not wait for minutes, and a lost connection does not stop the deploy.
 - One run per project at a time. A call that arrives during a run is remembered, and one more run follows when the current one ends; ten calls during a run still give one more run, not ten.
 - What a run printed is kept (see "Deploy output" below), and the project page lists the runs: when, which hook, how it ended.
-- A failed run notifies the alert channels the hook names.
+- A failed run notifies the alert channels the hook names. When calls of several hooks were served by one run, the channels of all of them are told, each once, and the message names every hook. The run itself names the hook whose call added it. Kaze remembers the others in memory, so after a restart only that hook's channels are told. The messages are sent apart from the runs: a channel that does not answer does not hold up the project's next run.
+- Choosing a hook's channels takes `alert.view` as well as `compose.deploy`. Alert channels belong to all of Kaze, and deploying is given per group.
 - The secret is in the URL, because many senders (Docker Hub, some registries and CI tools) cannot set headers. `Authorization: Bearer <secret>` against `/api/v1/hooks` works too, for those that can.
 - The hook URL is never logged: the request log writes `/api/v1/hooks/…`. The reference deployment's Caddyfile keeps no access log; a note in it says how to keep the hook path out of one that is added.
-- Calls are rate limited per source address and per hook. An unknown secret answers 404 and is not written to the audit log, like a wrong enrollment token.
+- Calls are rate limited per source address and per hook: 30 a minute for a hook, and for an address `KAZE_AUTH_RATE_LIMIT` a minute (20 unless set), which it shares with logins and the other endpoints that take a secret. Where CI and people share one address, raise it. An unknown secret answers 404 and is not written to the audit log, like a wrong enrollment token.
 
 ### Deploy output
 
 Today only the exit code of a deploy is kept (PLAN.md, phase 7). With hooks nobody watches, so the output of every Compose command, from the dashboard or from a hook, is stored with its run: at most 1 MiB per run, the end kept when it is longer, for 90 days.
+
+A project has one running run at most. A run that still counts as running when Kaze starts is ended then: Kaze stopped during it. One whose end could not be written down, as when the database was away at that moment, is ended by the project's next run, which says so in its place; it does not hold that run up.
 
 ### Permissions and audit
 
