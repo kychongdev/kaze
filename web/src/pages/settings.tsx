@@ -5,6 +5,7 @@ import {
   useQueryClient,
   useSuspenseQuery,
 } from "@tanstack/react-query"
+import { useBlocker } from "@tanstack/react-router"
 import { toast } from "sonner"
 
 import { api, can, messageOf, unwrap } from "@/api/client"
@@ -91,8 +92,7 @@ export function SettingsPage() {
             onRetry={() => void script.refetch()}
           />
         ) : canEdit ? (
-          // A new key after each save starts the editor from what was saved.
-          <ScriptEditor key={script.data.script} saved={script.data.script} />
+          <ScriptEditor saved={script.data.script} />
         ) : (
           <ScriptView script={script.data.script} />
         )}
@@ -106,16 +106,17 @@ function ScriptRules() {
   return (
     <ul className="list-disc pl-5 text-sm text-muted-foreground">
       <li>
-        It runs with sh, as root, with no input. A command that asks a question
-        gets no answer, so tell apt not to ask.
+        It runs as root, with no input, with the program its first line names,
+        such as #!/bin/bash, or with sh when it names none. A command that asks
+        a question gets no answer, so tell apt not to ask.
       </li>
       <li>
         It may run more than once on a server, such as when an install is tried
         again. Write it so that a second run does no harm.
       </li>
       <li>
-        It may run for 15 minutes. Its output is shown in the install dialog as
-        it runs.
+        It may run for 15 minutes; then it is stopped, with what it started. Its
+        output is shown in the install dialog as it runs.
       </li>
       <li>
         Kaze looks for Docker and its Compose plugin after it, so it can install
@@ -160,15 +161,44 @@ function ScriptView({ script }: { script: string }) {
   )
 }
 
+/**
+ * Edits the saved script. A draft is never dropped without a word: leaving
+ * the page asks first, and when someone else saves while it is edited, the
+ * draft stays and the page says so.
+ */
 function ScriptEditor({ saved }: { saved: string }) {
   const queryClient = useQueryClient()
+  // base is the saved script the draft started from.
+  const [base, setBase] = useState(saved)
   const [draft, setDraft] = useState(saved)
+  // The saved script as last seen here, to notice when it changes.
+  const [lastSaved, setLastSaved] = useState(saved)
+  // Set when someone else saved while the draft had changes.
+  const [isOutdated, setIsOutdated] = useState(false)
   const [isRemoving, setIsRemoving] = useState(false)
+
+  if (saved !== lastSaved) {
+    setLastSaved(saved)
+
+    if (draft === base) {
+      // Nothing typed: follow what was saved.
+      setBase(saved)
+      setDraft(saved)
+    } else if (draft !== saved) {
+      setIsOutdated(true)
+    } else {
+      setBase(saved)
+    }
+  }
 
   const save = useMutation({
     mutationFn: (script: string) =>
       unwrap(api.PUT("/settings/setup-script", { body: { script } })),
     onSuccess: async (result) => {
+      // The draft is what was saved now, before the page loads it again.
+      setBase(result.script)
+      setDraft(result.script)
+      setIsOutdated(false)
       setIsRemoving(false)
       toast.success(
         result.script === ""
@@ -185,17 +215,54 @@ function ScriptEditor({ saved }: { saved: string }) {
     },
   })
 
-  const isChanged = draft !== saved
+  const isChanged = draft !== base
   const isTooLong = draft.length > MAX_LENGTH
+  // Remove saves an empty script; its error is shown in its own dialog.
+  const isRemoveError = save.isError && save.variables === ""
+
+  useBlocker({
+    shouldBlockFn: () =>
+      isChanged &&
+      !window.confirm(
+        "The setup script has changes that were not saved. Leave and lose them?"
+      ),
+    enableBeforeUnload: () => isChanged,
+  })
+
+  function loadSaved() {
+    setBase(saved)
+    setDraft(saved)
+    setIsOutdated(false)
+  }
 
   return (
     <div className="flex flex-col gap-4">
       <ScriptRules />
 
-      {save.isError ? (
+      {save.isError && !isRemoveError ? (
         <Alert variant="destructive">
           <AlertTitle>The setup script was not saved</AlertTitle>
           <AlertDescription>{messageOf(save.error)}</AlertDescription>
+        </Alert>
+      ) : null}
+
+      {isOutdated && isChanged ? (
+        <Alert>
+          <AlertTitle>Someone else saved the script meanwhile</AlertTitle>
+          <AlertDescription>
+            <p>
+              Your changes are still here. Saving them replaces what was saved
+              meanwhile.
+            </p>
+            <Button
+              variant="outline"
+              size="sm"
+              className="mt-2"
+              onClick={loadSaved}
+            >
+              Drop my changes and load theirs
+            </Button>
+          </AlertDescription>
         </Alert>
       ) : null}
 
@@ -230,7 +297,7 @@ function ScriptEditor({ saved }: { saved: string }) {
           <Button
             variant="outline"
             disabled={save.isPending}
-            onClick={() => setDraft(saved)}
+            onClick={loadSaved}
           >
             Undo changes
           </Button>
@@ -248,7 +315,10 @@ function ScriptEditor({ saved }: { saved: string }) {
             variant="destructive"
             className="sm:ml-auto"
             disabled={save.isPending}
-            onClick={() => setIsRemoving(true)}
+            onClick={() => {
+              save.reset()
+              setIsRemoving(true)
+            }}
           >
             Remove
           </Button>
@@ -267,6 +337,12 @@ function ScriptEditor({ saved }: { saved: string }) {
               it did.
             </AlertDialogDescription>
           </AlertDialogHeader>
+          {isRemoveError ? (
+            <Alert variant="destructive">
+              <AlertTitle>The setup script was not removed</AlertTitle>
+              <AlertDescription>{messageOf(save.error)}</AlertDescription>
+            </Alert>
+          ) : null}
           <AlertDialogFooter>
             <AlertDialogCancel disabled={save.isPending}>
               Keep it

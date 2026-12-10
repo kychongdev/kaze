@@ -110,6 +110,8 @@ One shell script can be saved on the "Settings" page under Administration, such 
 
 - The script is kept in the `app_state` table, key `setup_script`; no new table. Saving an empty script removes it.
 - It runs as root after the check (so a server that already has an agent is refused before it changes anything) and before the copy. It is copied to a private temporary file first and runs with no stdin, for 15 minutes at most. Its output streams to the dialog as `output` events.
+- A first line `#!` names the program that runs it, such as `#!/bin/bash` or `#!/usr/bin/env bash`; without one it runs with `sh`, which is dash on Debian and Ubuntu.
+- The limit is kept on the server: the script runs under `timeout`, which stops it and what it started, and kills it 30 seconds later. Closing the SSH session would not stop it. When the connection is lost, or a server has no `timeout` that can kill, Kaze says the script may still be running and should be checked before trying again.
 - Docker and the Compose plugin are looked for again after it.
 - Kaze never reboots the server. When `/var/run/reboot-required` exists afterwards, the step says so.
 - The audit log keeps the script's SHA-256, on save (`settings.setup_script`) and on each install that ran it, never its text.
@@ -166,7 +168,7 @@ A setup script may leave a server that asks for a reboot, and Kaze never reboots
 - It takes `terminal.open` for the server's group: whoever may open a shell there could reboot it from there. No new permission. Audit action `server.reboot`.
 - The button shows only when the server says `can_reboot`: its agent is connected and of protocol 3 or later, and it is not the server Kaze runs on. The API refuses the rest too.
 - The confirmation names the server, says containers come back as their restart policies say, and counts the open terminals that end. No typing of the name.
-- The page shows "Rebooting…" until the agent has gone offline and connected again, and says so when it has not come back after 5 minutes.
+- The page shows "Rebooting…" until the agent is online on a new connection: the server's `connected_since` differs from the one noted at the click. That works in a tab that was hidden, which does not poll, and needs no comparison of clocks. After 5 minutes without that the page says so; once back it stays back.
 - An agent that runs a Compose command or an upgrade refuses, and once it rebooted it takes no Compose command until it is gone.
 
 ## Phase 12: uptime checks

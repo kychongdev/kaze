@@ -1,4 +1,10 @@
-import { useState, type FormEvent, type ReactNode } from "react"
+import {
+  useState,
+  type Dispatch,
+  type FormEvent,
+  type ReactNode,
+  type SetStateAction,
+} from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Link, useNavigate } from "@tanstack/react-router"
 import { PlusIcon } from "lucide-react"
@@ -44,6 +50,7 @@ import {
 import { Spinner } from "@/components/ui/spinner"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { SSHRunDialog } from "@/features/ssh-access"
+import { EMPTY_LOGIN, type SSHLogin } from "@/lib/ssh"
 import { dateTime } from "@/lib/format"
 
 type SSHInstalled = Schemas["SSHInstalled"]
@@ -106,6 +113,11 @@ function AddServerDialog({ me, onDone }: { me: Me; onDone: () => void }) {
   const [groupId, setGroupId] = useState<string | null>(null)
   const [name, setName] = useState("")
   const [method, setMethod] = useState<Method>("commands")
+  // Kept here, not in the SSH form: switching to "Run commands" and back
+  // unmounts that form, and must not undo a choice or clear the login.
+  // Both go when this dialog closes.
+  const [login, setLogin] = useState<SSHLogin>(EMPTY_LOGIN)
+  const [runsSetup, setRunsSetup] = useState(me.has_setup_script)
 
   const allowed = (groups.data ?? []).filter((group) =>
     can(me, PERMISSION, group.id)
@@ -162,6 +174,10 @@ function AddServerDialog({ me, onDone }: { me: Me; onDone: () => void }) {
         onNameChange={setName}
         methodTabs={methodTabs}
         hasSetupScript={me.has_setup_script}
+        runsSetup={runsSetup}
+        onRunsSetupChange={setRunsSetup}
+        login={login}
+        onLoginChange={setLogin}
         onDone={onDone}
       />
     )
@@ -407,6 +423,10 @@ function InstallOverSSH({
   onNameChange,
   methodTabs,
   hasSetupScript,
+  runsSetup: isSetupTicked,
+  onRunsSetupChange,
+  login,
+  onLoginChange,
   onDone,
 }: {
   groups: GroupChoice[]
@@ -416,12 +436,17 @@ function InstallOverSSH({
   onNameChange: (name: string) => void
   methodTabs: ReactNode
   hasSetupScript: boolean
+  runsSetup: boolean
+  onRunsSetupChange: (runsSetup: boolean) => void
+  login: SSHLogin
+  onLoginChange: Dispatch<SetStateAction<SSHLogin>>
   onDone: () => void
 }) {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
-  // On whenever there is a script: a new server is what it is written for.
-  const [runsSetup, setRunsSetup] = useState(hasSetupScript)
+  // Only while there is a script: one removed while this is open takes its
+  // checkbox away, and the run must not ask for it then.
+  const runsSetup = hasSetupScript && isSetupTicked
 
   const fieldsProblem =
     groupId === null
@@ -457,7 +482,9 @@ function InstallOverSSH({
               <Checkbox
                 id="run-setup-script"
                 checked={runsSetup}
-                onCheckedChange={(checked) => setRunsSetup(checked === true)}
+                onCheckedChange={(checked) =>
+                  onRunsSetupChange(checked === true)
+                }
               />
               <FieldContent>
                 <FieldLabel
@@ -490,6 +517,8 @@ function InstallOverSSH({
         run_setup_script: runsSetup,
       })}
       runLabel="Install agent"
+      login={login}
+      onLoginChange={onLoginChange}
       finished={(result) => {
         const installed = result as SSHInstalled
 

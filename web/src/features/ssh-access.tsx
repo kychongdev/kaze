@@ -1,4 +1,11 @@
-import { useRef, useState, type FormEvent, type ReactNode } from "react"
+import {
+  useRef,
+  useState,
+  type Dispatch,
+  type FormEvent,
+  type ReactNode,
+  type SetStateAction,
+} from "react"
 import { useMutation } from "@tanstack/react-query"
 import { CheckIcon, CircleIcon, XIcon } from "lucide-react"
 
@@ -86,6 +93,8 @@ export function SSHRunDialog({
   finished,
   onSucceeded,
   onClose,
+  login: keptLogin,
+  onLoginChange,
 }: {
   title: string
   description: ReactNode
@@ -107,8 +116,16 @@ export function SSHRunDialog({
   /** Runs once when the run ended well, such as to load the servers again. */
   onSucceeded?: () => void
   onClose: () => void
+  /**
+   * The login, when the caller keeps it, such as across tabs that unmount
+   * this dialog. Otherwise the dialog keeps its own.
+   */
+  login?: SSHLogin
+  onLoginChange?: Dispatch<SetStateAction<SSHLogin>>
 }) {
-  const [login, setLogin] = useState<SSHLogin>(EMPTY_LOGIN)
+  const [ownLogin, setOwnLogin] = useState<SSHLogin>(EMPTY_LOGIN)
+  const login = keptLogin ?? ownLogin
+  const setLogin = onLoginChange ?? setOwnLogin
   const [stage, setStage] = useState<Stage>({ name: "login" })
   const [hasTried, setHasTried] = useState(false)
   const run = useSSHRun()
@@ -451,10 +468,14 @@ function ScriptOutput({ output }: { output: string }) {
   const isAtEnd = useRef(true)
   const lines = outputLines(output)
 
-  // The last line is a new element each time a line is printed.
+  // The last line is a new element each time a line is printed. Only the
+  // output box scrolls: scrollIntoView would scroll the dialog too, and
+  // pull away someone reading the steps above.
   const keepAtEnd = (node: HTMLDivElement | null) => {
-    if (node && isAtEnd.current) {
-      node.scrollIntoView({ block: "nearest" })
+    const box = node?.parentElement
+
+    if (box && isAtEnd.current) {
+      box.scrollTop = box.scrollHeight
     }
   }
 
