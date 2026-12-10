@@ -839,7 +839,7 @@ function RunOutput({
                 {detail.data.output ||
                   (shown.ended_at
                     ? "docker compose printed nothing."
-                    : "Waiting for docker compose to print something.")}
+                    : "The output is shown when the run has ended.")}
               </pre>
             </div>
           </div>
