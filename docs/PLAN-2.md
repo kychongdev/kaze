@@ -1,6 +1,6 @@
 # Kaze: plan for the next features
 
-Status: proposed, 2026-12-08. Phases 10, 11, 12 and 13 are built (2026-12-10); the others are not. Each "Open questions" item has a recommendation; it becomes a decision when the phase starts.
+Status: proposed, 2026-12-08. Phases 10, 11, 12 and 13 are built (2026-12-10); the others are not. Phases 15 to 18 were added on 2026-12-10. Each "Open questions" item has a recommendation; it becomes a decision when the phase starts.
 
 This plan follows [PLAN.md](PLAN.md), whose phases 1 to 8 are built. Phase 9 (Swarm) stays in PLAN.md and is not scheduled; the phases below can come before or after it. The rules of PLAN.md hold here too: every operation declares its access and audit, schema changes go in a new migration and need a human review, secrets are never logged, and tests never touch the developer's own Docker.
 
@@ -11,8 +11,12 @@ This plan follows [PLAN.md](PLAN.md), whose phases 1 to 8 are built. Phase 9 (Sw
 3. [Phase 12: uptime checks](#phase-12-uptime-checks)
 4. [Phase 13: scheduled cleanup](#phase-13-scheduled-cleanup)
 5. [Phase 14: volume backups](#phase-14-volume-backups)
-6. [Ideas not scheduled](#ideas-not-scheduled)
-7. [Git deploy, and why it is not here](#git-deploy-and-why-it-is-not-here)
+6. [Phase 15: container alerts](#phase-15-container-alerts)
+7. [Phase 16: newer images](#phase-16-newer-images)
+8. [Phase 17: server updates](#phase-17-server-updates)
+9. [Phase 18: API tokens](#phase-18-api-tokens)
+10. [Ideas not scheduled](#ideas-not-scheduled)
+11. [Git deploy, and why it is not here](#git-deploy-and-why-it-is-not-here)
 
 ## Phase 10: deploy hooks
 
@@ -304,12 +308,217 @@ Two new stream types, `backup` and `restore`. Like `upgrade`, they need no new p
 
 Done when: a Compose project with a PostgreSQL volume is backed up every night to S3-compatible storage, the oldest backups are deleted as planned, and a backup is restored to a second server and the database works there.
 
+## Phase 15: container alerts
+
+Status: proposed, 2026-12-10.
+
+Today alerts watch the server (offline, CPU, memory, disk) and uptime checks. Nothing says "this container stopped by itself" or "this container uses too much". This phase adds both, and keeps quiet about what Kaze itself did.
+
+### Behaviour
+
+Three new alert rule kinds, using the channels of phase 8:
+
+- `container_down`: a container that was running ended by itself: a crash, or the kernel ended it for using too much memory. It recovers when the container runs again. The message says the exit code, and "out of memory" when that was the cause.
+- `container_restarting`: a container started again N times within M minutes (3 times in 10 minutes by default). This is the restart loop that a restart policy hides: the container is "running" most of the time and never works.
+- `container_unhealthy`: Docker's health check says unhealthy for a set time (2 minutes by default). Containers without a health check are not judged.
+
+A rule applies to one container, the containers of a Compose project, a server, a group or every server. A container is named by its name on its server, not by its ID: an edit or a deploy gives it a new ID and the rule must still hold.
+
+A container that a person stopped is not "down". Docker reports a stop or kill that was asked for before the container ends, and Kaze does not count those. So `docker stop` on the server does not alert; a crash does.
+
+### Usage
+
+Two more rule kinds, for what a container uses. Today a container's CPU and memory are shown live on its page and nowhere else.
+
+- `container_memory`: a container is above N percent of its memory limit for a set time (90 percent for 5 minutes by default). A container without a limit is measured against the server's memory. Memory the kernel can take back (file cache) is not counted, as `docker stats` does not count it.
+- `container_cpu`: a container is above N percent CPU for a set time (90 percent for 5 minutes by default). 100 percent is the container's CPU limit, or every core of the server when it has none.
+
+They have the same scopes as the rules above. An alert's message says the value and the limit ("412 MiB of 512 MiB").
+
+Kaze measures only the containers that a usage rule covers, every 30 seconds, through the `docker` stream (`GET /containers/{id}/stats`, one reading). A rule for "every server" therefore measures every running container; the rule form says how many that is. Only the newest reading of each container is held, in memory. Nothing is stored: a chart of what a container used last week stays out of scope (PLAN.md, section 19).
+
+A container that is not running is not judged; `container_down` is the rule for that. After a restart of Kaze, a condition counts from its first new reading.
+
+### What Kaze did itself
+
+Kaze holds back alerts for things it caused. Nobody should have to mute anything first.
+
+- Stop, Restart, Kill, "Edit and recreate" and Remove from the dashboard.
+- A Compose deploy, rollback, restart or down, from the dashboard or from a deploy hook, for the containers of that project, while the run lasts.
+- A backup that stops containers (phase 14), from the stop until they are started again. If they do not come back, the backup's own failure says so.
+- A reboot from the dashboard (phase 11): the server's `offline` rule and its container rules wait for the reboot's five minutes. A server that is still away after that alerts as usual.
+- An agent upgrade: the short time the agent is away does not count as offline. The offline rule's minute already covers this; it is listed so that it stays true.
+
+The hold ends with the action. A container that crashes one minute after a deploy does alert.
+
+### How Kaze learns of it
+
+Kaze keeps one `docker` stream open per online server and reads Docker's events (`GET /events`, filtered to containers) through it. When the agent connects, Kaze first reads the list of containers, so what happened while the agent was away is not missed; an event stream that breaks is opened again the same way.
+
+This needs no new agent and no new protocol version: the `docker` stream exists since protocol 1.
+
+### Dashboard
+
+- The alert rule form has the three kinds and a place to choose a container or a project.
+- An alert names the container and links to its page. The container's page shows its open alert.
+- The container list marks a container in a restart loop, also without a rule.
+
+### Permissions and audit
+
+No new permission: rules take `alert.manage`, and seeing alerts `alert.view`, as today. A rule about one container or project needs `container.view` or `compose.view` for its group to choose it.
+
+### Open questions
+
+- Whether a container with restart policy `no` that ends with exit code 0 counts as down. Recommendation: no. A job that finished is not a failure; only a non-zero exit code or an out-of-memory end counts.
+- Whether Swarm tasks are covered. Recommendation: with phase 9, as their own rule kind; a service replaces its own tasks.
+- Whether to store container usage and draw charts of it. Recommendation: not here. It is many rows (a sample per container, where a server has one), and the alert is what is missing most. If it comes, it keeps 1-minute samples for a few days only.
+- Whether 30 seconds is the right pace for usage. Recommendation: yes, to start. One reading takes Docker about a second per container, so readings of one server are taken a few at a time.
+- Whether a rule can match containers by label. Recommendation: later; name, project, server and group cover most needs.
+
+Done when: a container that is killed with `kill -9` from the server sends a notification within a minute, one in a restart loop sends one too, Stop from the dashboard and a Compose deploy send none, and a container held above 90 percent of its memory limit for 5 minutes sends one.
+
+## Phase 16: newer images
+
+Status: proposed, 2026-12-10.
+
+Kaze deploys images that are built elsewhere, but it cannot say that the `nginx:1.27` on a server is older than the `nginx:1.27` in the registry. This phase shows that. It never updates anything by itself.
+
+### Behaviour
+
+- Once a day, and on "Check now", Kaze compares for every running container the digest of its image with the digest the registry has for the same name and tag.
+- The question is put to the Docker daemon of that server (`GET /distribution/{name}/json`), with the group's registry logins as a pull uses them. So a registry only the server can reach works, and Kaze needs no registry client of its own. No new agent and no new protocol version.
+- An image is asked once per server and check, however many containers use it. Servers are done a few at a time, with a pause between questions, so a registry does not see a burst.
+- What cannot be compared is said so, not hidden: an image named by digest (it is pinned on purpose), an image built on the server (it has no registry), and a registry that did not answer, with its error in words.
+- The result is kept per server and image: the digest that runs, the digest the registry has, when it was checked.
+
+### Dashboard
+
+- A badge "newer image" on the container, in the container list and on its page, with when the registry's image was first seen.
+- A Compose project's page says how many of its images have a newer one, next to the Pull and Deploy buttons that exist.
+- One list of everything that is behind, across servers, in the Images area.
+
+### Alerts
+
+One new rule kind, `image_outdated`: a container runs an image that has a newer one in the registry for more than N days (0 by default, so at the next check). It recovers when the container runs the new image. A rule applies to a container, a project, a server, a group or every server, like the rules of phase 15.
+
+### Permissions and audit
+
+Seeing the result takes `image.view`. "Check now" takes `image.pull`, since it uses the registry logins. The daily check has no user and is not written to the audit log; "Check now" is, as `image.check_updates`.
+
+### Open questions
+
+- Whether a check counts against Docker Hub's pull limit. Recommendation: measure it first with a free account. If it counts, check Docker Hub images at most once a day and never on page load.
+- Whether to offer "Update" on a single container (pull, then recreate with the same settings). Recommendation: yes, as a second step; it is "Edit and recreate" with the same image name, and takes `container.edit` and `image.pull`.
+- Whether Kaze should update by itself on a schedule. Recommendation: no. A new image under an old tag can break an app; a person or a deploy hook decides.
+- Whether stopped containers are checked. Recommendation: no.
+
+Done when: an image is pushed again under the tag a running container uses, and within a day the container shows "newer image", the project page counts it, and a rule sends a notification.
+
+## Phase 17: server updates
+
+Status: proposed, 2026-12-10.
+
+Kaze can reboot a server (phase 11) and a setup script already says when a reboot is needed. This phase shows, for every server and all the time, whether it waits for a reboot and how many updates wait. It only shows; it installs nothing.
+
+### Behaviour
+
+- The agent reports, once an hour and when it connects:
+  - whether the server needs a reboot (`/var/run/reboot-required` on Debian and Ubuntu, `needs-restarting -r` on Fedora, RHEL and their kin), and since when;
+  - how many package updates wait, and how many of them are security updates, where the system can tell;
+  - when the package lists were last refreshed, so "0 updates" from lists that are a month old is not read as good news.
+- The agent only reads. It does not run `apt-get update` or anything else that changes the server. A server whose lists are never refreshed shows that fact.
+- A system the agent does not know (no `apt`, `dnf` or `yum`) reports "not known", and the dashboard says so.
+
+### Agent and protocol
+
+The report travels in the `metrics` stream as a new, rare kind of sample. That changes what a stream carries, so it needs a new `tunnel.ProtocolVersion`. An older agent keeps working and its server shows "the agent is too old to report updates", with the upgrade button of phase 8.
+
+### Dashboard
+
+- The server list has a mark for "reboot needed" and the count of security updates.
+- The server's page shows the three facts, and the Reboot button of phase 11 next to "reboot needed".
+
+### Alerts
+
+Two new rule kinds, with server, group or every server as scope:
+
+- `reboot_needed`: a server has waited for a reboot for more than N days (7 by default).
+- `updates_waiting`: security updates have waited for more than N days (7 by default).
+
+### Permissions
+
+Seeing takes `server.view`. No new permission.
+
+### Open questions
+
+- Whether Kaze should also install updates. Recommendation: not in this phase. It is a root command with long output that can break a server; if it comes, it is a button per server with the output streamed, like the setup script, and its own permission.
+- Whether to list the packages by name. Recommendation: the counts first; a list on the server's page can follow.
+- How often to report. Recommendation: hourly. Counting updates takes a second or two of CPU on a small server.
+
+Done when: a Debian server with waiting security updates shows their number, a kernel update makes it show "reboot needed", and after Reboot from the dashboard both are gone.
+
+## Phase 18: API tokens
+
+Status: proposed, 2026-12-10.
+
+Deploy hooks (phase 10) give CI one narrow door: deploy this project. A script that wants to list servers or restart a container has no way in, since a login needs a password and a TOTP code. This phase gives a person tokens for scripts.
+
+### Behaviour
+
+- A user makes tokens under their own account. A token has a name ("backup script"), an expiry (required, at most a year) and is shown once. Kaze stores only its SHA-256, like deploy hooks and agent credentials.
+- A token acts as its user: the same groups and permissions, checked at every call. It can be made narrower when it is made: "read only" allows only the operations that read.
+- It is sent as `Authorization: Bearer <token>`. It starts with a fixed prefix (`kaze_pat_`), so secret scanners can find one that leaked.
+- Making a token asks for the user's TOTP code again, since a token is a login that needs no code afterwards.
+- A token stops working when it expires, when it is revoked, when its user is disabled, and when all of the user's sessions are ended (`session_epoch`).
+- The list shows each token's name, when it was made, when it expires and when and from which address it was last used. Never the token.
+- A superadmin sees every user's tokens (names and dates only) and can revoke them.
+
+### What a token cannot do
+
+- Anything under `/auth`: change the password or TOTP, make or revoke tokens.
+- Open a host terminal or a shell in a container. These are for a person at a screen, and a leaked token must not be a root shell.
+- Manage users, roles and groups.
+
+Each operation in `api/openapi.yaml` says whether a token may call it (`x-kaze-token`), next to `x-kaze-access` and `x-kaze-audit`, and the spec is refused when one is missing. So a new operation is closed to tokens until someone decides.
+
+### Audit and limits
+
+- Every audit entry made with a token names the user and the token's name.
+- Making and revoking a token is audited (`token.create`, `token.revoke`).
+- A wrong token answers 401 and counts against the address's rate limit, the one logins and hooks share. Tokens are never logged.
+
+### API
+
+| Method and path | Purpose |
+|---|---|
+| `GET, POST /auth/tokens` | List one's own tokens; make one (answers the token, once) |
+| `DELETE /auth/tokens/{tokenId}` | Revoke one |
+| `GET /users/{id}/tokens`, `DELETE /users/{id}/tokens/{tokenId}` | For a superadmin: see and revoke a user's tokens |
+
+### Schema
+
+In a new migration. Needs a human review.
+
+- `api_tokens`: `id`, `user_id`, `name` (unique per user), `token_hash` (SHA-256, unique), `is_read_only`, `session_epoch` (the user's, when it was made), `expires_at`, `last_used_at`, `last_used_ip`, `revoked_at`, `created_at`.
+
+### Open questions
+
+- Whether a token can be limited to some groups or roles of its user. Recommendation: later. "Read only" or everything covers the first needs; for more, make a user for the script with the role it needs.
+- Whether there are accounts that are not people (service accounts). Recommendation: later, for the same reason.
+- Whether `last_used_at` is written at every call. Recommendation: at most once a minute per token, so a busy script does not write a row per call.
+
+Done when: a script lists the servers and restarts a container with a token, the audit log names the token, the same token is refused a terminal, and a revoked one is refused everything.
+
 ## Ideas not scheduled
 
 Suggested on 2026-12-08 and not chosen yet:
 
-- Container alerts: a container stopped, keeps restarting, or fails its health check.
+- ~~Container alerts: a container stopped, keeps restarting, or fails its health check.~~ Now phase 15 (2026-12-10).
 - Publishing the container image to GitHub's registry on each release tag, so updating Kaze is `docker compose pull`.
+
+Suggested on 2026-12-10 and not chosen yet:
+
+- Muting alerts by hand: "no alerts for this server or check for N hours", for work done outside Kaze. Phase 15 already keeps quiet about what Kaze itself did.
 
 ## Git deploy, and why it is not here
 
