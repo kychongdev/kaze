@@ -2344,6 +2344,69 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/uptime-checks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The checks of the groups the user holds `check.view` for, by name, with how they did lately. */
+        get: operations["listUptimeChecks"];
+        put?: never;
+        /**
+         * @description Needs `check.manage` for the check's group. Kaze calls the address
+         *     typed in, wherever it is, including the network Kaze runs in.
+         */
+        post: operations["createUptimeCheck"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/uptime-checks/{checkId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                checkId: components["parameters"]["CheckId"];
+            };
+            cookie?: never;
+        };
+        /** A check, its latest outages and its latest failed calls. */
+        get: operations["getUptimeCheck"];
+        /**
+         * Replace a check's settings. Its kind stays. What it found so far is forgotten, and an open outage ends.
+         * @description Moving a check to another group needs `check.manage` there too.
+         */
+        put: operations["updateUptimeCheck"];
+        post?: never;
+        delete: operations["deleteUptimeCheck"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/uptime-checks/{checkId}/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                checkId: components["parameters"]["CheckId"];
+            };
+            cookie?: never;
+        };
+        /** Every call of the last day, or the hours of the last 30 days, oldest first. */
+        get: operations["getUptimeHistory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -3349,10 +3412,11 @@ export interface components {
             addresses?: string[];
         };
         /**
-         * @description disk looks at the fullest mounted disk.
+         * @description disk looks at the fullest mounted disk. check_down and cert_expiring
+         *     watch uptime checks instead of servers.
          * @enum {string}
          */
-        AlertRuleKind: "offline" | "cpu" | "memory" | "disk";
+        AlertRuleKind: "offline" | "cpu" | "memory" | "disk" | "check_down" | "cert_expiring";
         AlertRule: {
             /** Format: uuid */
             id: string;
@@ -3360,19 +3424,26 @@ export interface components {
             kind: components["schemas"]["AlertRuleKind"];
             /**
              * Format: double
-             * @description Percent. Absent for offline rules.
+             * @description Percent, for cpu, memory and disk rules.
              */
             threshold_pct?: number;
+            /** @description For cert_expiring rules, how many days ahead the rule looks. */
+            threshold_days?: number;
             /** @description How long the condition must last before the rule fires. */
             duration_seconds: number;
             /**
              * Format: uuid
-             * @description The one server the rule covers.
+             * @description The one server a server rule covers.
              */
             server_id?: string;
             /**
              * Format: uuid
-             * @description The group whose servers the rule covers. Neither this nor server_id means every server.
+             * @description The one uptime check a check rule covers.
+             */
+            check_id?: string;
+            /**
+             * Format: uuid
+             * @description The group whose servers, or checks, the rule covers. None of server_id, check_id and group_id means every server, or every check.
              */
             group_id?: string;
             is_enabled: boolean;
@@ -3389,9 +3460,12 @@ export interface components {
             kind: components["schemas"]["AlertRuleKind"];
             /** Format: double */
             threshold_pct?: number;
+            threshold_days?: number;
             duration_seconds: number;
             /** Format: uuid */
             server_id?: string;
+            /** Format: uuid */
+            check_id?: string;
             /** Format: uuid */
             group_id?: string;
             is_enabled: boolean;
@@ -3412,7 +3486,15 @@ export interface components {
              * @description Absent once the server was deleted.
              */
             server_id?: string;
-            server_name: string;
+            /** @description Set for an alert about a server. */
+            server_name?: string;
+            /**
+             * Format: uuid
+             * @description Absent once the uptime check was deleted.
+             */
+            check_id?: string;
+            /** @description Set for an alert about an uptime check. */
+            check_name?: string;
             /** @description What was seen when it fired, such as "CPU at 97%, above 90% for 5 minutes". */
             message: string;
             /** Format: date-time */
@@ -3423,12 +3505,146 @@ export interface components {
              */
             resolved_at?: string;
             /**
-             * @description recovered, or rule_changed when its rule was changed, turned off or deleted, or the server left the rule.
+             * @description recovered, or rule_changed when its rule was changed, turned off or deleted, or the server or check left the rule.
              * @enum {string}
              */
             resolution?: "recovered" | "rule_changed";
             /** @description The last channel that could not be reached for this alert, and why. */
             delivery_error?: string;
+        };
+        /**
+         * @description http calls an address; tcp opens a connection to a host and port.
+         * @enum {string}
+         */
+        UptimeCheckKind: "http" | "tcp";
+        UptimeCheckRequest: {
+            /** Format: uuid */
+            group_id: string;
+            name: string;
+            kind: components["schemas"]["UptimeCheckKind"];
+            /** @description For http. */
+            url?: string;
+            /**
+             * @description For http. GET by default.
+             * @enum {string}
+             */
+            method?: "GET" | "HEAD";
+            /** @description For http. The lowest status code that counts as up, 200 by default. */
+            status_min?: number;
+            /** @description For http. The highest status code that counts as up, 399 by default. */
+            status_max?: number;
+            /** @description For http with GET. A text the answer must contain. */
+            must_contain?: string;
+            /** @description For tcp. */
+            host?: string;
+            /** @description For tcp. */
+            port?: number;
+            /** @description 10 by default. */
+            timeout_seconds?: number;
+            /** @description 60 by default. */
+            interval_seconds?: number;
+            /** @description How many failures in a row make the check down, 2 by default. */
+            failures_to_down?: number;
+            is_enabled: boolean;
+        };
+        UptimeCheck: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            group_id: string;
+            name: string;
+            kind: components["schemas"]["UptimeCheckKind"];
+            /** @description What the check calls, for people. The address, or host:port. */
+            target: string;
+            url?: string;
+            /** @enum {string} */
+            method?: "GET" | "HEAD";
+            status_min?: number;
+            status_max?: number;
+            must_contain?: string;
+            host?: string;
+            port?: number;
+            timeout_seconds: number;
+            interval_seconds: number;
+            failures_to_down: number;
+            is_enabled: boolean;
+            /**
+             * @description Absent until the check has run since it was made, changed or turned on.
+             * @enum {string}
+             */
+            state?: "up" | "down";
+            /** Format: date-time */
+            state_since?: string;
+            /** @description The last failure, in words. */
+            last_error?: string;
+            /**
+             * Format: date-time
+             * @description When the certificate of an https address runs out, as last seen.
+             */
+            cert_expires_at?: string;
+            /**
+             * Format: double
+             * @description Percent of the calls of the last day that succeeded. Absent without calls.
+             */
+            uptime_24h?: number;
+            /**
+             * Format: double
+             * @description Percent of the calls of the last 30 days that succeeded, up to the last few minutes.
+             */
+            uptime_30d?: number;
+            /** @description The average time to answer over the last day. */
+            response_ms_24h?: number;
+            last_result?: components["schemas"]["UptimeResult"];
+            /** @description Whether the user may change and delete the check. */
+            can_manage: boolean;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        UptimeResult: {
+            /** Format: date-time */
+            at: string;
+            is_up: boolean;
+            /** @description Absent when nothing answered. */
+            response_ms?: number;
+            status_code?: number;
+            /** @description Why the call failed, in words. */
+            error?: string;
+        };
+        UptimeOutage: {
+            /** Format: date-time */
+            started_at: string;
+            /**
+             * Format: date-time
+             * @description Absent while the check is down.
+             */
+            ended_at?: string;
+            /** @description The failure that made the check down. */
+            error: string;
+        };
+        UptimeCheckDetail: {
+            check: components["schemas"]["UptimeCheck"];
+            /** @description The latest 50, newest first. */
+            outages: components["schemas"]["UptimeOutage"][];
+            /** @description The latest 20 failed calls, newest first. */
+            failures: components["schemas"]["UptimeResult"][];
+        };
+        UptimePoint: {
+            /**
+             * Format: date-time
+             * @description When the call was made, or the start of the hour.
+             */
+            at: string;
+            /**
+             * Format: double
+             * @description 100 or 0 for one call; the share of the hour's calls that succeeded.
+             */
+            uptime_pct: number;
+            /** @description The time to answer, or the average of the hour. Absent when nothing answered. */
+            response_ms?: number;
+            /** @description The slowest answer of the hour. Absent for one call. */
+            response_ms_max?: number;
         };
         Registry: {
             /** Format: uuid */
@@ -3613,6 +3829,7 @@ export interface components {
         Id: string;
         SetupToken: string;
         ChannelId: string;
+        CheckId: string;
         PlanId: string;
         RuleId: string;
         RegistryId: string;
@@ -6887,6 +7104,148 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CleanupRun"][];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listUptimeChecks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The checks. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UptimeCheck"][];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    createUptimeCheck: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UptimeCheckRequest"];
+            };
+        };
+        responses: {
+            /** @description Created. It runs within a few seconds. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UptimeCheck"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getUptimeCheck: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                checkId: components["parameters"]["CheckId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The check. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UptimeCheckDetail"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    updateUptimeCheck: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                checkId: components["parameters"]["CheckId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UptimeCheckRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UptimeCheck"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    deleteUptimeCheck: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                checkId: components["parameters"]["CheckId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted, with its history. Its past alerts stay. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getUptimeHistory: {
+        parameters: {
+            query?: {
+                period?: "day" | "month";
+            };
+            header?: never;
+            path: {
+                checkId: components["parameters"]["CheckId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The history. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UptimePoint"][];
                 };
             };
             default: components["responses"]["Problem"];

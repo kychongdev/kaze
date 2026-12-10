@@ -49,6 +49,7 @@ import (
 	"github.com/kychongdev/kaze/internal/testdb"
 	"github.com/kychongdev/kaze/internal/testdocker"
 	"github.com/kychongdev/kaze/internal/upgrade"
+	"github.com/kychongdev/kaze/internal/uptime"
 )
 
 // database is the PostgreSQL container shared by the tests of this package.
@@ -317,6 +318,7 @@ func newHarness(t *testing.T, options ...harnessOption) *harness {
 			Compose:  projects,
 			Alerts:   watcher,
 			Cleanup:  cleaner,
+			Uptime:   uptime.New(pool, logger, uptime.WithClock(clock.Now)),
 			Upgrades: upgrades,
 			SSH:      installer,
 			Reboots:  reboot.New(agents, logger),

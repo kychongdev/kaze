@@ -45,6 +45,7 @@ import (
 	"github.com/kychongdev/kaze/internal/sshinstall"
 	"github.com/kychongdev/kaze/internal/terminal"
 	"github.com/kychongdev/kaze/internal/upgrade"
+	"github.com/kychongdev/kaze/internal/uptime"
 )
 
 // BasePath is where the API in api/openapi.yaml is served.
@@ -128,6 +129,8 @@ type Deps struct {
 	Alerts *alerts.Service
 	// Cleanup keeps the cleanup plans and runs them.
 	Cleanup *cleanup.Service
+	// Uptime keeps the uptime checks and what they found.
+	Uptime *uptime.Service
 	// Upgrades hands agents their binary and upgrades them.
 	Upgrades *upgrade.Service
 	// SSH installs and repairs agents over SSH.
@@ -184,6 +187,7 @@ type Server struct {
 	compose  *compose.Service
 	alerts   *alerts.Service
 	cleanup  *cleanup.Service
+	uptime   *uptime.Service
 	upgrades *upgrade.Service
 	ssh      *sshinstall.Service
 	reboots  *reboot.Service
@@ -247,6 +251,7 @@ func New(ctx context.Context, cfg Config, deps Deps, opts ...Option) (*Server, e
 		compose:        deps.Compose,
 		alerts:         deps.Alerts,
 		cleanup:        deps.Cleanup,
+		uptime:         deps.Uptime,
 		upgrades:       deps.Upgrades,
 		ssh:            deps.SSH,
 		reboots:        deps.Reboots,

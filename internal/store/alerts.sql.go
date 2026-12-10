@@ -86,9 +86,9 @@ func (q *Queries) CreateAlertChannel(ctx context.Context, arg CreateAlertChannel
 }
 
 const createAlertRule = `-- name: CreateAlertRule :one
-INSERT INTO alert_rules (id, name, kind, threshold_pct, duration_seconds, server_id, group_id, is_enabled, created_by)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-RETURNING id, name, kind, threshold_pct, duration_seconds, server_id, group_id, is_enabled, created_by, created_at, updated_at
+INSERT INTO alert_rules (id, name, kind, threshold_pct, threshold_days, duration_seconds, server_id, check_id, group_id, is_enabled, created_by)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+RETURNING id, name, kind, threshold_pct, duration_seconds, server_id, group_id, is_enabled, created_by, created_at, updated_at, check_id, threshold_days
 `
 
 type CreateAlertRuleParams struct {
@@ -96,8 +96,10 @@ type CreateAlertRuleParams struct {
 	Name            string
 	Kind            string
 	ThresholdPct    *float32
+	ThresholdDays   *int32
 	DurationSeconds int32
 	ServerID        *uuid.UUID
+	CheckID         *uuid.UUID
 	GroupID         *uuid.UUID
 	IsEnabled       bool
 	CreatedBy       *uuid.UUID
@@ -109,8 +111,10 @@ func (q *Queries) CreateAlertRule(ctx context.Context, arg CreateAlertRuleParams
 		arg.Name,
 		arg.Kind,
 		arg.ThresholdPct,
+		arg.ThresholdDays,
 		arg.DurationSeconds,
 		arg.ServerID,
+		arg.CheckID,
 		arg.GroupID,
 		arg.IsEnabled,
 		arg.CreatedBy,
@@ -128,6 +132,8 @@ func (q *Queries) CreateAlertRule(ctx context.Context, arg CreateAlertRuleParams
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.CheckID,
+		&i.ThresholdDays,
 	)
 	return i, err
 }
@@ -189,7 +195,7 @@ func (q *Queries) GetAlertChannel(ctx context.Context, id uuid.UUID) (AlertChann
 }
 
 const getAlertEvent = `-- name: GetAlertEvent :one
-SELECT id, rule_id, rule_name, kind, server_id, server_name, group_id, message, started_at, resolved_at, resolution, delivery_error, firing_notified_at, recovery_notified_at FROM alert_events WHERE id = $1
+SELECT id, rule_id, rule_name, kind, server_id, server_name, group_id, message, started_at, resolved_at, resolution, delivery_error, firing_notified_at, recovery_notified_at, check_id, check_name FROM alert_events WHERE id = $1
 `
 
 func (q *Queries) GetAlertEvent(ctx context.Context, id uuid.UUID) (AlertEvent, error) {
@@ -210,12 +216,14 @@ func (q *Queries) GetAlertEvent(ctx context.Context, id uuid.UUID) (AlertEvent, 
 		&i.DeliveryError,
 		&i.FiringNotifiedAt,
 		&i.RecoveryNotifiedAt,
+		&i.CheckID,
+		&i.CheckName,
 	)
 	return i, err
 }
 
 const getAlertRule = `-- name: GetAlertRule :one
-SELECT id, name, kind, threshold_pct, duration_seconds, server_id, group_id, is_enabled, created_by, created_at, updated_at FROM alert_rules WHERE id = $1
+SELECT id, name, kind, threshold_pct, duration_seconds, server_id, group_id, is_enabled, created_by, created_at, updated_at, check_id, threshold_days FROM alert_rules WHERE id = $1
 `
 
 func (q *Queries) GetAlertRule(ctx context.Context, id uuid.UUID) (AlertRule, error) {
@@ -233,6 +241,8 @@ func (q *Queries) GetAlertRule(ctx context.Context, id uuid.UUID) (AlertRule, er
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.CheckID,
+		&i.ThresholdDays,
 	)
 	return i, err
 }
@@ -304,7 +314,7 @@ func (q *Queries) ListAlertChannelsByIDs(ctx context.Context, ids []uuid.UUID) (
 }
 
 const listAlertEvents = `-- name: ListAlertEvents :many
-SELECT id, rule_id, rule_name, kind, server_id, server_name, group_id, message, started_at, resolved_at, resolution, delivery_error, firing_notified_at, recovery_notified_at FROM alert_events
+SELECT id, rule_id, rule_name, kind, server_id, server_name, group_id, message, started_at, resolved_at, resolution, delivery_error, firing_notified_at, recovery_notified_at, check_id, check_name FROM alert_events
 WHERE ($1::boolean OR group_id = ANY ($2::uuid[]))
   AND (NOT $3::boolean OR resolved_at IS NULL)
   AND ($4::timestamptz IS NULL
@@ -355,6 +365,8 @@ func (q *Queries) ListAlertEvents(ctx context.Context, arg ListAlertEventsParams
 			&i.DeliveryError,
 			&i.FiringNotifiedAt,
 			&i.RecoveryNotifiedAt,
+			&i.CheckID,
+			&i.CheckName,
 		); err != nil {
 			return nil, err
 		}
@@ -391,7 +403,7 @@ func (q *Queries) ListAlertRuleChannels(ctx context.Context) ([]AlertRuleChannel
 }
 
 const listAlertRules = `-- name: ListAlertRules :many
-SELECT id, name, kind, threshold_pct, duration_seconds, server_id, group_id, is_enabled, created_by, created_at, updated_at FROM alert_rules ORDER BY name, id
+SELECT id, name, kind, threshold_pct, duration_seconds, server_id, group_id, is_enabled, created_by, created_at, updated_at, check_id, threshold_days FROM alert_rules ORDER BY name, id
 `
 
 func (q *Queries) ListAlertRules(ctx context.Context) ([]AlertRule, error) {
@@ -415,6 +427,8 @@ func (q *Queries) ListAlertRules(ctx context.Context) ([]AlertRule, error) {
 			&i.CreatedBy,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.CheckID,
+			&i.ThresholdDays,
 		); err != nil {
 			return nil, err
 		}
@@ -451,7 +465,7 @@ func (q *Queries) ListChannelsOfRule(ctx context.Context, ruleID uuid.UUID) ([]u
 }
 
 const listOpenAlertEvents = `-- name: ListOpenAlertEvents :many
-SELECT id, rule_id, rule_name, kind, server_id, server_name, group_id, message, started_at, resolved_at, resolution, delivery_error, firing_notified_at, recovery_notified_at FROM alert_events WHERE resolved_at IS NULL
+SELECT id, rule_id, rule_name, kind, server_id, server_name, group_id, message, started_at, resolved_at, resolution, delivery_error, firing_notified_at, recovery_notified_at, check_id, check_name FROM alert_events WHERE resolved_at IS NULL
 `
 
 func (q *Queries) ListOpenAlertEvents(ctx context.Context) ([]AlertEvent, error) {
@@ -478,6 +492,8 @@ func (q *Queries) ListOpenAlertEvents(ctx context.Context) ([]AlertEvent, error)
 			&i.DeliveryError,
 			&i.FiringNotifiedAt,
 			&i.RecoveryNotifiedAt,
+			&i.CheckID,
+			&i.CheckName,
 		); err != nil {
 			return nil, err
 		}
@@ -490,7 +506,7 @@ func (q *Queries) ListOpenAlertEvents(ctx context.Context) ([]AlertEvent, error)
 }
 
 const listUnnotifiedAlertEvents = `-- name: ListUnnotifiedAlertEvents :many
-SELECT id, rule_id, rule_name, kind, server_id, server_name, group_id, message, started_at, resolved_at, resolution, delivery_error, firing_notified_at, recovery_notified_at FROM alert_events
+SELECT id, rule_id, rule_name, kind, server_id, server_name, group_id, message, started_at, resolved_at, resolution, delivery_error, firing_notified_at, recovery_notified_at, check_id, check_name FROM alert_events
 WHERE (firing_notified_at IS NULL AND resolved_at IS NULL)
    OR (resolution = 'recovered' AND recovery_notified_at IS NULL)
 ORDER BY started_at, id
@@ -523,6 +539,8 @@ func (q *Queries) ListUnnotifiedAlertEvents(ctx context.Context) ([]AlertEvent, 
 			&i.DeliveryError,
 			&i.FiringNotifiedAt,
 			&i.RecoveryNotifiedAt,
+			&i.CheckID,
+			&i.CheckName,
 		); err != nil {
 			return nil, err
 		}
@@ -535,7 +553,7 @@ func (q *Queries) ListUnnotifiedAlertEvents(ctx context.Context) ([]AlertEvent, 
 }
 
 const lockAlertRule = `-- name: LockAlertRule :one
-SELECT id, name, kind, threshold_pct, duration_seconds, server_id, group_id, is_enabled, created_by, created_at, updated_at FROM alert_rules WHERE id = $1 FOR UPDATE
+SELECT id, name, kind, threshold_pct, duration_seconds, server_id, group_id, is_enabled, created_by, created_at, updated_at, check_id, threshold_days FROM alert_rules WHERE id = $1 FOR UPDATE
 `
 
 func (q *Queries) LockAlertRule(ctx context.Context, id uuid.UUID) (AlertRule, error) {
@@ -553,6 +571,8 @@ func (q *Queries) LockAlertRule(ctx context.Context, id uuid.UUID) (AlertRule, e
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.CheckID,
+		&i.ThresholdDays,
 	)
 	return i, err
 }
@@ -561,7 +581,7 @@ const openAlertEvent = `-- name: OpenAlertEvent :one
 INSERT INTO alert_events (id, rule_id, rule_name, kind, server_id, server_name, group_id, message, started_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 ON CONFLICT (rule_id, server_id) WHERE resolved_at IS NULL DO NOTHING
-RETURNING id, rule_id, rule_name, kind, server_id, server_name, group_id, message, started_at, resolved_at, resolution, delivery_error, firing_notified_at, recovery_notified_at
+RETURNING id, rule_id, rule_name, kind, server_id, server_name, group_id, message, started_at, resolved_at, resolution, delivery_error, firing_notified_at, recovery_notified_at, check_id, check_name
 `
 
 type OpenAlertEventParams struct {
@@ -570,7 +590,7 @@ type OpenAlertEventParams struct {
 	RuleName   string
 	Kind       string
 	ServerID   *uuid.UUID
-	ServerName string
+	ServerName *string
 	GroupID    *uuid.UUID
 	Message    string
 	StartedAt  time.Time
@@ -604,6 +624,61 @@ func (q *Queries) OpenAlertEvent(ctx context.Context, arg OpenAlertEventParams) 
 		&i.DeliveryError,
 		&i.FiringNotifiedAt,
 		&i.RecoveryNotifiedAt,
+		&i.CheckID,
+		&i.CheckName,
+	)
+	return i, err
+}
+
+const openCheckAlertEvent = `-- name: OpenCheckAlertEvent :one
+INSERT INTO alert_events (id, rule_id, rule_name, kind, check_id, check_name, group_id, message, started_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+ON CONFLICT (rule_id, check_id) WHERE resolved_at IS NULL AND check_id IS NOT NULL DO NOTHING
+RETURNING id, rule_id, rule_name, kind, server_id, server_name, group_id, message, started_at, resolved_at, resolution, delivery_error, firing_notified_at, recovery_notified_at, check_id, check_name
+`
+
+type OpenCheckAlertEventParams struct {
+	ID        uuid.UUID
+	RuleID    *uuid.UUID
+	RuleName  string
+	Kind      string
+	CheckID   *uuid.UUID
+	CheckName *string
+	GroupID   *uuid.UUID
+	Message   string
+	StartedAt time.Time
+}
+
+func (q *Queries) OpenCheckAlertEvent(ctx context.Context, arg OpenCheckAlertEventParams) (AlertEvent, error) {
+	row := q.db.QueryRow(ctx, openCheckAlertEvent,
+		arg.ID,
+		arg.RuleID,
+		arg.RuleName,
+		arg.Kind,
+		arg.CheckID,
+		arg.CheckName,
+		arg.GroupID,
+		arg.Message,
+		arg.StartedAt,
+	)
+	var i AlertEvent
+	err := row.Scan(
+		&i.ID,
+		&i.RuleID,
+		&i.RuleName,
+		&i.Kind,
+		&i.ServerID,
+		&i.ServerName,
+		&i.GroupID,
+		&i.Message,
+		&i.StartedAt,
+		&i.ResolvedAt,
+		&i.Resolution,
+		&i.DeliveryError,
+		&i.FiringNotifiedAt,
+		&i.RecoveryNotifiedAt,
+		&i.CheckID,
+		&i.CheckName,
 	)
 	return i, err
 }
@@ -613,7 +688,7 @@ UPDATE alert_events
 SET resolved_at = $1,
     resolution  = $2
 WHERE id = $3 AND resolved_at IS NULL
-RETURNING id, rule_id, rule_name, kind, server_id, server_name, group_id, message, started_at, resolved_at, resolution, delivery_error, firing_notified_at, recovery_notified_at
+RETURNING id, rule_id, rule_name, kind, server_id, server_name, group_id, message, started_at, resolved_at, resolution, delivery_error, firing_notified_at, recovery_notified_at, check_id, check_name
 `
 
 type ResolveAlertEventParams struct {
@@ -640,6 +715,8 @@ func (q *Queries) ResolveAlertEvent(ctx context.Context, arg ResolveAlertEventPa
 		&i.DeliveryError,
 		&i.FiringNotifiedAt,
 		&i.RecoveryNotifiedAt,
+		&i.CheckID,
+		&i.CheckName,
 	)
 	return i, err
 }
@@ -735,20 +812,24 @@ const updateAlertRule = `-- name: UpdateAlertRule :one
 UPDATE alert_rules
 SET name             = $1,
     threshold_pct    = $2,
-    duration_seconds = $3,
-    server_id        = $4,
-    group_id         = $5,
-    is_enabled       = $6,
+    threshold_days   = $3,
+    duration_seconds = $4,
+    server_id        = $5,
+    check_id         = $6,
+    group_id         = $7,
+    is_enabled       = $8,
     updated_at       = now()
-WHERE id = $7
-RETURNING id, name, kind, threshold_pct, duration_seconds, server_id, group_id, is_enabled, created_by, created_at, updated_at
+WHERE id = $9
+RETURNING id, name, kind, threshold_pct, duration_seconds, server_id, group_id, is_enabled, created_by, created_at, updated_at, check_id, threshold_days
 `
 
 type UpdateAlertRuleParams struct {
 	Name            string
 	ThresholdPct    *float32
+	ThresholdDays   *int32
 	DurationSeconds int32
 	ServerID        *uuid.UUID
+	CheckID         *uuid.UUID
 	GroupID         *uuid.UUID
 	IsEnabled       bool
 	ID              uuid.UUID
@@ -758,8 +839,10 @@ func (q *Queries) UpdateAlertRule(ctx context.Context, arg UpdateAlertRuleParams
 	row := q.db.QueryRow(ctx, updateAlertRule,
 		arg.Name,
 		arg.ThresholdPct,
+		arg.ThresholdDays,
 		arg.DurationSeconds,
 		arg.ServerID,
+		arg.CheckID,
 		arg.GroupID,
 		arg.IsEnabled,
 		arg.ID,
@@ -777,6 +860,8 @@ func (q *Queries) UpdateAlertRule(ctx context.Context, arg UpdateAlertRuleParams
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.CheckID,
+		&i.ThresholdDays,
 	)
 	return i, err
 }

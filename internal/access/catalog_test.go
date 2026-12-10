@@ -15,7 +15,7 @@ func TestCatalog(t *testing.T) {
 	namePattern := regexp.MustCompile(`^[a-z]+\.[a-z_]+$`)
 	seen := map[Permission]bool{}
 
-	require.Len(t, catalog, 52, "the plan lists 52 permissions; update docs/PLAN.md when this changes")
+	require.Len(t, catalog, 54, "the plan lists 54 permissions; update docs/PLAN.md when this changes")
 
 	for _, info := range catalog {
 		assert.Regexp(t, namePattern, string(info.Name))

@@ -267,6 +267,8 @@ One function, `can(user, permission, server)`, is the only place this is decided
 | | `compose.remove` | Delete a project, and remove its volumes when taking it down |
 | Alerts | `alert.view` | See rules and past alerts |
 | | `alert.manage` | Create and change rules and delivery channels |
+| Uptime | `check.view` | See uptime checks, their history and outages (PLAN-2 phase 12) |
+| | `check.manage` | Create, change and delete uptime checks; Kaze calls the address typed in |
 | Audit | `audit.view` | Read audit entries for the group's servers |
 | Swarm | `swarm.view` | See clusters and nodes |
 | | `swarm.manage_nodes` | Promote, demote, drain, label and remove nodes |

@@ -22,6 +22,8 @@ import { safePath } from "@/lib/safe-path"
 import { usePageTitle } from "@/lib/use-page-title"
 import { ALERT_TABS, AlertsPage, type AlertTab } from "@/pages/alerts"
 import { CleanupPage } from "@/pages/cleanup"
+import { UptimePage } from "@/pages/uptime"
+import { UptimeCheckPage } from "@/pages/uptime-check"
 import { AuditPage } from "@/pages/audit"
 import {
   CONTAINER_TABS,
@@ -336,6 +338,22 @@ const alertsRoute = createRoute({
   },
 })
 
+const uptimeRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/uptime",
+  component: UptimePage,
+})
+
+const uptimeCheckRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/uptime/$checkId",
+  component: function UptimeCheckRoute() {
+    const { checkId } = uptimeCheckRoute.useParams()
+
+    return <UptimeCheckPage key={checkId} checkId={checkId} />
+  },
+})
+
 const cleanupRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/cleanup",
@@ -462,6 +480,8 @@ const routeTree = rootRoute.addChildren([
     imagesRoute,
     previewsRoute,
     alertsRoute,
+    uptimeRoute,
+    uptimeCheckRoute,
     cleanupRoute,
     auditRoute,
     groupsRoute,

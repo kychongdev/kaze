@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -58,12 +59,16 @@ type Notification struct {
 	Kind       string
 	ServerID   uuid.UUID
 	ServerName string
+	// CheckID and CheckName are set instead of the server for an alert
+	// about an uptime check.
+	CheckID   uuid.UUID
+	CheckName string
 	// Message says what was seen, such as "CPU at 97%".
 	Message    string
 	StartedAt  time.Time
 	ResolvedAt *time.Time
-	// URL is the server's page in the dashboard, or the project's page
-	// for a failed deploy.
+	// URL is the server's or the check's page in the dashboard, or the
+	// project's page for a failed deploy.
 	URL string
 	// Project and Hook name the Compose project and its deploy hook, for
 	// a failed deploy.
@@ -73,13 +78,22 @@ type Notification struct {
 	Plan string
 }
 
+// about names what the notification is about: the check, or the server.
+func (n Notification) about() string {
+	if n.CheckName != "" {
+		return n.CheckName
+	}
+
+	return n.ServerName
+}
+
 // Subject is a one-line summary, for the subject of an email.
 func (n Notification) Subject() string {
 	switch n.State {
 	case StateFiring:
-		return fmt.Sprintf("[Kaze] %s: %s", n.ServerName, n.RuleName)
+		return fmt.Sprintf("[Kaze] %s: %s", n.about(), n.RuleName)
 	case StateResolved:
-		return fmt.Sprintf("[Kaze] Recovered: %s: %s", n.ServerName, n.RuleName)
+		return fmt.Sprintf("[Kaze] Recovered: %s: %s", n.about(), n.RuleName)
 	case StateDeployFailed:
 		return fmt.Sprintf("[Kaze] %s: deploy of %s failed", n.ServerName, n.Project)
 	case StateCleanupFailed:
@@ -95,9 +109,9 @@ func (n Notification) Text() string {
 
 	switch n.State {
 	case StateFiring:
-		fmt.Fprintf(&text, "Alert on %s: %s.\nRule: %s.", n.ServerName, n.Message, n.RuleName)
+		fmt.Fprintf(&text, "Alert on %s: %s.\nRule: %s.", n.about(), n.Message, n.RuleName)
 	case StateResolved:
-		fmt.Fprintf(&text, "Recovered on %s: %s.\nRule: %s.", n.ServerName, n.Message, n.RuleName)
+		fmt.Fprintf(&text, "Recovered on %s: %s.\nRule: %s.", n.about(), n.Message, n.RuleName)
 	case StateDeployFailed:
 		fmt.Fprintf(&text, "The deploy of %s on %s failed: %s\nHook: %s.", n.Project, n.ServerName, n.Message, n.Hook)
 	case StateCleanupFailed:
@@ -122,11 +136,50 @@ type delivery struct {
 }
 
 type watchKey struct {
-	ruleID   uuid.UUID
-	serverID uuid.UUID
+	ruleID uuid.UUID
+	// subjectID is the server's or the uptime check's.
+	subjectID uuid.UUID
 }
 
-// watch is what the checks know about one rule and one server.
+// subject is what a rule watches: a server, or an uptime check.
+type subject struct {
+	id      uuid.UUID
+	name    string
+	groupID uuid.UUID
+	// check is set for an uptime check.
+	check *store.ListUptimeChecksForAlertsRow
+}
+
+func serverSubject(server fleet.Server) subject {
+	return subject{id: server.ID, name: server.Name, groupID: server.GroupID}
+}
+
+func checkSubject(check store.ListUptimeChecksForAlertsRow) subject {
+	return subject{id: check.ID, name: check.Name, groupID: check.GroupID, check: &check}
+}
+
+// path is the subject's page in the dashboard.
+func (s subject) path() string {
+	if s.check != nil {
+		return "/uptime/" + s.id.String()
+	}
+
+	return "/servers/" + s.id.String()
+}
+
+// note is a notification about the subject, with what it is about filled
+// in.
+func (s subject) note(note Notification) Notification {
+	if s.check != nil {
+		note.CheckID, note.CheckName = s.id, s.name
+	} else {
+		note.ServerID, note.ServerName = s.id, s.name
+	}
+
+	return note
+}
+
+// watch is what the checks know about one rule and one subject.
 type watch struct {
 	// since is when the condition was first seen in a row; zero while it
 	// does not hold.
@@ -221,13 +274,18 @@ func (s *Service) loadOpen(ctx context.Context) error {
 	}
 
 	for _, row := range rows {
-		if row.RuleID == nil || row.ServerID == nil {
+		subjectID := row.ServerID
+		if row.CheckID != nil {
+			subjectID = row.CheckID
+		}
+
+		if row.RuleID == nil || subjectID == nil {
 			s.resolveQuietly(ctx, row.ID)
 
 			continue
 		}
 
-		s.watches[watchKey{ruleID: *row.RuleID, serverID: *row.ServerID}] = &watch{
+		s.watches[watchKey{ruleID: *row.RuleID, subjectID: *subjectID}] = &watch{
 			since:     row.StartedAt,
 			eventID:   row.ID,
 			startedAt: row.StartedAt,
@@ -260,7 +318,8 @@ func (s *Service) queueUnnotified(ctx context.Context) error {
 		note := Notification{
 			RuleName:   row.RuleName,
 			Kind:       row.Kind,
-			ServerName: row.ServerName,
+			ServerName: valueOf(row.ServerName),
+			CheckName:  valueOf(row.CheckName),
 			StartedAt:  row.StartedAt,
 		}
 
@@ -271,6 +330,11 @@ func (s *Service) queueUnnotified(ctx context.Context) error {
 		if row.ServerID != nil {
 			note.ServerID = *row.ServerID
 			note.URL = s.link("/servers/" + row.ServerID.String())
+		}
+
+		if row.CheckID != nil {
+			note.CheckID = *row.CheckID
+			note.URL = s.link("/uptime/" + row.CheckID.String())
 		}
 
 		var notes []Notification
@@ -297,7 +361,8 @@ func (s *Service) queueUnnotified(ctx context.Context) error {
 	return nil
 }
 
-// check runs every enabled rule against the servers it covers.
+// check runs every enabled rule against the servers or uptime checks it
+// covers.
 func (s *Service) check(ctx context.Context, now time.Time) error {
 	rules, err := s.queries.ListAlertRules(ctx)
 	if err != nil {
@@ -314,9 +379,9 @@ func (s *Service) check(ctx context.Context, now time.Time) error {
 		channelsOf[link.RuleID] = append(channelsOf[link.RuleID], link.ChannelID)
 	}
 
-	servers, err := s.servers.ListServers(ctx, access.Scope{All: true})
+	servers, checks, err := s.subjects(ctx, rules)
 	if err != nil {
-		return fmt.Errorf("listing servers: %w", err)
+		return err
 	}
 
 	covered := map[watchKey]bool{}
@@ -328,20 +393,25 @@ func (s *Service) check(ctx context.Context, now time.Time) error {
 
 		rule := toRule(row, channelsOf[row.ID])
 
-		for _, server := range servers {
-			if !covers(rule, server) {
+		candidates := servers
+		if isCheckKind(rule.Kind) {
+			candidates = checks
+		}
+
+		for _, candidate := range candidates {
+			if !covers(rule, candidate) {
 				continue
 			}
 
-			key := watchKey{ruleID: rule.ID, serverID: server.ID}
+			key := watchKey{ruleID: rule.ID, subjectID: candidate.id}
 			covered[key] = true
 
-			s.step(ctx, now, key, rule, server)
+			s.step(ctx, now, key, rule, candidate)
 		}
 	}
 
-	// A rule that was turned off or deleted, or a server that left a
-	// rule's scope, ends its events without a notification.
+	// A rule that was turned off or deleted, or a server or check that left
+	// a rule's scope, ends its events without a notification.
 	for key, current := range s.watches {
 		if covered[key] {
 			continue
@@ -357,25 +427,53 @@ func (s *Service) check(ctx context.Context, now time.Time) error {
 	return nil
 }
 
-// covers reports whether a rule watches a server. A server whose agent
-// never connected is left out: it is not set up yet.
-func covers(rule Rule, server fleet.Server) bool {
-	if server.LastSeenAt == nil {
-		return false
+// subjects lists what the rules may watch: the servers whose agent has
+// connected once (one that never did is not set up yet), and the uptime
+// checks that run. Checks are read only when a rule needs them.
+func (s *Service) subjects(ctx context.Context, rules []store.AlertRule) (servers, checks []subject, err error) {
+	all, err := s.servers.ListServers(ctx, access.Scope{All: true})
+	if err != nil {
+		return nil, nil, fmt.Errorf("listing servers: %w", err)
 	}
 
+	for _, server := range all {
+		if server.LastSeenAt != nil {
+			servers = append(servers, serverSubject(server))
+		}
+	}
+
+	if !slices.ContainsFunc(rules, func(rule store.AlertRule) bool { return rule.IsEnabled && isCheckKind(rule.Kind) }) {
+		return servers, nil, nil
+	}
+
+	rows, err := s.queries.ListUptimeChecksForAlerts(ctx)
+	if err != nil {
+		return nil, nil, fmt.Errorf("listing uptime checks: %w", err)
+	}
+
+	for _, row := range rows {
+		checks = append(checks, checkSubject(row))
+	}
+
+	return servers, checks, nil
+}
+
+// covers reports whether a rule watches a subject of its kind.
+func covers(rule Rule, candidate subject) bool {
 	switch {
 	case rule.ServerID != nil:
-		return *rule.ServerID == server.ID
+		return *rule.ServerID == candidate.id
+	case rule.CheckID != nil:
+		return *rule.CheckID == candidate.id
 	case rule.GroupID != nil:
-		return *rule.GroupID == server.GroupID
+		return *rule.GroupID == candidate.groupID
 	default:
 		return true
 	}
 }
 
-// step moves one rule and server on by one check.
-func (s *Service) step(ctx context.Context, now time.Time, key watchKey, rule Rule, server fleet.Server) {
+// step moves one rule and subject on by one check.
+func (s *Service) step(ctx context.Context, now time.Time, key watchKey, rule Rule, candidate subject) {
 	current := s.watches[key]
 
 	if current != nil && !current.ruleUpdatedAt.IsZero() && !current.ruleUpdatedAt.Equal(rule.UpdatedAt) {
@@ -395,7 +493,7 @@ func (s *Service) step(ctx context.Context, now time.Time, key watchKey, rule Ru
 
 	current.ruleUpdatedAt = rule.UpdatedAt
 
-	found := s.read(rule, server)
+	found := s.read(rule, candidate, now)
 	if !found.isKnown {
 		return
 	}
@@ -406,7 +504,7 @@ func (s *Service) step(ctx context.Context, now time.Time, key watchKey, rule Ru
 		current.since = time.Time{}
 
 		if isFiring {
-			s.recover(ctx, now, current, rule, server)
+			s.recover(ctx, now, current, rule, candidate)
 		}
 
 		return
@@ -423,12 +521,16 @@ func (s *Service) step(ctx context.Context, now time.Time, key watchKey, rule Ru
 		return
 	}
 
-	s.fire(ctx, now, current, rule, server, found.message)
+	s.fire(ctx, now, current, rule, candidate, found.message)
 }
 
-// read checks the condition of a rule on a server now.
-func (s *Service) read(rule Rule, server fleet.Server) reading {
-	status := s.status.Status(server.ID)
+// read checks the condition of a rule on a subject now.
+func (s *Service) read(rule Rule, candidate subject, now time.Time) reading {
+	if candidate.check != nil {
+		return readCheck(rule, *candidate.check, now)
+	}
+
+	status := s.status.Status(candidate.id)
 
 	if rule.Kind == RuleOffline {
 		return readOffline(status)
@@ -442,7 +544,7 @@ func (s *Service) read(rule Rule, server fleet.Server) reading {
 
 	// An old sample says nothing about now either: a server whose samples
 	// stopped while its agent stays connected is not judged by them.
-	sample, hasSample := s.samples.LatestWithin(server.ID, sampleMaxAge)
+	sample, hasSample := s.samples.LatestWithin(candidate.id, sampleMaxAge)
 	if !hasSample {
 		return reading{}
 	}
@@ -505,27 +607,17 @@ func measure(kind string, sample tunnel.MetricsSample) (what string, value float
 	}
 }
 
-func (s *Service) fire(ctx context.Context, now time.Time, current *watch, rule Rule, server fleet.Server, message string) {
+func (s *Service) fire(ctx context.Context, now time.Time, current *watch, rule Rule, candidate subject, message string) {
 	if rule.Duration > 0 {
 		message += " for " + spanWords(now.Sub(current.since))
 	}
 
-	row, err := s.queries.OpenAlertEvent(ctx, store.OpenAlertEventParams{
-		ID:         uuid.Must(uuid.NewV7()),
-		RuleID:     &rule.ID,
-		RuleName:   rule.Name,
-		Kind:       rule.Kind,
-		ServerID:   &server.ID,
-		ServerName: server.Name,
-		GroupID:    &server.GroupID,
-		Message:    message,
-		StartedAt:  now,
-	})
+	row, err := s.openEvent(ctx, now, rule, candidate, message)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			// An event is open already that these checks did not know of.
 			// It stands for this one.
-			s.logger.WarnContext(ctx, "alert event already open", slog.String("rule_id", rule.ID.String()), slog.String("server_id", server.ID.String()))
+			s.logger.WarnContext(ctx, "alert event already open", slog.String("rule_id", rule.ID.String()), slog.String("subject_id", candidate.id.String()))
 
 			return
 		}
@@ -540,28 +632,55 @@ func (s *Service) fire(ctx context.Context, now time.Time, current *watch, rule 
 
 	s.logger.InfoContext(ctx, "alert fired",
 		slog.String("rule_id", rule.ID.String()),
-		slog.String("server_id", server.ID.String()),
+		slog.String("subject_id", candidate.id.String()),
 		slog.String("kind", rule.Kind),
 	)
 
 	s.queue(ctx, delivery{
 		eventID:    row.ID,
 		channelIDs: rule.ChannelIDs,
-		notes: []Notification{{
-			State:      StateFiring,
-			RuleID:     rule.ID,
-			RuleName:   rule.Name,
-			Kind:       rule.Kind,
-			ServerID:   server.ID,
-			ServerName: server.Name,
-			Message:    message,
-			StartedAt:  row.StartedAt,
-			URL:        s.link("/servers/" + server.ID.String()),
-		}},
+		notes: []Notification{candidate.note(Notification{
+			State:     StateFiring,
+			RuleID:    rule.ID,
+			RuleName:  rule.Name,
+			Kind:      rule.Kind,
+			Message:   message,
+			StartedAt: row.StartedAt,
+			URL:       s.link(candidate.path()),
+		})},
 	})
 }
 
-func (s *Service) recover(ctx context.Context, now time.Time, current *watch, rule Rule, server fleet.Server) {
+// openEvent records that a rule fired for a subject.
+func (s *Service) openEvent(ctx context.Context, now time.Time, rule Rule, candidate subject, message string) (store.AlertEvent, error) {
+	if candidate.check != nil {
+		return s.queries.OpenCheckAlertEvent(ctx, store.OpenCheckAlertEventParams{
+			ID:        uuid.Must(uuid.NewV7()),
+			RuleID:    &rule.ID,
+			RuleName:  rule.Name,
+			Kind:      rule.Kind,
+			CheckID:   &candidate.id,
+			CheckName: &candidate.name,
+			GroupID:   &candidate.groupID,
+			Message:   message,
+			StartedAt: now,
+		})
+	}
+
+	return s.queries.OpenAlertEvent(ctx, store.OpenAlertEventParams{
+		ID:         uuid.Must(uuid.NewV7()),
+		RuleID:     &rule.ID,
+		RuleName:   rule.Name,
+		Kind:       rule.Kind,
+		ServerID:   &candidate.id,
+		ServerName: &candidate.name,
+		GroupID:    &candidate.groupID,
+		Message:    message,
+		StartedAt:  now,
+	})
+}
+
+func (s *Service) recover(ctx context.Context, now time.Time, current *watch, rule Rule, candidate subject) {
 	eventID := current.eventID
 
 	row, err := s.queries.ResolveAlertEvent(ctx, store.ResolveAlertEventParams{
@@ -580,28 +699,26 @@ func (s *Service) recover(ctx context.Context, now time.Time, current *watch, ru
 		return
 	}
 
-	message := s.read(rule, server).message + " after " + spanWords(now.Sub(row.StartedAt))
+	message := s.read(rule, candidate, now).message + " after " + spanWords(now.Sub(row.StartedAt))
 
 	s.logger.InfoContext(ctx, "alert recovered",
 		slog.String("rule_id", rule.ID.String()),
-		slog.String("server_id", server.ID.String()),
+		slog.String("subject_id", candidate.id.String()),
 	)
 
 	s.queue(ctx, delivery{
 		eventID:    eventID,
 		channelIDs: rule.ChannelIDs,
-		notes: []Notification{{
+		notes: []Notification{candidate.note(Notification{
 			State:      StateResolved,
 			RuleID:     rule.ID,
 			RuleName:   rule.Name,
 			Kind:       rule.Kind,
-			ServerID:   server.ID,
-			ServerName: server.Name,
 			Message:    message,
 			StartedAt:  row.StartedAt,
 			ResolvedAt: row.ResolvedAt,
-			URL:        s.link("/servers/" + server.ID.String()),
-		}},
+			URL:        s.link(candidate.path()),
+		})},
 	})
 }
 

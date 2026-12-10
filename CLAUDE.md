@@ -17,7 +17,8 @@ Before any Go coding, review, debugging, troubleshooting, or setup task, load th
   (host terminals and the record of who had a shell), `internal/preview` (preview URLs and
   their reverse proxy), `internal/alerts` (alert rules, channels and the checks),
   `internal/mail` (sending email over SMTP), `internal/upgrade` (agent binaries and upgrades),
-  `internal/reboot` (rebooting servers through their agents), `internal/cleanup` (cleanup plans and their runs)
+  `internal/reboot` (rebooting servers through their agents), `internal/cleanup` (cleanup plans and their runs),
+  `internal/uptime` (uptime checks and what they found)
   — features, flat, one package each.
 - `internal/tunnel` (streams over one connection), `internal/hub` (connected agents, server side),
   `internal/agent` (the agent itself). A change to how a stream starts or what a stream type

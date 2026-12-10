@@ -22,6 +22,7 @@ import (
 	"github.com/kychongdev/kaze/internal/terminal"
 	"github.com/kychongdev/kaze/internal/tunnel"
 	"github.com/kychongdev/kaze/internal/upgrade"
+	"github.com/kychongdev/kaze/internal/uptime"
 )
 
 // problemError is an error a handler returns to produce a specific RFC 9457
@@ -91,7 +92,7 @@ var knownProblems = []struct {
 	{err: access.ErrUnknownRole, status: http.StatusBadRequest, detail: "One of the roles does not exist."},
 	{err: access.ErrUnknownGroup, status: http.StatusBadRequest, detail: "One of the groups does not exist."},
 	{err: access.ErrTooManyGrants, status: http.StatusBadRequest, detail: "Too many roles and permissions for one user."},
-	{err: access.ErrGroupInUse, status: http.StatusConflict, detail: "This group still has servers. Remove them first."},
+	{err: access.ErrGroupInUse, status: http.StatusConflict, detail: "This group still has servers or uptime checks. Remove or move them first."},
 	{err: fleet.ErrServerNotFound, status: http.StatusNotFound, detail: detailNoServer},
 	{err: fleet.ErrRegistryNotFound, status: http.StatusNotFound, detail: "No such registry login."},
 	{err: fleet.ErrNameTaken, status: http.StatusConflict, detail: "Another server already has this name."},
@@ -112,6 +113,7 @@ var knownProblems = []struct {
 	{err: alerts.ErrNameTaken, status: http.StatusConflict, detail: "Another channel already has this name."},
 	{err: alerts.ErrEmailOff, status: http.StatusConflict, detail: "Kaze has no mail server set up, so it cannot send email. Set KAZE_SMTP_HOST and KAZE_SMTP_FROM, then restart Kaze."},
 	{err: cleanup.ErrNotFound, status: http.StatusNotFound, detail: "No such cleanup plan or run."},
+	{err: uptime.ErrNotFound, status: http.StatusNotFound, detail: detailNoCheck},
 	{err: compose.ErrNotFound, status: http.StatusNotFound, detail: "No such Compose project or version on this server."},
 	{err: compose.ErrNotManaged, status: http.StatusConflict, detail: "Kaze does not have this project's file: it was started by hand. Import its file first."},
 	{err: compose.ErrAlreadyManaged, status: http.StatusConflict, detail: "Kaze already has this project's file."},
@@ -147,6 +149,23 @@ var dockerStatus = map[docker.ErrorKind]int{
 	docker.KindFailed: http.StatusBadGateway,
 }
 
+// invalidReason says what is wrong with settings a feature refused.
+func invalidReason(err error) (string, bool) {
+	if invalid, ok := errors.AsType[*alerts.InvalidError](err); ok {
+		return invalid.Reason, true
+	}
+
+	if invalid, ok := errors.AsType[*cleanup.InvalidError](err); ok {
+		return invalid.Reason, true
+	}
+
+	if invalid, ok := errors.AsType[*uptime.InvalidError](err); ok {
+		return invalid.Reason, true
+	}
+
+	return "", false
+}
+
 // problemFor returns the response for an error a handler returned. isKnown
 // is false for unexpected errors.
 func problemFor(err error) (status int, detail string, isKnown bool) {
@@ -158,12 +177,8 @@ func problemFor(err error) (status int, detail string, isKnown bool) {
 		return http.StatusRequestEntityTooLarge, "The request body is too large.", true
 	}
 
-	if invalid, ok := errors.AsType[*alerts.InvalidError](err); ok {
-		return http.StatusBadRequest, invalid.Reason, true
-	}
-
-	if invalid, ok := errors.AsType[*cleanup.InvalidError](err); ok {
-		return http.StatusBadRequest, invalid.Reason, true
+	if reason, ok := invalidReason(err); ok {
+		return http.StatusBadRequest, reason, true
 	}
 
 	if fileErr, ok := errors.AsType[*compose.FileError](err); ok {

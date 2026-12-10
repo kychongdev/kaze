@@ -5,6 +5,7 @@ import type {
   Schemas,
   Server,
 } from "@/api/client"
+import type { CertView, CheckState } from "@/lib/uptime"
 import { cn } from "@/lib/utils"
 
 type AgentUpgradeProgress = Schemas["AgentUpgradeProgress"]
@@ -213,4 +214,23 @@ export function AlertState({ event }: { event: AlertEvent }) {
     default:
       return <Status tone="idle">Closed</Status>
   }
+}
+
+/** Whether an uptime check answers. */
+export function UptimeState({ state }: { state: CheckState }) {
+  switch (state) {
+    case "up":
+      return <Status tone="good">Up</Status>
+    case "down":
+      return <Status tone="bad">Down</Status>
+    case "off":
+      return <Status tone="idle">Off</Status>
+    default:
+      return <Status tone="idle">Not checked yet</Status>
+  }
+}
+
+/** How soon the certificate of a check's address runs out. */
+export function CertState({ cert }: { cert: CertView }) {
+  return <Status tone={cert.tone}>{cert.text}</Status>
 }

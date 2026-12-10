@@ -26,6 +26,7 @@ import (
 	"github.com/kychongdev/kaze/internal/store"
 	"github.com/kychongdev/kaze/internal/terminal"
 	"github.com/kychongdev/kaze/internal/upgrade"
+	"github.com/kychongdev/kaze/internal/uptime"
 	"github.com/kychongdev/kaze/web"
 )
 
@@ -99,6 +100,8 @@ func (a *App) Serve(ctx context.Context, version string) error {
 		a.logger.InfoContext(ctx, "ended cleanup runs that Kaze stopped during", slog.Int64("runs", ended))
 	}
 
+	checks := uptime.New(a.pool, a.logger)
+
 	handler, err := api.New(
 		ctx,
 		api.Config{
@@ -122,6 +125,7 @@ func (a *App) Serve(ctx context.Context, version string) error {
 			Compose:  projects,
 			Alerts:   watcher,
 			Cleanup:  cleaner,
+			Uptime:   checks,
 			Upgrades: upgrades,
 			SSH:      installer,
 			Reboots:  reboot.New(agents, a.logger),
@@ -157,7 +161,7 @@ func (a *App) Serve(ctx context.Context, version string) error {
 		ErrorLog:          slog.NewLogLogger(a.logger.Handler(), slog.LevelWarn),
 	}
 
-	return a.run(ctx, server, listener, agents, hostMetrics.Run, watcher.Run, shells.Run, projects.Run, cleaner.Run)
+	return a.run(ctx, server, listener, agents, hostMetrics.Run, watcher.Run, shells.Run, projects.Run, cleaner.Run, checks.Run)
 }
 
 // endInterruptedRuns ends the Compose runs that were running when Kaze

@@ -76,6 +76,13 @@ export const alertRulesQuery = queryOptions({
   queryFn: () => unwrap(api.GET("/alert-rules")),
 })
 
+/** Every check the user may see, with how it did lately. */
+export const uptimeChecksQuery = queryOptions({
+  queryKey: ["uptime", "checks"],
+  queryFn: () => unwrap(api.GET("/uptime-checks")),
+  refetchInterval: 3 * REFRESH_MS,
+})
+
 export const cleanupPlansQuery = queryOptions({
   queryKey: ["cleanup", "plans"],
   queryFn: () => unwrap(api.GET("/cleanup-plans")),

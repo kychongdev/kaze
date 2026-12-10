@@ -1,15 +1,17 @@
-// Package alerts watches servers and says when something is wrong.
+// Package alerts watches servers and uptime checks and says when something
+// is wrong.
 //
 // A rule says what is wrong: a server is offline, or its CPU, memory or
-// fullest disk is above a threshold, for at least a while. Every 15
+// fullest disk is above a threshold, for at least a while; or an uptime
+// check is down, or the certificate of its address runs out soon. Every 15
 // seconds Kaze checks each rule against the servers it covers. When a
 // condition has lasted long enough the rule fires: Kaze records an event
 // and notifies the rule's channels once. When the condition ends Kaze
 // notifies once more and closes the event.
 //
 // What is checked is what Kaze already holds: whether the server's agent is
-// connected, and the newest sample of its metrics. Nothing is asked of a
-// server for alerts.
+// connected, the newest sample of its metrics, and what the uptime checks
+// found last. Nothing is asked of a server for alerts.
 package alerts
 
 import (
@@ -50,6 +52,8 @@ const (
 	minOfflineDuration = time.Minute
 	// maxDuration is the longest a condition can be asked to last.
 	maxDuration = 24 * time.Hour
+	// maxThresholdDays is the most days ahead a certificate rule looks.
+	maxThresholdDays = 365
 	// maxNameLength is the longest name of a rule or channel.
 	maxNameLength = 64
 	// defaultTelegramBase is where the Telegram bot API is.
@@ -64,7 +68,18 @@ const (
 	RuleCPU     = "cpu"
 	RuleMemory  = "memory"
 	RuleDisk    = "disk"
+	// RuleCheckDown fires while an uptime check is down.
+	RuleCheckDown = "check_down"
+	// RuleCertExpiring fires when the certificate of a check's address runs
+	// out within a number of days.
+	RuleCertExpiring = "cert_expiring"
 )
+
+// isCheckKind reports whether rules of a kind watch uptime checks rather
+// than servers.
+func isCheckKind(kind string) bool {
+	return kind == RuleCheckDown || kind == RuleCertExpiring
+}
 
 // How an event ended.
 const (
@@ -135,12 +150,16 @@ type Rule struct {
 	ID   uuid.UUID
 	Name string
 	Kind string
-	// ThresholdPct is nil for an offline rule.
+	// ThresholdPct is set for CPU, memory and disk rules.
 	ThresholdPct *float64
-	Duration     time.Duration
-	// ServerID or GroupID limit the rule to one server or one group. Both
-	// nil means every server.
+	// ThresholdDays is set for certificate rules.
+	ThresholdDays *int
+	Duration      time.Duration
+	// ServerID or GroupID limit a server rule to one server or one group,
+	// and CheckID or GroupID a check rule to one check or the checks of
+	// one group. None means every server, or every check.
 	ServerID   *uuid.UUID
+	CheckID    *uuid.UUID
 	GroupID    *uuid.UUID
 	IsEnabled  bool
 	ChannelIDs []uuid.UUID
@@ -151,24 +170,29 @@ type Rule struct {
 // RuleParams describes a rule to create, or what a rule becomes. The kind
 // of a rule cannot change.
 type RuleParams struct {
-	Name         string
-	Kind         string
-	ThresholdPct *float64
-	Duration     time.Duration
-	ServerID     *uuid.UUID
-	GroupID      *uuid.UUID
-	IsEnabled    bool
-	ChannelIDs   []uuid.UUID
+	Name          string
+	Kind          string
+	ThresholdPct  *float64
+	ThresholdDays *int
+	Duration      time.Duration
+	ServerID      *uuid.UUID
+	CheckID       *uuid.UUID
+	GroupID       *uuid.UUID
+	IsEnabled     bool
+	ChannelIDs    []uuid.UUID
 }
 
-// Event is one time a rule fired for a server.
+// Event is one time a rule fired for a server or an uptime check. Either
+// ServerName or CheckName is set.
 type Event struct {
 	ID         uuid.UUID
 	RuleID     *uuid.UUID
 	RuleName   string
 	Kind       string
 	ServerID   *uuid.UUID
-	ServerName string
+	ServerName *string
+	CheckID    *uuid.UUID
+	CheckName  *string
 	GroupID    *uuid.UUID
 	Message    string
 	StartedAt  time.Time
@@ -528,8 +552,10 @@ func (s *Service) CreateRule(ctx context.Context, params RuleParams, createdBy *
 			Name:            params.Name,
 			Kind:            params.Kind,
 			ThresholdPct:    toFloat32(params.ThresholdPct),
+			ThresholdDays:   toInt32(params.ThresholdDays),
 			DurationSeconds: int32(params.Duration / time.Second), // #nosec G115 -- checked to be at most a day
 			ServerID:        params.ServerID,
+			CheckID:         params.CheckID,
 			GroupID:         params.GroupID,
 			IsEnabled:       params.IsEnabled,
 			CreatedBy:       createdBy,
@@ -576,8 +602,10 @@ func (s *Service) UpdateRule(ctx context.Context, id uuid.UUID, params RuleParam
 			ID:              id,
 			Name:            params.Name,
 			ThresholdPct:    toFloat32(params.ThresholdPct),
+			ThresholdDays:   toInt32(params.ThresholdDays),
 			DurationSeconds: int32(params.Duration / time.Second), // #nosec G115 -- checked to be at most a day
 			ServerID:        params.ServerID,
+			CheckID:         params.CheckID,
 			GroupID:         params.GroupID,
 			IsEnabled:       params.IsEnabled,
 		})
@@ -686,8 +714,8 @@ func checkRule(params RuleParams) (RuleParams, error) {
 
 	params.Duration = params.Duration.Truncate(time.Second)
 
-	if params.ServerID != nil && params.GroupID != nil {
-		return params, invalid("A rule is for one server, one group or every server, not a server and a group.")
+	if err := checkScope(params); err != nil {
+		return params, err
 	}
 
 	if len(params.ChannelIDs) > maxChannelsPerRule {
@@ -701,7 +729,13 @@ func checkRule(params RuleParams) (RuleParams, error) {
 
 // checkCondition checks what a rule watches for, by its kind.
 func checkCondition(params RuleParams) error {
+	if params.ThresholdDays != nil && params.Kind != RuleCertExpiring {
+		return invalid("Only a certificate rule has a number of days.")
+	}
+
 	switch params.Kind {
+	case RuleCheckDown, RuleCertExpiring:
+		return checkCheckCondition(params)
 	case RuleOffline:
 		if params.ThresholdPct != nil {
 			return invalid("An offline rule has no threshold.")
@@ -715,7 +749,54 @@ func checkCondition(params RuleParams) error {
 			return invalid("The threshold is a percentage above 0 and at most 100.")
 		}
 	default:
-		return invalid("The kind of rule must be offline, cpu, memory or disk.")
+		return invalid("The kind of rule must be offline, cpu, memory, disk, check_down or cert_expiring.")
+	}
+
+	return nil
+}
+
+// checkCheckCondition checks what a rule about uptime checks watches for.
+func checkCheckCondition(params RuleParams) error {
+	if params.Kind == RuleCheckDown {
+		if params.ThresholdPct != nil {
+			return invalid("A rule for a check that is down has no threshold.")
+		}
+
+		return nil
+	}
+
+	if params.ThresholdPct != nil {
+		return invalid("A certificate rule has a number of days, not a percentage.")
+	}
+
+	if params.ThresholdDays == nil || *params.ThresholdDays < 1 || *params.ThresholdDays > maxThresholdDays {
+		return invalid(fmt.Sprintf("A certificate rule looks 1 to %d days ahead.", maxThresholdDays))
+	}
+
+	return nil
+}
+
+// checkScope checks what a rule covers: servers for a server rule, checks
+// for a check rule.
+func checkScope(params RuleParams) error {
+	if isCheckKind(params.Kind) {
+		if params.ServerID != nil {
+			return invalid("A rule about uptime checks covers checks, not a server.")
+		}
+
+		if params.CheckID != nil && params.GroupID != nil {
+			return invalid("A rule is for one check, one group or every check, not a check and a group.")
+		}
+
+		return nil
+	}
+
+	if params.CheckID != nil {
+		return invalid("A rule about servers covers servers, not an uptime check.")
+	}
+
+	if params.ServerID != nil && params.GroupID != nil {
+		return invalid("A rule is for one server, one group or every server, not a server and a group.")
 	}
 
 	return nil
@@ -763,7 +844,7 @@ func setChannels(ctx context.Context, queries *store.Queries, ruleID uuid.UUID, 
 // words.
 func scopeErrorOr(err error, doing string) error {
 	if store.IsForeignKeyViolation(err) {
-		return invalid("The server or group of the rule does not exist anymore.")
+		return invalid("The server, check or group of the rule does not exist anymore.")
 	}
 
 	return fmt.Errorf("%s: %w", doing, err)
@@ -832,6 +913,7 @@ func toRule(row store.AlertRule, channelIDs []uuid.UUID) Rule {
 		Kind:       row.Kind,
 		Duration:   time.Duration(row.DurationSeconds) * time.Second,
 		ServerID:   row.ServerID,
+		CheckID:    row.CheckID,
 		GroupID:    row.GroupID,
 		IsEnabled:  row.IsEnabled,
 		ChannelIDs: channelIDs,
@@ -848,6 +930,10 @@ func toRule(row store.AlertRule, channelIDs []uuid.UUID) Rule {
 		rule.ThresholdPct = &threshold
 	}
 
+	if row.ThresholdDays != nil {
+		rule.ThresholdDays = new(int(*row.ThresholdDays))
+	}
+
 	return rule
 }
 
@@ -859,6 +945,8 @@ func toEvent(row store.AlertEvent) Event {
 		Kind:          row.Kind,
 		ServerID:      row.ServerID,
 		ServerName:    row.ServerName,
+		CheckID:       row.CheckID,
+		CheckName:     row.CheckName,
 		GroupID:       row.GroupID,
 		Message:       row.Message,
 		StartedAt:     row.StartedAt,
@@ -876,6 +964,14 @@ func toFloat32(value *float64) *float32 {
 	converted := float32(*value)
 
 	return &converted
+}
+
+func toInt32(value *int) *int32 {
+	if value == nil {
+		return nil
+	}
+
+	return new(int32(*value)) // #nosec G115 -- checked to be at most 365
 }
 
 func unique(ids []uuid.UUID) []uuid.UUID {

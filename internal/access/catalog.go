@@ -65,6 +65,9 @@ const (
 	AlertView   Permission = "alert.view"
 	AlertManage Permission = "alert.manage"
 
+	CheckView   Permission = "check.view"
+	CheckManage Permission = "check.manage"
+
 	AuditView Permission = "audit.view"
 
 	SwarmView             Permission = "swarm.view"
@@ -98,6 +101,7 @@ const (
 	areaServers    = "Servers"
 	areaSettings   = "Settings"
 	areaSwarm      = "Swarm"
+	areaUptime     = "Uptime"
 	areaSystem     = "System"
 	areaVolumes    = "Volumes"
 )
@@ -150,6 +154,9 @@ var catalog = []Info{
 
 	{Name: AlertView, Area: areaAlerts, Description: "See rules and past alerts"},
 	{Name: AlertManage, Area: areaAlerts, Description: "Create and change rules and delivery channels"},
+
+	{Name: CheckView, Area: areaUptime, Description: "See uptime checks, their history and outages"},
+	{Name: CheckManage, Area: areaUptime, Description: "Create, change and delete uptime checks; Kaze calls the address typed in"},
 
 	{Name: AuditView, Area: areaAudit, Description: "Read audit entries for the group's servers"},
 
@@ -205,7 +212,7 @@ func StarterRoles() []StarterRole {
 		ServerView, MetricsView,
 		ContainerView, ContainerLogs,
 		ImageView, VolumeView, NetworkView,
-		RegistryView, PreviewView, ComposeView, AlertView, AuditView,
+		RegistryView, PreviewView, ComposeView, AlertView, CheckView, AuditView,
 		SwarmView, ServiceView, ServiceLogs, SecretView,
 	}
 

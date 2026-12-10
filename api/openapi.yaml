@@ -38,6 +38,7 @@ tags:
   - name: compose
   - name: alerts
   - name: cleanup
+  - name: uptime
 
 paths:
   /auth/login:
@@ -3106,6 +3107,124 @@ paths:
         default:
           $ref: "#/components/responses/Problem"
 
+  /uptime-checks:
+    get:
+      tags: [uptime]
+      operationId: listUptimeChecks
+      summary: The checks of the groups the user holds `check.view` for, by name, with how they did lately.
+      x-kaze-access: permission:check.view
+      responses:
+        "200":
+          description: The checks.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/UptimeCheck"
+        default:
+          $ref: "#/components/responses/Problem"
+    post:
+      tags: [uptime]
+      operationId: createUptimeCheck
+      description: |
+        Needs `check.manage` for the check's group. Kaze calls the address
+        typed in, wherever it is, including the network Kaze runs in.
+      x-kaze-access: permission:check.manage
+      x-kaze-audit: uptime_check.create
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UptimeCheckRequest"
+      responses:
+        "201":
+          description: Created. It runs within a few seconds.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UptimeCheck"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /uptime-checks/{checkId}:
+    parameters:
+      - $ref: "#/components/parameters/CheckId"
+    get:
+      tags: [uptime]
+      operationId: getUptimeCheck
+      summary: A check, its latest outages and its latest failed calls.
+      x-kaze-access: permission:check.view
+      responses:
+        "200":
+          description: The check.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UptimeCheckDetail"
+        default:
+          $ref: "#/components/responses/Problem"
+    put:
+      tags: [uptime]
+      operationId: updateUptimeCheck
+      summary: Replace a check's settings. Its kind stays. What it found so far is forgotten, and an open outage ends.
+      description: Moving a check to another group needs `check.manage` there too.
+      x-kaze-access: permission:check.manage
+      x-kaze-audit: uptime_check.update
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UptimeCheckRequest"
+      responses:
+        "200":
+          description: Updated.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UptimeCheck"
+        default:
+          $ref: "#/components/responses/Problem"
+    delete:
+      tags: [uptime]
+      operationId: deleteUptimeCheck
+      x-kaze-access: permission:check.manage
+      x-kaze-audit: uptime_check.delete
+      responses:
+        "204":
+          description: Deleted, with its history. Its past alerts stay.
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /uptime-checks/{checkId}/history:
+    parameters:
+      - $ref: "#/components/parameters/CheckId"
+    get:
+      tags: [uptime]
+      operationId: getUptimeHistory
+      summary: Every call of the last day, or the hours of the last 30 days, oldest first.
+      x-kaze-access: permission:check.view
+      parameters:
+        - name: period
+          in: query
+          schema:
+            type: string
+            enum: [day, month]
+            default: day
+      responses:
+        "200":
+          description: The history.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/UptimePoint"
+        default:
+          $ref: "#/components/responses/Problem"
+
 components:
   parameters:
     Id:
@@ -3125,6 +3244,13 @@ components:
         maxLength: 100
     ChannelId:
       name: channelId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    CheckId:
+      name: checkId
       in: path
       required: true
       schema:
@@ -5186,8 +5312,10 @@ components:
 
     AlertRuleKind:
       type: string
-      enum: [offline, cpu, memory, disk]
-      description: disk looks at the fullest mounted disk.
+      enum: [offline, cpu, memory, disk, check_down, cert_expiring]
+      description: |
+        disk looks at the fullest mounted disk. check_down and cert_expiring
+        watch uptime checks instead of servers.
 
     AlertRule:
       type: object
@@ -5203,18 +5331,25 @@ components:
         threshold_pct:
           type: number
           format: double
-          description: Percent. Absent for offline rules.
+          description: Percent, for cpu, memory and disk rules.
+        threshold_days:
+          type: integer
+          description: For cert_expiring rules, how many days ahead the rule looks.
         duration_seconds:
           type: integer
           description: How long the condition must last before the rule fires.
         server_id:
           type: string
           format: uuid
-          description: The one server the rule covers.
+          description: The one server a server rule covers.
+        check_id:
+          type: string
+          format: uuid
+          description: The one uptime check a check rule covers.
         group_id:
           type: string
           format: uuid
-          description: The group whose servers the rule covers. Neither this nor server_id means every server.
+          description: The group whose servers, or checks, the rule covers. None of server_id, check_id and group_id means every server, or every check.
         is_enabled:
           type: boolean
         channel_ids:
@@ -5247,11 +5382,18 @@ components:
           format: double
           minimum: 0
           maximum: 100
+        threshold_days:
+          type: integer
+          minimum: 1
+          maximum: 365
         duration_seconds:
           type: integer
           minimum: 0
           maximum: 86400
         server_id:
+          type: string
+          format: uuid
+        check_id:
           type: string
           format: uuid
         group_id:
@@ -5268,7 +5410,7 @@ components:
 
     AlertEvent:
       type: object
-      required: [id, rule_name, kind, server_name, message, started_at]
+      required: [id, rule_name, kind, message, started_at]
       properties:
         id:
           type: string
@@ -5287,6 +5429,14 @@ components:
           description: Absent once the server was deleted.
         server_name:
           type: string
+          description: Set for an alert about a server.
+        check_id:
+          type: string
+          format: uuid
+          description: Absent once the uptime check was deleted.
+        check_name:
+          type: string
+          description: Set for an alert about an uptime check.
         message:
           type: string
           description: What was seen when it fired, such as "CPU at 97%, above 90% for 5 minutes".
@@ -5300,10 +5450,223 @@ components:
         resolution:
           type: string
           enum: [recovered, rule_changed]
-          description: recovered, or rule_changed when its rule was changed, turned off or deleted, or the server left the rule.
+          description: recovered, or rule_changed when its rule was changed, turned off or deleted, or the server or check left the rule.
         delivery_error:
           type: string
           description: The last channel that could not be reached for this alert, and why.
+
+    UptimeCheckKind:
+      type: string
+      enum: [http, tcp]
+      description: http calls an address; tcp opens a connection to a host and port.
+
+    UptimeCheckRequest:
+      type: object
+      required: [group_id, name, kind, is_enabled]
+      properties:
+        group_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          minLength: 1
+          maxLength: 64
+        kind:
+          $ref: "#/components/schemas/UptimeCheckKind"
+        url:
+          type: string
+          maxLength: 2048
+          description: For http.
+        method:
+          type: string
+          enum: [GET, HEAD]
+          description: For http. GET by default.
+        status_min:
+          type: integer
+          minimum: 100
+          maximum: 599
+          description: For http. The lowest status code that counts as up, 200 by default.
+        status_max:
+          type: integer
+          minimum: 100
+          maximum: 599
+          description: For http. The highest status code that counts as up, 399 by default.
+        must_contain:
+          type: string
+          maxLength: 256
+          description: For http with GET. A text the answer must contain.
+        host:
+          type: string
+          maxLength: 253
+          description: For tcp.
+        port:
+          type: integer
+          minimum: 1
+          maximum: 65535
+          description: For tcp.
+        timeout_seconds:
+          type: integer
+          minimum: 1
+          maximum: 60
+          description: 10 by default.
+        interval_seconds:
+          type: integer
+          minimum: 30
+          maximum: 3600
+          description: 60 by default.
+        failures_to_down:
+          type: integer
+          minimum: 1
+          maximum: 10
+          description: How many failures in a row make the check down, 2 by default.
+        is_enabled:
+          type: boolean
+
+    UptimeCheck:
+      type: object
+      required: [id, group_id, name, kind, target, timeout_seconds, interval_seconds, failures_to_down, is_enabled, can_manage, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        group_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        kind:
+          $ref: "#/components/schemas/UptimeCheckKind"
+        target:
+          type: string
+          description: What the check calls, for people. The address, or host:port.
+        url:
+          type: string
+        method:
+          type: string
+          enum: [GET, HEAD]
+        status_min:
+          type: integer
+        status_max:
+          type: integer
+        must_contain:
+          type: string
+        host:
+          type: string
+        port:
+          type: integer
+        timeout_seconds:
+          type: integer
+        interval_seconds:
+          type: integer
+        failures_to_down:
+          type: integer
+        is_enabled:
+          type: boolean
+        state:
+          type: string
+          enum: [up, down]
+          description: Absent until the check has run since it was made, changed or turned on.
+        state_since:
+          type: string
+          format: date-time
+        last_error:
+          type: string
+          description: The last failure, in words.
+        cert_expires_at:
+          type: string
+          format: date-time
+          description: When the certificate of an https address runs out, as last seen.
+        uptime_24h:
+          type: number
+          format: double
+          description: Percent of the calls of the last day that succeeded. Absent without calls.
+        uptime_30d:
+          type: number
+          format: double
+          description: Percent of the calls of the last 30 days that succeeded, up to the last few minutes.
+        response_ms_24h:
+          type: integer
+          description: The average time to answer over the last day.
+        last_result:
+          $ref: "#/components/schemas/UptimeResult"
+        can_manage:
+          type: boolean
+          description: Whether the user may change and delete the check.
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    UptimeResult:
+      type: object
+      required: [at, is_up]
+      properties:
+        at:
+          type: string
+          format: date-time
+        is_up:
+          type: boolean
+        response_ms:
+          type: integer
+          description: Absent when nothing answered.
+        status_code:
+          type: integer
+        error:
+          type: string
+          description: Why the call failed, in words.
+
+    UptimeOutage:
+      type: object
+      required: [started_at, error]
+      properties:
+        started_at:
+          type: string
+          format: date-time
+        ended_at:
+          type: string
+          format: date-time
+          description: Absent while the check is down.
+        error:
+          type: string
+          description: The failure that made the check down.
+
+    UptimeCheckDetail:
+      type: object
+      required: [check, outages, failures]
+      properties:
+        check:
+          $ref: "#/components/schemas/UptimeCheck"
+        outages:
+          type: array
+          description: The latest 50, newest first.
+          items:
+            $ref: "#/components/schemas/UptimeOutage"
+        failures:
+          type: array
+          description: The latest 20 failed calls, newest first.
+          items:
+            $ref: "#/components/schemas/UptimeResult"
+
+    UptimePoint:
+      type: object
+      required: [at, uptime_pct]
+      properties:
+        at:
+          type: string
+          format: date-time
+          description: When the call was made, or the start of the hour.
+        uptime_pct:
+          type: number
+          format: double
+          description: 100 or 0 for one call; the share of the hour's calls that succeeded.
+        response_ms:
+          type: integer
+          description: The time to answer, or the average of the hour. Absent when nothing answered.
+        response_ms_max:
+          type: integer
+          description: The slowest answer of the hour. Absent for one call.
 
     Registry:
       type: object

@@ -199,6 +199,7 @@ type webhookPayload struct {
 	Event      string        `json:"event"`
 	Rule       *webhookRule  `json:"rule,omitempty"`
 	Server     *webhookThing `json:"server,omitempty"`
+	Check      *webhookThing `json:"check,omitempty"`
 	Deploy     *webhookHook  `json:"deploy,omitempty"`
 	Cleanup    *webhookPlan  `json:"cleanup,omitempty"`
 	Message    string        `json:"message"`
@@ -258,8 +259,13 @@ func webhookBody(note Notification) webhookPayload {
 
 	if note.State != StateTest {
 		payload.Rule = &webhookRule{ID: note.RuleID.String(), Name: note.RuleName, Kind: note.Kind}
-		payload.Server = &webhookThing{ID: note.ServerID.String(), Name: note.ServerName}
 		payload.StartedAt = note.StartedAt.UTC().Format(timeFormat)
+
+		if note.CheckName != "" {
+			payload.Check = &webhookThing{ID: note.CheckID.String(), Name: note.CheckName}
+		} else {
+			payload.Server = &webhookThing{ID: note.ServerID.String(), Name: note.ServerName}
+		}
 	}
 
 	if note.ResolvedAt != nil {

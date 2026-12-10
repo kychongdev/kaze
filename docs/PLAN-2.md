@@ -1,6 +1,6 @@
 # Kaze: plan for the next features
 
-Status: proposed, 2026-12-08. Phases 10, 11 and 13 are built (2026-12-10); the others are not. Each "Open questions" item has a recommendation; it becomes a decision when the phase starts.
+Status: proposed, 2026-12-08. Phases 10, 11, 12 and 13 are built (2026-12-10); the others are not. Each "Open questions" item has a recommendation; it becomes a decision when the phase starts.
 
 This plan follows [PLAN.md](PLAN.md), whose phases 1 to 8 are built. Phase 9 (Swarm) stays in PLAN.md and is not scheduled; the phases below can come before or after it. The rules of PLAN.md hold here too: every operation declares its access and audit, schema changes go in a new migration and need a human review, secrets are never logged, and tests never touch the developer's own Docker.
 
@@ -173,6 +173,8 @@ A setup script may leave a server that asks for a reboot, and Kaze never reboots
 
 ## Phase 12: uptime checks
 
+Status: built, 2026-12-10. The sidebar has "Uptime": every check with its state, and a page per check with a Day / 30 days chart, the outages and the last failures. Alert rules have the two new kinds. Not built: checks run from an agent, and a public status page.
+
 Kaze checks the apps themselves, not only the servers: an address is called every minute, and an alert is sent when it stops answering or its certificate is about to run out.
 
 ### Behaviour
@@ -205,6 +207,19 @@ An "Uptime" area: every check with its state, uptime over 24 hours and 30 days, 
 
 - Whether checks may run from an agent instead of Kaze, to check addresses only reachable inside a server's network. Recommendation: later; it needs a new stream type.
 - Whether to offer a public status page. Recommendation: later, if wanted; it is a page without a login and needs its own design.
+
+### Decided (2026-12-10)
+
+- Checks run from Kaze only, at most 8 at once. Agent-run checks and a public status page are left for later.
+- A failure that has not yet made a check down is tried again after 20 seconds, not at the next interval, so a site that is down is noticed sooner.
+- The timeout is 1 to 60 seconds and must be shorter than the interval.
+- Changing a check starts it afresh: its state is cleared and an open outage is ended.
+- The certificate counted is the one of the first answer, before any redirect. An expired certificate still gives its date.
+- Kaze keeps outages: when a check went down, when it came back, and the first error. Ended outages are kept a year, like the hourly summaries.
+- A group that has checks cannot be deleted; its checks must be moved or deleted first.
+- The migration gives `check.view` to every role that has `alert.view`, and `check.manage` to every role that has `alert.manage`. The Viewer role has `check.view`.
+- The audit entry of a check names only the host of its address, not the whole address, which may hold a token.
+- Check rules apply to one check, the checks of a group, or every check. A `check_down` rule may also wait "for N minutes" after the check went down; a `cert_expiring` rule has days instead.
 
 Done when: a check of a site that is stopped sends a notification within two minutes, and one of a site whose certificate runs out within 14 days sends one too.
 

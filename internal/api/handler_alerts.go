@@ -12,6 +12,7 @@ import (
 	"github.com/kychongdev/kaze/internal/alerts"
 	"github.com/kychongdev/kaze/internal/api/openapi"
 	"github.com/kychongdev/kaze/internal/fleet"
+	"github.com/kychongdev/kaze/internal/uptime"
 )
 
 // The first parts of audit targets such as "alert_rule:<id>".
@@ -94,6 +95,30 @@ func (s *Server) reachOf(ctx context.Context, serverID, groupID *uuid.UUID, serv
 	default:
 		return ruleReach{isAll: true}, nil
 	}
+}
+
+// alertReachOf works out how far a rule reaches: the group of its uptime
+// check, or as reachOf says. checks holds the group of every check; it may
+// be nil, and the check is then looked up.
+func (s *Server) alertReachOf(ctx context.Context, serverID, checkID, groupID *uuid.UUID, servers, checks map[uuid.UUID]uuid.UUID) (ruleReach, error) {
+	if checkID == nil {
+		return s.reachOf(ctx, serverID, groupID, servers)
+	}
+
+	if group, isKnown := checks[*checkID]; isKnown {
+		return ruleReach{groupID: group}, nil
+	}
+
+	check, err := s.uptime.GetCheck(ctx, *checkID)
+	if err != nil {
+		if errors.Is(err, uptime.ErrNotFound) {
+			return ruleReach{}, newProblem(http.StatusBadRequest, "That uptime check does not exist.")
+		}
+
+		return ruleReach{}, err
+	}
+
+	return ruleReach{groupID: check.GroupID}, nil
 }
 
 // ListAlertChannels returns every channel, without its secret settings.
@@ -271,10 +296,20 @@ func (s *Server) ListAlertRules(
 		groupOf[server.ID] = server.GroupID
 	}
 
+	checks, err := s.uptime.ListChecks(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	groupOfCheck := make(map[uuid.UUID]uuid.UUID, len(checks))
+	for _, check := range checks {
+		groupOfCheck[check.ID] = check.GroupID
+	}
+
 	response := make(openapi.ListAlertRules200JSONResponse, 0, len(rules))
 
 	for _, rule := range rules {
-		reach, err := s.reachOf(ctx, rule.ServerID, rule.GroupID, groupOf)
+		reach, err := s.alertReachOf(ctx, rule.ServerID, rule.CheckID, rule.GroupID, groupOf, groupOfCheck)
 		if err != nil {
 			return nil, err
 		}
@@ -367,7 +402,7 @@ func (s *Server) requireRule(ctx context.Context, ruleID uuid.UUID) error {
 		return err
 	}
 
-	reach, err := s.reachOf(ctx, rule.ServerID, rule.GroupID, nil)
+	reach, err := s.alertReachOf(ctx, rule.ServerID, rule.CheckID, rule.GroupID, nil, nil)
 	if err != nil {
 		return err
 	}
@@ -395,7 +430,7 @@ func (s *Server) requireRuleReach(ctx context.Context, params alerts.RuleParams)
 		return err
 	}
 
-	reach, err := s.reachOf(ctx, params.ServerID, params.GroupID, nil)
+	reach, err := s.alertReachOf(ctx, params.ServerID, params.CheckID, params.GroupID, nil, nil)
 	if err != nil {
 		return err
 	}
@@ -442,14 +477,16 @@ func (s *Server) ListAlertEvents(
 
 func ruleParamsFrom(body openapi.AlertRuleRequest) alerts.RuleParams {
 	return alerts.RuleParams{
-		Name:         body.Name,
-		Kind:         string(body.Kind),
-		ThresholdPct: body.ThresholdPct,
-		Duration:     time.Duration(body.DurationSeconds) * time.Second,
-		ServerID:     body.ServerId,
-		GroupID:      body.GroupId,
-		IsEnabled:    body.IsEnabled,
-		ChannelIDs:   body.ChannelIds,
+		Name:          body.Name,
+		Kind:          string(body.Kind),
+		ThresholdPct:  body.ThresholdPct,
+		ThresholdDays: body.ThresholdDays,
+		Duration:      time.Duration(body.DurationSeconds) * time.Second,
+		ServerID:      body.ServerId,
+		CheckID:       body.CheckId,
+		GroupID:       body.GroupId,
+		IsEnabled:     body.IsEnabled,
+		ChannelIDs:    body.ChannelIds,
 	}
 }
 
@@ -463,8 +500,16 @@ func auditRule(ctx context.Context, params alerts.RuleParams) {
 		auditDetail(ctx, "threshold_pct", *params.ThresholdPct)
 	}
 
+	if params.ThresholdDays != nil {
+		auditDetail(ctx, "threshold_days", *params.ThresholdDays)
+	}
+
 	if params.ServerID != nil {
 		auditDetail(ctx, "server_id", params.ServerID.String())
+	}
+
+	if params.CheckID != nil {
+		auditDetail(ctx, "check_id", params.CheckID.String())
 	}
 
 	if params.GroupID != nil {
@@ -489,8 +534,10 @@ func toAPIAlertRule(rule alerts.Rule, canManage bool) openapi.AlertRule {
 		Name:            rule.Name,
 		Kind:            openapi.AlertRuleKind(rule.Kind),
 		ThresholdPct:    rule.ThresholdPct,
+		ThresholdDays:   rule.ThresholdDays,
 		DurationSeconds: int(rule.Duration / time.Second),
 		ServerId:        rule.ServerID,
+		CheckId:         rule.CheckID,
 		GroupId:         rule.GroupID,
 		IsEnabled:       rule.IsEnabled,
 		ChannelIds:      rule.ChannelIDs,
@@ -508,6 +555,8 @@ func toAPIAlertEvent(event alerts.Event) openapi.AlertEvent {
 		Kind:          openapi.AlertRuleKind(event.Kind),
 		ServerId:      event.ServerID,
 		ServerName:    event.ServerName,
+		CheckId:       event.CheckID,
+		CheckName:     event.CheckName,
 		Message:       event.Message,
 		StartedAt:     event.StartedAt,
 		ResolvedAt:    event.ResolvedAt,

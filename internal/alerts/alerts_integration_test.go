@@ -326,7 +326,7 @@ func TestCheck_OfflineFiresOnceAndRecovers(t *testing.T) {
 	events := f.events(t)
 	require.Len(t, events, 1)
 	assert.Nil(t, events[0].ResolvedAt)
-	assert.Equal(t, f.server.Name, events[0].ServerName)
+	assert.Equal(t, f.server.Name, valueOf(events[0].ServerName))
 
 	f.servers.set(f.server.ID, hub.StatusOnline, nil)
 	f.checkAt(t, 3*time.Minute)
@@ -850,14 +850,14 @@ func TestEvents_ShownByGroup(t *testing.T) {
 
 	mine := f.events(t)
 	require.Len(t, mine, 1)
-	assert.Equal(t, f.server.Name, mine[0].ServerName)
+	assert.Equal(t, f.server.Name, valueOf(mine[0].ServerName))
 
 	all, err := f.service.ListEvents(t.Context(), EventFilter{AllGroups: true, OnlyOpen: true})
 	require.NoError(t, err)
 
 	var names []string
 	for _, event := range all {
-		names = append(names, event.ServerName)
+		names = append(names, valueOf(event.ServerName))
 	}
 
 	assert.Contains(t, names, f.server.Name)
@@ -868,5 +868,134 @@ func TestEvents_ShownByGroup(t *testing.T) {
 		rest, err := f.service.ListEvents(t.Context(), EventFilter{AllGroups: true, BeforeID: &all[0].ID})
 		require.NoError(t, err)
 		assert.Equal(t, all[1].ID, rest[0].ID)
+	}
+}
+
+// addCheck adds an uptime check of the fixture's group, as the uptime
+// package would, and returns it.
+func (f *fixture) addCheck(t *testing.T, name, address string) store.UptimeCheck {
+	t.Helper()
+
+	row, err := f.queries.CreateUptimeCheck(t.Context(), store.CreateUptimeCheckParams{
+		ID: uuid.New(), GroupID: f.group, Name: name, Kind: "http",
+		Url: &address, Method: new("GET"), StatusMin: new(int32(200)), StatusMax: new(int32(399)),
+		TimeoutSeconds: 10, IntervalSeconds: 60, FailuresToDown: 2, IsEnabled: true,
+	})
+	require.NoError(t, err)
+
+	return row
+}
+
+// found records what the uptime check found last.
+func (f *fixture) found(t *testing.T, check store.UptimeCheck, state string, problem *string, certExpiresAt *time.Time) {
+	t.Helper()
+
+	updated, err := f.queries.SetUptimeCheckFound(t.Context(), store.SetUptimeCheckFoundParams{
+		ID: check.ID, UpdatedAt: check.UpdatedAt, State: &state, At: new(time.Now()),
+		LastError: problem, CertExpiresAt: certExpiresAt,
+	})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, updated)
+}
+
+func TestCheck_UptimeCheckDown(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	channel := f.webhook(t)
+	check := f.addCheck(t, "Shop", "https://shop.example.com/health")
+	other := f.addCheck(t, "Blog", "https://blog.example.com")
+
+	rule, err := f.service.CreateRule(t.Context(), RuleParams{
+		Name: "Site down", Kind: RuleCheckDown, CheckID: &check.ID,
+		IsEnabled: true, ChannelIDs: []uuid.UUID{channel.ID},
+	}, &f.user)
+	require.NoError(t, err)
+
+	// Not checked yet: nothing to judge by.
+	f.checkAt(t, 0)
+	assert.Empty(t, f.hook.received())
+
+	f.found(t, check, "down", new("connection refused"), nil)
+	f.found(t, other, "down", new("connection refused"), nil)
+	f.checkAt(t, 15*time.Second)
+
+	received := f.hook.received()
+	require.Len(t, received, 1, "the rule covers one check")
+	assert.Equal(t, "alert.firing", received[0]["event"])
+	assert.Equal(t, rule.ID.String(), field(t, received[0], "rule", "id"))
+	assert.Equal(t, "Shop", field(t, received[0], "check", "name"))
+	assert.Nil(t, received[0]["server"])
+	assert.Equal(t, "down: connection refused", received[0]["message"])
+	assert.Equal(t, "https://kaze.example.com/uptime/"+check.ID.String(), received[0]["url"])
+
+	events := f.events(t)
+	require.Len(t, events, 1)
+	assert.Equal(t, "Shop", valueOf(events[0].CheckName))
+	assert.Nil(t, events[0].ServerName)
+	assert.Equal(t, f.group, *events[0].GroupID)
+
+	f.found(t, check, "up", nil, nil)
+	f.checkAt(t, 30*time.Second)
+
+	received = f.hook.received()
+	require.Len(t, received, 2)
+	assert.Equal(t, "alert.resolved", received[1]["event"])
+	assert.Contains(t, received[1]["message"], "up again after")
+}
+
+func TestCheck_CertExpiring(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	channel := f.webhook(t)
+	soon := f.addCheck(t, "Shop", "https://shop.example.com/health")
+	later := f.addCheck(t, "Blog", "https://blog.example.com")
+
+	_, err := f.service.CreateRule(t.Context(), RuleParams{
+		Name: "Certificates", Kind: RuleCertExpiring, ThresholdDays: new(14), GroupID: &f.group,
+		IsEnabled: true, ChannelIDs: []uuid.UUID{channel.ID},
+	}, &f.user)
+	require.NoError(t, err)
+
+	f.found(t, soon, "up", nil, new(f.start.Add(9*24*time.Hour+time.Hour)))
+	f.found(t, later, "up", nil, new(f.start.Add(60*24*time.Hour)))
+	f.checkAt(t, 0)
+
+	received := f.hook.received()
+	require.Len(t, received, 1, "only the certificate that runs out within 14 days")
+	assert.Equal(t, "Shop", field(t, received[0], "check", "name"))
+	assert.Equal(t, "the certificate of shop.example.com runs out in 9 days, on "+
+		f.start.Add(9*24*time.Hour).Format("2 Jan 2006"), received[0]["message"])
+}
+
+func TestRules_CheckScope(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	check := f.addCheck(t, "Shop", "https://shop.example.com")
+
+	tests := []struct {
+		name   string
+		params RuleParams
+		reason string
+	}{
+		{name: "check rule for a server", params: RuleParams{Kind: RuleCheckDown, ServerID: &f.server.ID}, reason: "not a server"},
+		{name: "server rule for a check", params: RuleParams{Kind: RuleOffline, Duration: time.Minute, CheckID: &check.ID}, reason: "not an uptime check"},
+		{name: "check and group", params: RuleParams{Kind: RuleCheckDown, CheckID: &check.ID, GroupID: &f.group}, reason: "not a check and a group"},
+		{name: "certificate without days", params: RuleParams{Kind: RuleCertExpiring}, reason: "days ahead"},
+		{name: "days on another kind", params: RuleParams{Kind: RuleCheckDown, ThresholdDays: new(3)}, reason: "Only a certificate rule"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			tt.params.Name = "rule"
+
+			_, err := f.service.CreateRule(t.Context(), tt.params, &f.user)
+			require.ErrorIs(t, err, ErrInvalid)
+			assert.Contains(t, err.Error(), tt.reason)
+		})
 	}
 }

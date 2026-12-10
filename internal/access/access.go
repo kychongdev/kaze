@@ -26,8 +26,9 @@ var (
 	ErrRoleNotFound = errors.New("access: role not found")
 	// ErrGroupNotFound is returned when no server group has the given ID.
 	ErrGroupNotFound = errors.New("access: group not found")
-	// ErrGroupInUse is returned when a group that still has servers is deleted.
-	ErrGroupInUse = errors.New("access: group still has servers")
+	// ErrGroupInUse is returned when a group that still has servers or
+	// uptime checks is deleted.
+	ErrGroupInUse = errors.New("access: group still has servers or uptime checks")
 	// ErrNameTaken is returned when another role or group has the name.
 	ErrNameTaken = errors.New("access: name already in use")
 	// ErrInvalidName is returned when a name is empty or too long.

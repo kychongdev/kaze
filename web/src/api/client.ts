@@ -29,6 +29,12 @@ export type CleanupPlan = Schemas["CleanupPlan"]
 export type CleanupPlanRequest = Schemas["CleanupPlanRequest"]
 export type CleanupPreview = Schemas["CleanupPreview"]
 export type CleanupRun = Schemas["CleanupRun"]
+export type UptimeCheck = Schemas["UptimeCheck"]
+export type UptimeCheckDetail = Schemas["UptimeCheckDetail"]
+export type UptimeCheckRequest = Schemas["UptimeCheckRequest"]
+export type UptimeOutage = Schemas["UptimeOutage"]
+export type UptimePoint = Schemas["UptimePoint"]
+export type UptimeResult = Schemas["UptimeResult"]
 export type OpenTerminal = Schemas["OpenTerminal"]
 
 /** Where the API lives. The dashboard is served from the same origin. */

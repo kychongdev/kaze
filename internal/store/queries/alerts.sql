@@ -28,8 +28,8 @@ DELETE FROM alert_channels WHERE id = @id;
 SELECT count(*) FROM alert_channels WHERE id = ANY (@ids::uuid[]);
 
 -- name: CreateAlertRule :one
-INSERT INTO alert_rules (id, name, kind, threshold_pct, duration_seconds, server_id, group_id, is_enabled, created_by)
-VALUES (@id, @name, @kind, @threshold_pct, @duration_seconds, @server_id, @group_id, @is_enabled, @created_by)
+INSERT INTO alert_rules (id, name, kind, threshold_pct, threshold_days, duration_seconds, server_id, check_id, group_id, is_enabled, created_by)
+VALUES (@id, @name, @kind, @threshold_pct, @threshold_days, @duration_seconds, @server_id, @check_id, @group_id, @is_enabled, @created_by)
 RETURNING *;
 
 -- name: GetAlertRule :one
@@ -45,8 +45,10 @@ SELECT * FROM alert_rules ORDER BY name, id;
 UPDATE alert_rules
 SET name             = @name,
     threshold_pct    = @threshold_pct,
+    threshold_days   = @threshold_days,
     duration_seconds = @duration_seconds,
     server_id        = @server_id,
+    check_id         = @check_id,
     group_id         = @group_id,
     is_enabled       = @is_enabled,
     updated_at       = now()
@@ -73,6 +75,12 @@ SELECT @rule_id, unnest(@channel_ids::uuid[]);
 INSERT INTO alert_events (id, rule_id, rule_name, kind, server_id, server_name, group_id, message, started_at)
 VALUES (@id, @rule_id, @rule_name, @kind, @server_id, @server_name, @group_id, @message, @started_at)
 ON CONFLICT (rule_id, server_id) WHERE resolved_at IS NULL DO NOTHING
+RETURNING *;
+
+-- name: OpenCheckAlertEvent :one
+INSERT INTO alert_events (id, rule_id, rule_name, kind, check_id, check_name, group_id, message, started_at)
+VALUES (@id, @rule_id, @rule_name, @kind, @check_id, @check_name, @group_id, @message, @started_at)
+ON CONFLICT (rule_id, check_id) WHERE resolved_at IS NULL AND check_id IS NOT NULL DO NOTHING
 RETURNING *;
 
 -- name: ResolveAlertEvent :one

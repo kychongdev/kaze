@@ -23,6 +23,7 @@ import {
   type Group,
   type Me,
   type Server,
+  type UptimeCheck,
 } from "@/api/client"
 import {
   alertChannelsQuery,
@@ -30,6 +31,7 @@ import {
   groupsQuery,
   meQuery,
   serversQuery,
+  uptimeChecksQuery,
 } from "@/api/queries"
 import { NotAllowed } from "@/components/not-allowed"
 import { PageHeader } from "@/components/page-header"
@@ -109,7 +111,14 @@ const RULE_KINDS: { value: AlertRuleKind; label: string }[] = [
   { value: "cpu", label: "CPU use" },
   { value: "memory", label: "Memory use" },
   { value: "disk", label: "Disk use" },
+  { value: "check_down", label: "Uptime check down" },
+  { value: "cert_expiring", label: "Certificate runs out" },
 ]
+
+/** Whether rules of a kind watch uptime checks rather than servers. */
+function isCheckKind(kind: AlertRuleKind): boolean {
+  return kind === "check_down" || kind === "cert_expiring"
+}
 
 const CHANNEL_KINDS: { value: AlertChannelKind; label: string }[] = [
   { value: "webhook", label: "Webhook" },
@@ -151,6 +160,10 @@ function conditionOf(rule: AlertRule): string {
       : ""
 
   switch (rule.kind) {
+    case "check_down":
+      return `Down${span}`
+    case "cert_expiring":
+      return `Certificate runs out within ${rule.threshold_days} days`
     case "offline":
       return `Offline${span}`
     case "cpu":
@@ -293,7 +306,7 @@ function EventsList() {
             <TableHeader>
               <TableRow>
                 <TableHead>State</TableHead>
-                <TableHead>Server</TableHead>
+                <TableHead>Server or check</TableHead>
                 <TableHead className="hidden @xl/page:table-cell">
                   What happened
                 </TableHead>
@@ -346,7 +359,15 @@ function EventRow({ event }: { event: AlertEvent }) {
         <AlertState event={event} />
       </TableCell>
       <TableCell className="align-top font-medium">
-        {event.server_id ? (
+        {event.check_id ? (
+          <Link
+            to="/uptime/$checkId"
+            params={{ checkId: event.check_id }}
+            className="underline-offset-4 hover:underline"
+          >
+            {event.check_name}
+          </Link>
+        ) : event.server_id ? (
           <Link
             to="/servers/$serverId"
             params={{ serverId: event.server_id }}
@@ -355,7 +376,7 @@ function EventRow({ event }: { event: AlertEvent }) {
             {event.server_name}
           </Link>
         ) : (
-          event.server_name
+          (event.server_name ?? event.check_name)
         )}
         {/* On a narrow page the message goes under the server. */}
         <div className="mt-1 font-normal whitespace-normal text-muted-foreground @xl/page:hidden">
@@ -422,8 +443,10 @@ function Rules({ me }: { me: Me }) {
   const rules = useQuery(alertRulesQuery)
   const channels = useQuery(alertChannelsQuery)
   const groups = useQuery(groupsQuery)
-  // Someone who may not see servers still sees the rules, without names.
+  // Someone who may not see servers or checks still sees the rules,
+  // without names.
   const servers = useQuery({ ...serversQuery, retry: false })
+  const checks = useQuery({ ...uptimeChecksQuery, retry: false })
   const [task, setTask] = useState<RuleTask | null>(null)
 
   const list = rules.data ?? []
@@ -436,13 +459,21 @@ function Rules({ me }: { me: Me }) {
       return server ? server.name : "One server"
     }
 
+    if (rule.check_id) {
+      const check = checks.data?.find((item) => item.id === rule.check_id)
+
+      return check ? check.name : "One check"
+    }
+
+    const things = isCheckKind(rule.kind) ? "Checks" : "Servers"
+
     if (rule.group_id) {
       const group = groups.data?.find((item) => item.id === rule.group_id)
 
-      return group ? `Group ${group.name}` : "One group"
+      return group ? `${things} in ${group.name}` : "One group"
     }
 
-    return "Every server"
+    return isCheckKind(rule.kind) ? "Every check" : "Every server"
   }
 
   const channelNames = (rule: AlertRule) =>
@@ -454,7 +485,8 @@ function Rules({ me }: { me: Me }) {
   // The form starts from the groups and channels: where a new rule may go,
   // and which channel to preselect. Opened before they arrive it would
   // start from nothing, such as "Every server" for a group manager.
-  const isFormReady = !groups.isPending && !channels.isPending
+  const isFormReady =
+    !groups.isPending && !channels.isPending && !checks.isPending
 
   const addButton = canManage ? (
     <Button disabled={!isFormReady} onClick={() => setTask({ kind: "create" })}>
@@ -578,6 +610,7 @@ function Rules({ me }: { me: Me }) {
             rule={task.kind === "edit" ? task.rule : undefined}
             groups={groups.data ?? []}
             servers={servers.data ?? []}
+            checks={checks.data ?? []}
             channels={channels.data?.channels ?? []}
             onDone={() => setTask(null)}
           />
@@ -604,6 +637,10 @@ function scopeValue(rule?: AlertRule): string {
     return `server:${rule.server_id}`
   }
 
+  if (rule?.check_id) {
+    return `check:${rule.check_id}`
+  }
+
   if (rule?.group_id) {
     return `group:${rule.group_id}`
   }
@@ -616,6 +653,7 @@ function RuleForm({
   rule,
   groups,
   servers,
+  checks,
   channels,
   onDone,
 }: {
@@ -623,6 +661,7 @@ function RuleForm({
   rule?: AlertRule
   groups: Group[]
   servers: Server[]
+  checks: UptimeCheck[]
   channels: AlertChannel[]
   onDone: () => void
 }) {
@@ -632,6 +671,7 @@ function RuleForm({
   const [threshold, setThreshold] = useState(
     rule?.threshold_pct === undefined ? "90" : String(rule.threshold_pct)
   )
+  const [days, setDays] = useState(String(rule?.threshold_days ?? 14))
   const [minutes, setMinutes] = useState(
     rule ? String(rule.duration_seconds / 60) : "2"
   )
@@ -652,26 +692,47 @@ function RuleForm({
   )
   const [isEnabled, setIsEnabled] = useState(rule?.is_enabled ?? true)
 
-  const isMetric = kind !== "offline"
+  const isMetric = kind === "cpu" || kind === "memory" || kind === "disk"
+  const isCheck = isCheckKind(kind)
   const allowedGroups = groups.filter((group) =>
     can(me, "alert.manage", group.id)
   )
-  const allowedServers = servers.filter((server) =>
-    can(me, "alert.manage", server.group_id)
-  )
+  const things = isCheck ? "check" : "server"
   const scopeItems = [
     ...(managesAll(me) || scope === EVERYWHERE
-      ? [{ value: EVERYWHERE, label: "Every server" }]
+      ? [{ value: EVERYWHERE, label: `Every ${things}` }]
       : []),
     ...allowedGroups.map((group) => ({
       value: `group:${group.id}`,
-      label: `Servers in ${group.name}`,
+      label: `${isCheck ? "Checks" : "Servers"} in ${group.name}`,
     })),
-    ...allowedServers.map((server) => ({
-      value: `server:${server.id}`,
-      label: server.name,
-    })),
+    ...(isCheck
+      ? checks
+          .filter((check) => can(me, "alert.manage", check.group_id))
+          .map((check) => ({ value: `check:${check.id}`, label: check.name }))
+      : servers
+          .filter((server) => can(me, "alert.manage", server.group_id))
+          .map((server) => ({
+            value: `server:${server.id}`,
+            label: server.name,
+          }))),
   ]
+
+  // A server rule cannot cover a check, nor the other way round: a scope of
+  // the other family goes back to the first one allowed.
+  function changeKind(next: AlertRuleKind) {
+    setKind(next)
+
+    if (isCheckKind(next) !== isCheck && /^(server|check):/.test(scope)) {
+      const group = allowedGroups[0]
+
+      setScope(managesAll(me) || !group ? EVERYWHERE : `group:${group.id}`)
+    }
+
+    if (isCheckKind(next) && !isCheck) {
+      setMinutes("0")
+    }
+  }
 
   const save = useMutation({
     mutationFn: () => {
@@ -680,9 +741,12 @@ function RuleForm({
         name: name.trim(),
         kind,
         threshold_pct: isMetric ? Number(threshold) : undefined,
-        duration_seconds: Math.round(Number(minutes) * 60),
+        threshold_days: kind === "cert_expiring" ? Number(days) : undefined,
+        duration_seconds:
+          kind === "cert_expiring" ? 0 : Math.round(Number(minutes) * 60),
         group_id: scopeKind === "group" ? scopeId : undefined,
         server_id: scopeKind === "server" ? scopeId : undefined,
+        check_id: scopeKind === "check" ? scopeId : undefined,
         is_enabled: isEnabled,
         channel_ids: channelIds,
       }
@@ -705,13 +769,18 @@ function RuleForm({
 
   // The same limits the server keeps, so the button says it before a
   // round trip does.
-  const minMinutes = isMetric ? 0 : 1
+  const minMinutes = kind === "offline" ? 1 : 0
   const isMinutesValid =
-    minutes !== "" && Number(minutes) >= minMinutes && Number(minutes) <= 1440
+    kind === "cert_expiring" ||
+    (minutes !== "" && Number(minutes) >= minMinutes && Number(minutes) <= 1440)
   const isThresholdValid =
     !isMetric ||
     (threshold !== "" && Number(threshold) > 0 && Number(threshold) <= 100)
-  const isComplete = name.trim() !== "" && isMinutesValid && isThresholdValid
+  const isDaysValid =
+    kind !== "cert_expiring" ||
+    (/^\d+$/.test(days) && Number(days) >= 1 && Number(days) <= 365)
+  const isComplete =
+    name.trim() !== "" && isMinutesValid && isThresholdValid && isDaysValid
 
   function submit(event: FormEvent) {
     event.preventDefault()
@@ -734,7 +803,7 @@ function RuleForm({
         <DialogDescription>
           {rule
             ? "Alerts this rule has open now are closed when it is saved, without a message. If the problem is still there, it fires again."
-            : "The rule fires for each server it applies to on its own."}
+            : "The rule fires for each server or check it applies to on its own."}
         </DialogDescription>
       </DialogHeader>
 
@@ -766,7 +835,7 @@ function RuleForm({
               items={RULE_KINDS}
               value={kind}
               disabled={rule !== undefined}
-              onValueChange={(value) => setKind(value as AlertRuleKind)}
+              onValueChange={(value) => changeKind(value as AlertRuleKind)}
             >
               <SelectTrigger id="rule-kind" className="w-full">
                 <SelectValue />
@@ -808,24 +877,46 @@ function RuleForm({
                 </FieldDescription>
               </Field>
             ) : null}
-            <Field>
-              <FieldLabel htmlFor="rule-minutes">For (minutes)</FieldLabel>
-              <Input
-                id="rule-minutes"
-                type="number"
-                inputMode="decimal"
-                min={minMinutes}
-                max={1440}
-                value={minutes}
-                aria-invalid={!isMinutesValid || undefined}
-                onChange={(event) => setMinutes(event.target.value)}
-              />
-              <FieldDescription>
-                {isMetric
-                  ? "0 fires at the first check that sees it. At most 1440 (a day)."
-                  : "From 1 to 1440 (a day). A restart should not wake anyone."}
-              </FieldDescription>
-            </Field>
+            {kind === "cert_expiring" ? (
+              <Field>
+                <FieldLabel htmlFor="rule-days">Within (days)</FieldLabel>
+                <Input
+                  id="rule-days"
+                  type="number"
+                  inputMode="numeric"
+                  min={1}
+                  max={365}
+                  value={days}
+                  aria-invalid={!isDaysValid || undefined}
+                  onChange={(event) => setDays(event.target.value)}
+                />
+                <FieldDescription>
+                  From 1 to 365. Checks of https addresses read the certificate
+                  at every call.
+                </FieldDescription>
+              </Field>
+            ) : (
+              <Field>
+                <FieldLabel htmlFor="rule-minutes">For (minutes)</FieldLabel>
+                <Input
+                  id="rule-minutes"
+                  type="number"
+                  inputMode="decimal"
+                  min={minMinutes}
+                  max={1440}
+                  value={minutes}
+                  aria-invalid={!isMinutesValid || undefined}
+                  onChange={(event) => setMinutes(event.target.value)}
+                />
+                <FieldDescription>
+                  {kind === "offline"
+                    ? "From 1 to 1440 (a day). A restart should not wake anyone."
+                    : kind === "check_down"
+                      ? "0 tells at once. The check itself already waits for failures in a row."
+                      : "0 fires at the first check that sees it. At most 1440 (a day)."}
+                </FieldDescription>
+              </Field>
+            )}
           </div>
 
           <Field>
@@ -836,7 +927,7 @@ function RuleForm({
               onValueChange={(value) => setScope(value as string)}
             >
               <SelectTrigger id="rule-scope" className="w-full">
-                <SelectValue placeholder="Choose servers" />
+                <SelectValue placeholder={`Choose ${things}s`} />
               </SelectTrigger>
               <SelectContent>
                 <SelectGroup>
@@ -849,7 +940,7 @@ function RuleForm({
               </SelectContent>
             </Select>
             <FieldDescription>
-              A rule for a group also covers servers added to it later.
+              A rule for a group also covers {things}s added to it later.
             </FieldDescription>
           </Field>
 

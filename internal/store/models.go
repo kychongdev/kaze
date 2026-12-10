@@ -37,7 +37,7 @@ type AlertEvent struct {
 	RuleName           string
 	Kind               string
 	ServerID           *uuid.UUID
-	ServerName         string
+	ServerName         *string
 	GroupID            *uuid.UUID
 	Message            string
 	StartedAt          time.Time
@@ -46,6 +46,8 @@ type AlertEvent struct {
 	DeliveryError      *string
 	FiringNotifiedAt   *time.Time
 	RecoveryNotifiedAt *time.Time
+	CheckID            *uuid.UUID
+	CheckName          *string
 }
 
 type AlertRule struct {
@@ -60,6 +62,8 @@ type AlertRule struct {
 	CreatedBy       *uuid.UUID
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
+	CheckID         *uuid.UUID
+	ThresholdDays   *int32
 }
 
 type AlertRuleChannel struct {
@@ -396,6 +400,57 @@ type TerminalSession struct {
 	ClientIp    *netip.Addr
 	StartedAt   time.Time
 	EndedAt     *time.Time
+}
+
+type UptimeCheck struct {
+	ID              uuid.UUID
+	GroupID         uuid.UUID
+	Name            string
+	Kind            string
+	Url             *string
+	Method          *string
+	StatusMin       *int32
+	StatusMax       *int32
+	MustContain     *string
+	Host            *string
+	Port            *int32
+	TimeoutSeconds  int32
+	IntervalSeconds int32
+	FailuresToDown  int32
+	IsEnabled       bool
+	State           *string
+	StateSince      *time.Time
+	LastError       *string
+	CertExpiresAt   *time.Time
+	CreatedBy       *uuid.UUID
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+}
+
+type UptimeOutage struct {
+	ID        uuid.UUID
+	CheckID   uuid.UUID
+	StartedAt time.Time
+	EndedAt   *time.Time
+	Error     string
+}
+
+type UptimeResult struct {
+	CheckID    uuid.UUID
+	At         time.Time
+	IsUp       bool
+	ResponseMs *int32
+	StatusCode *int32
+	Error      *string
+}
+
+type UptimeResults1h struct {
+	CheckID       uuid.UUID
+	At            time.Time
+	Calls         int32
+	Ups           int32
+	ResponseMsAvg *int32
+	ResponseMsMax *int32
 }
 
 type User struct {
