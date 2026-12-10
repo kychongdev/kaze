@@ -23,7 +23,6 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-  DialogTrigger,
 } from "@/components/ui/dialog"
 import { Checkbox } from "@/components/ui/checkbox"
 import {
@@ -54,27 +53,50 @@ const SSH_PERMISSION = "server.install_ssh"
 
 type Method = "commands" | "ssh"
 
-/**
- * The button and dialog that add a server. A server joins by itself: the
- * dialog only makes the one-time token and shows what to run on the server.
- */
-export function AddServer({ me }: { me: Me }) {
-  const [isOpen, setIsOpen] = useState(false)
-
+/** The button that opens "Add a server", for someone who may add one. */
+export function AddServerButton({
+  me,
+  onClick,
+}: {
+  me: Me
+  onClick: () => void
+}) {
   if (!can(me, PERMISSION)) {
     return null
   }
 
   return (
-    <Dialog open={isOpen} onOpenChange={setIsOpen}>
-      <DialogTrigger render={<Button />}>
-        <PlusIcon data-icon="inline-start" />
-        Add server
-      </DialogTrigger>
+    <Button onClick={onClick}>
+      <PlusIcon data-icon="inline-start" />
+      Add server
+    </Button>
+  )
+}
+
+/**
+ * The dialog that adds a server. A server joins by itself: the dialog only
+ * makes the one-time token, or installs the agent over SSH.
+ *
+ * Render it once, where it stays mounted while open: the button that
+ * opens it moves when the first server is added.
+ */
+export function AddServer({
+  me,
+  isOpen,
+  onClose,
+}: {
+  me: Me
+  isOpen: boolean
+  onClose: () => void
+}) {
+  if (!can(me, PERMISSION)) {
+    return null
+  }
+
+  return (
+    <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
       {/* Mounted only while open, so every opening starts from an empty form. */}
-      {isOpen ? (
-        <AddServerDialog me={me} onDone={() => setIsOpen(false)} />
-      ) : null}
+      {isOpen ? <AddServerDialog me={me} onDone={onClose} /> : null}
     </Dialog>
   )
 }
@@ -123,11 +145,13 @@ function AddServerDialog({ me, onDone }: { me: Me; onDone: () => void }) {
     ) : null
 
   if (method === "ssh") {
-    const sshGroup =
-      groupId ?? (sshAllowed.length === 1 ? sshAllowed[0].id : null)
-    const sshGroupId = sshAllowed.some((group) => group.id === sshGroup)
-      ? sshGroup
-      : null
+    // A group chosen for the commands may not allow SSH. With one group
+    // that does, that one is used: there is no field to choose another.
+    const sshGroupId = sshAllowed.some((group) => group.id === groupId)
+      ? groupId
+      : sshAllowed.length === 1
+        ? sshAllowed[0].id
+        : null
 
     return (
       <InstallOverSSH

@@ -59,7 +59,9 @@ type RunState =
 
 /**
  * Upgrades every agent that runs another version than Kaze, a few at a
- * time, and shows how each went. Shown only when there is one to upgrade.
+ * time, and shows how each went. The button shows only when there is one
+ * to upgrade; an open dialog stays until it is closed, after the last
+ * agent is upgraded too.
  */
 export function UpgradeAllAgents({
   me,
@@ -68,24 +70,31 @@ export function UpgradeAllAgents({
   me: Me
   servers: Server[]
 }) {
-  const [isOpen, setIsOpen] = useState(false)
+  // The agents that were outdated when the dialog opened, or null when it
+  // is closed. The list does not change under the user while it runs.
+  const [opened, setOpened] = useState<Server[] | null>(null)
   const outdated = outdatedAgents(me, servers)
 
-  if (outdated.length === 0) {
+  if (outdated.length === 0 && opened === null) {
     return null
   }
 
   return (
-    <Dialog open={isOpen} onOpenChange={setIsOpen}>
-      <Button variant="outline" onClick={() => setIsOpen(true)}>
-        <CircleArrowUpIcon data-icon="inline-start" />
-        {`Upgrade agents (${outdated.length})`}
-      </Button>
-      {isOpen ? (
+    <Dialog
+      open={opened !== null}
+      onOpenChange={(open) => !open && setOpened(null)}
+    >
+      {outdated.length > 0 ? (
+        <Button variant="outline" onClick={() => setOpened(outdated)}>
+          <CircleArrowUpIcon data-icon="inline-start" />
+          {`Upgrade agents (${outdated.length})`}
+        </Button>
+      ) : null}
+      {opened !== null ? (
         <UpgradeDialog
           kazeVersion={me.kaze_version}
-          outdated={outdated}
-          onClose={() => setIsOpen(false)}
+          outdated={opened}
+          onClose={() => setOpened(null)}
         />
       ) : null}
     </Dialog>

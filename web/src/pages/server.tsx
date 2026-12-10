@@ -44,7 +44,7 @@ import {
 } from "@/components/ui/table"
 import { ContainerActions } from "@/features/container-actions"
 import { OpenTerminals } from "@/features/open-terminals"
-import { RepairOverSSH } from "@/features/repair-agent"
+import { RepairOverSSH, RepairOverSSHButton } from "@/features/repair-agent"
 import { UpgradeAgent } from "@/features/upgrade-agent"
 import { usePageTitle } from "@/lib/use-page-title"
 
@@ -52,6 +52,7 @@ import { usePageTitle } from "@/lib/use-page-title"
 export function ServerPage({ serverId }: { serverId: string }) {
   const { data: me } = useSuspenseQuery(meQuery)
   const server = useQuery(serverQuery(serverId))
+  const [isRepairing, setIsRepairing] = useState(false)
 
   usePageTitle(server.data?.name ?? "Server")
 
@@ -94,6 +95,11 @@ export function ServerPage({ serverId }: { serverId: string }) {
     server.data.docker_version && `Docker ${server.data.docker_version}`,
     server.data.agent_version && `agent ${server.data.agent_version}`,
   ].filter(Boolean)
+
+  const canRepair =
+    // The development server has no agent to repair.
+    server.data.agent_version !== "" &&
+    can(me, "server.install_ssh", server.data.group_id)
 
   return (
     <>
@@ -173,14 +179,21 @@ export function ServerPage({ serverId }: { serverId: string }) {
         <ServerUnreachable
           server={server.data}
           repair={
-            // The development server has no agent to repair.
-            server.data.agent_version !== "" &&
-            can(me, "server.install_ssh", server.data.group_id) ? (
-              <RepairOverSSH server={server.data} />
+            canRepair ? (
+              <RepairOverSSHButton onClick={() => setIsRepairing(true)} />
             ) : undefined
           }
         />
       )}
+      {/* Outside the part for an unreachable server: a repair that works
+          brings the server online, and the dialog stays to say so. */}
+      {canRepair ? (
+        <RepairOverSSH
+          server={server.data}
+          isOpen={isRepairing}
+          onClose={() => setIsRepairing(false)}
+        />
+      ) : null}
     </>
   )
 }

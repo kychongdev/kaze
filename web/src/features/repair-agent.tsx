@@ -1,4 +1,3 @@
-import { useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { WrenchIcon } from "lucide-react"
 
@@ -8,28 +7,45 @@ import { Button } from "@/components/ui/button"
 import { Dialog } from "@/components/ui/dialog"
 import { SSHRunDialog } from "@/features/ssh-access"
 
+/** The button that opens the repair dialog, shown while the agent is away. */
+export function RepairOverSSHButton({ onClick }: { onClick: () => void }) {
+  return (
+    <Button
+      variant="outline"
+      size="sm"
+      // Its own color: an alert's text is muted, and a muted button
+      // reads as disabled.
+      className="mt-2 text-foreground"
+      onClick={onClick}
+    >
+      <WrenchIcon data-icon="inline-start" />
+      Repair over SSH
+    </Button>
+  )
+}
+
 /**
  * Puts the current agent on a server whose agent cannot be reached, over
  * SSH, and restarts it. Show it only to someone with server.install_ssh
  * for the server's group.
+ *
+ * Render it where it stays mounted while open, not next to its button: the
+ * button goes away as soon as the agent connects again, and the dialog has
+ * to stay to say so.
  */
-export function RepairOverSSH({ server }: { server: Server }) {
+export function RepairOverSSH({
+  server,
+  isOpen,
+  onClose,
+}: {
+  server: Server
+  isOpen: boolean
+  onClose: () => void
+}) {
   const queryClient = useQueryClient()
-  const [isOpen, setIsOpen] = useState(false)
 
   return (
-    <Dialog open={isOpen} onOpenChange={setIsOpen}>
-      <Button
-        variant="outline"
-        size="sm"
-        // Its own color: an alert's text is muted, and a muted button
-        // reads as disabled.
-        className="mt-2 text-foreground"
-        onClick={() => setIsOpen(true)}
-      >
-        <WrenchIcon data-icon="inline-start" />
-        Repair over SSH
-      </Button>
+    <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
       {/* Mounted only while open: the login is gone once it closes. */}
       {isOpen ? (
         <SSHRunDialog
@@ -58,7 +74,7 @@ export function RepairOverSSH({ server }: { server: Server }) {
               queryKey: ["servers"],
             })
           }
-          onClose={() => setIsOpen(false)}
+          onClose={onClose}
         />
       ) : null}
     </Dialog>

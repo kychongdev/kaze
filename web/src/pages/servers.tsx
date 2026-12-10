@@ -1,3 +1,4 @@
+import { useState } from "react"
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
 
@@ -27,7 +28,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
-import { AddServer } from "@/features/add-server"
+import { AddServer, AddServerButton } from "@/features/add-server"
 import { UpgradeAllAgents } from "@/features/upgrade-all-agents"
 import { dateTime, timeAgo } from "@/lib/format"
 import {
@@ -51,6 +52,7 @@ export function ServersPage() {
 
   const { data: me } = useSuspenseQuery(meQuery)
   const canView = can(me, "server.view")
+  const [isAdding, setIsAdding] = useState(false)
   const servers = useQuery({ ...serversQuery, enabled: canView })
   const groups = useQuery({ ...groupsQuery, enabled: canView })
   const canSeeMetrics = can(me, "metrics.view")
@@ -98,7 +100,7 @@ export function ServersPage() {
           list.length > 0 ? (
             <>
               <UpgradeAllAgents me={me} servers={list} />
-              <AddServer me={me} />
+              <AddServerButton me={me} onClick={() => setIsAdding(true)} />
             </>
           ) : undefined
         }
@@ -121,7 +123,7 @@ export function ServersPage() {
             </EmptyDescription>
           </EmptyHeader>
           <EmptyContent>
-            <AddServer me={me} />
+            <AddServerButton me={me} onClick={() => setIsAdding(true)} />
           </EmptyContent>
         </Empty>
       ) : (
@@ -183,6 +185,10 @@ export function ServersPage() {
           </TableBody>
         </Table>
       )}
+
+      {/* One dialog for both buttons, outside the empty state: adding the
+          first server ends that state while the dialog is still open. */}
+      <AddServer me={me} isOpen={isAdding} onClose={() => setIsAdding(false)} />
     </>
   )
 }
