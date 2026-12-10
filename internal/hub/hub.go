@@ -336,6 +336,16 @@ func (h *Hub) OpenShell(ctx context.Context, serverID uuid.UUID, header tunnel.S
 	return h.open(ctx, serverID, tunnel.StreamShell, header)
 }
 
+// OpenReboot asks the agent to reboot its server. The agent answers on
+// the stream once the reboot is under way (see tunnel.ReadRebootResult).
+// Only an agent of tunnel.ProtocolReboots or later serves it; check
+// Protocol first.
+//
+// The errors are those of OpenTerminal.
+func (h *Hub) OpenReboot(ctx context.Context, serverID uuid.UUID) (net.Conn, error) {
+	return h.open(ctx, serverID, tunnel.StreamReboot, nil)
+}
+
 // open starts a stream that only an agent can serve.
 func (h *Hub) open(ctx context.Context, serverID uuid.UUID, kind tunnel.StreamType, header any) (net.Conn, error) {
 	h.mu.Lock()

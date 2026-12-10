@@ -19,6 +19,7 @@ import (
 	"github.com/kychongdev/kaze/internal/mail"
 	"github.com/kychongdev/kaze/internal/metrics"
 	"github.com/kychongdev/kaze/internal/preview"
+	"github.com/kychongdev/kaze/internal/reboot"
 	"github.com/kychongdev/kaze/internal/settings"
 	"github.com/kychongdev/kaze/internal/sshinstall"
 	"github.com/kychongdev/kaze/internal/store"
@@ -113,6 +114,7 @@ func (a *App) Serve(ctx context.Context, version string) error {
 			Alerts:   watcher,
 			Upgrades: upgrades,
 			SSH:      installer,
+			Reboots:  reboot.New(agents, a.logger),
 			Settings: settings.New(a.pool),
 			Metrics:  hostMetrics,
 			UI:       a.dashboard(ctx),

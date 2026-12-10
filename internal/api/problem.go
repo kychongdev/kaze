@@ -16,6 +16,7 @@ import (
 	"github.com/kychongdev/kaze/internal/identity"
 	"github.com/kychongdev/kaze/internal/metrics"
 	"github.com/kychongdev/kaze/internal/preview"
+	"github.com/kychongdev/kaze/internal/reboot"
 	"github.com/kychongdev/kaze/internal/sshinstall"
 	"github.com/kychongdev/kaze/internal/terminal"
 	"github.com/kychongdev/kaze/internal/tunnel"
@@ -125,6 +126,8 @@ var knownProblems = []struct {
 	{err: upgrade.ErrCurrent, status: http.StatusConflict, detail: "The agent runs the version of this Kaze already."},
 	{err: upgrade.ErrBusy, status: http.StatusConflict, detail: "This agent is being upgraded already."},
 	{err: upgrade.ErrTooOld, status: http.StatusConflict, detail: "This agent is from before Kaze could upgrade agents. Upgrade it by hand once; later upgrades work from here."},
+	{err: reboot.ErrOffline, status: http.StatusServiceUnavailable, detail: "The server is offline, so its agent cannot reboot it."},
+	{err: reboot.ErrTooOld, status: http.StatusConflict, detail: "This agent is from before Kaze could reboot servers. Upgrade the agent first."},
 	{err: hub.ErrNoAgent, status: http.StatusConflict, detail: "This server is reached without an agent, so it cannot run Compose projects or open a host terminal."},
 	{err: terminal.ErrInvalidSize, status: http.StatusBadRequest, detail: "The terminal size is out of range."},
 	{err: terminal.ErrTooManyShells, status: http.StatusConflict, detail: "Close one of your open terminals on this server first."},
@@ -169,13 +172,8 @@ func problemFor(err error) (status int, detail string, isKnown bool) {
 		return sshStatus[sshErr.Kind], sshErr.Message, true
 	}
 
-	if failed, ok := errors.AsType[*upgrade.FailedError](err); ok {
-		return http.StatusBadGateway, "The agent could not upgrade: " + failed.Reason + ".", true
-	}
-
-	// An agent says in words why it will not do something.
-	if refused, ok := errors.AsType[*tunnel.RefusedError](err); ok {
-		return http.StatusConflict, refused.Reason, true
+	if status, detail, isAgents := agentProblem(err); isAgents {
+		return status, detail, true
 	}
 
 	if dockerErr, ok := errors.AsType[*docker.Error](err); ok {
@@ -193,6 +191,25 @@ func problemFor(err error) (status int, detail string, isKnown bool) {
 	}
 
 	return http.StatusInternalServerError, "", false
+}
+
+// agentProblem answers the errors that carry an agent's own words about
+// why it did not do something. They hold no secrets.
+func agentProblem(err error) (status int, detail string, isAgents bool) {
+	if failed, ok := errors.AsType[*upgrade.FailedError](err); ok {
+		return http.StatusBadGateway, "The agent could not upgrade: " + failed.Reason + ".", true
+	}
+
+	if failed, ok := errors.AsType[*reboot.FailedError](err); ok {
+		return http.StatusBadGateway, "The server did not reboot: " + failed.Reason + ".", true
+	}
+
+	// An agent says in words why it will not do something.
+	if refused, ok := errors.AsType[*tunnel.RefusedError](err); ok {
+		return http.StatusConflict, refused.Reason, true
+	}
+
+	return 0, "", false
 }
 
 // problemBody is the JSON form of an RFC 9457 problem.

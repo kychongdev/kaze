@@ -158,6 +158,17 @@ The same connection also fixes an agent that cannot be reached through its tunne
 
 Done when: a fresh Linux server with Docker is added from the dashboard without opening a terminal on it, and an agent from before phase 8 is upgraded from the dashboard over SSH.
 
+### Reboot (added 2026-12-10)
+
+A setup script may leave a server that asks for a reboot, and Kaze never reboots by itself. A server's page has a "Reboot" button for that.
+
+- It goes through the agent, which runs `systemctl reboot`: a new stream type, `reboot`, and `tunnel.ProtocolVersion` 3. Over SSH there is the terminal for it.
+- It takes `terminal.open` for the server's group: whoever may open a shell there could reboot it from there. No new permission. Audit action `server.reboot`.
+- The button shows only when the server says `can_reboot`: its agent is connected and of protocol 3 or later, and it is not the server Kaze runs on. The API refuses the rest too.
+- The confirmation names the server, says containers come back as their restart policies say, and counts the open terminals that end. No typing of the name.
+- The page shows "Rebooting…" until the agent has gone offline and connected again, and says so when it has not come back after 5 minutes.
+- An agent that runs a Compose command or an upgrade refuses, and once it rebooted it takes no Compose command until it is gone.
+
 ## Phase 12: uptime checks
 
 Kaze checks the apps themselves, not only the servers: an address is called every minute, and an alert is sent when it stops answering or its certificate is about to run out.

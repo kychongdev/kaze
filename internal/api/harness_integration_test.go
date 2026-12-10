@@ -40,6 +40,7 @@ import (
 	"github.com/kychongdev/kaze/internal/identity"
 	"github.com/kychongdev/kaze/internal/metrics"
 	"github.com/kychongdev/kaze/internal/preview"
+	"github.com/kychongdev/kaze/internal/reboot"
 	"github.com/kychongdev/kaze/internal/secret"
 	"github.com/kychongdev/kaze/internal/settings"
 	"github.com/kychongdev/kaze/internal/sshinstall"
@@ -181,6 +182,9 @@ type harness struct {
 	server   fleet.Server
 	// agentDir is where a test puts agent binaries to hand out.
 	agentDir string
+	// rebooted is the file the agents of this harness touch instead of
+	// rebooting the machine the tests run on.
+	rebooted string
 	// sshLayout is where installs over SSH put the agent: a folder of the
 	// test, as the SSH server of a test runs on this machine.
 	sshLayout sshinstall.Layout
@@ -309,6 +313,7 @@ func newHarness(t *testing.T, options ...harnessOption) *harness {
 			Alerts:   watcher,
 			Upgrades: upgrades,
 			SSH:      installer,
+			Reboots:  reboot.New(agents, logger),
 			Settings: settings.New(pool),
 			Logger:   logger,
 		},
@@ -368,6 +373,7 @@ func newHarness(t *testing.T, options ...harnessOption) *harness {
 		publicURL: publicURL,
 		baseURL:   httpServer.URL,
 		agentDir:  agentDir,
+		rebooted:  path.Join(t.TempDir(), "rebooted"),
 		sshLayout: sshLayout,
 		timedURL:  timedURL,
 		agentURL:  agentURL,
@@ -461,6 +467,8 @@ func (h *harness) startAgent(cfg agent.Config) (stop func()) {
 	runner, err := agent.New(cfg, "test", h.logger,
 		agent.WithBackoff(agentMinBackoff, agentMaxBackoff),
 		agent.WithSampleInterval(agentSampleInterval),
+		// Never the real systemctl reboot.
+		agent.WithRebootCommand("touch", h.rebooted),
 	)
 	require.NoError(h.t, err)
 

@@ -39,6 +39,7 @@ import (
 	"github.com/kychongdev/kaze/internal/identity"
 	"github.com/kychongdev/kaze/internal/metrics"
 	"github.com/kychongdev/kaze/internal/preview"
+	"github.com/kychongdev/kaze/internal/reboot"
 	"github.com/kychongdev/kaze/internal/settings"
 	"github.com/kychongdev/kaze/internal/sshinstall"
 	"github.com/kychongdev/kaze/internal/terminal"
@@ -128,6 +129,8 @@ type Deps struct {
 	Upgrades *upgrade.Service
 	// SSH installs and repairs agents over SSH.
 	SSH *sshinstall.Service
+	// Reboots reboots servers through their agents.
+	Reboots *reboot.Service
 	// Settings keeps the Kaze-wide settings, such as the setup
 	// script.
 	Settings *settings.Service
@@ -179,6 +182,7 @@ type Server struct {
 	alerts   *alerts.Service
 	upgrades *upgrade.Service
 	ssh      *sshinstall.Service
+	reboots  *reboot.Service
 	settings *settings.Service
 	// terminalIdle closes a terminal that saw no typing and no output for this long.
 	terminalIdle time.Duration
@@ -240,6 +244,7 @@ func New(ctx context.Context, cfg Config, deps Deps, opts ...Option) (*Server, e
 		alerts:         deps.Alerts,
 		upgrades:       deps.Upgrades,
 		ssh:            deps.SSH,
+		reboots:        deps.Reboots,
 		settings:       deps.Settings,
 		metrics:        deps.Metrics,
 		terminalIdle:   cmp.Or(cfg.TerminalIdle, defaultTerminalIdle),

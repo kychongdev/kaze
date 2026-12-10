@@ -78,12 +78,23 @@ func (g *upgradeGate) endCommand() {
 
 // beginUpgrade returns why an upgrade cannot start now, or "".
 func (g *upgradeGate) beginUpgrade() string {
+	return g.begin("The agent is upgrading already.")
+}
+
+// beginReboot returns why a reboot cannot start now, or "". A reboot
+// keeps Compose commands out as an upgrade does: one would be cut off
+// half way.
+func (g *upgradeGate) beginReboot() string {
+	return g.begin("The agent is upgrading or rebooting its server. Try again when it is done.")
+}
+
+func (g *upgradeGate) begin(busy string) string {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 
 	switch {
 	case g.isUpgrading:
-		return "The agent is upgrading already."
+		return busy
 	case g.commands > 0:
 		return "A Compose command is running on this server. Try again when it is done."
 	default:

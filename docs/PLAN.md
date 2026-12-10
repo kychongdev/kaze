@@ -371,7 +371,7 @@ The agent only talks to an `https://` address. Plain `http://` is accepted for t
 
 ### Connection
 
-- The agent opens `wss://<server>/api/v1/agent/connect` with `Authorization: Bearer <credential>`, plus its agent version (`X-Kaze-Agent-Version`) and protocol version (`X-Kaze-Protocol`, now `2`).
+- The agent opens `wss://<server>/api/v1/agent/connect` with `Authorization: Bearer <credential>`, plus its agent version (`X-Kaze-Agent-Version`) and protocol version (`X-Kaze-Protocol`, now `3`).
 - The server checks the credential and protocol version, upgrades to WebSocket and wraps the connection in a yamux session. Either side can then open streams.
 - One session per server. A new connection from the same server replaces the old one.
 - The server marks the server offline the moment the session closes. Each side pings the other every 30 seconds and gives the connection up when no answer comes within 10, so a server that lost power is noticed in under a minute.
@@ -385,9 +385,11 @@ The agent only talks to an `https://` address. Plain `http://` is accepted for t
 
 Every stream starts with a 1-byte type and a length-prefixed JSON header (4 bytes of length, at most 64 KiB). The other side answers with one byte: `0` to accept, or `1` followed by a length-prefixed reason to refuse. So a stream that cannot be served fails with words ("Docker is not reachable on this server"), not with a connection that just closes.
 
-`docker`, `terminal`, `tcp`, `command`, `upgrade` and `shell` (opened by Kaze) and `metrics` (opened by the agent) are served. An agent refuses a type it does not know and says that it must be upgraded; Kaze refuses every stream an agent opens except `metrics`.
+`docker`, `terminal`, `tcp`, `command`, `upgrade`, `shell` and `reboot` (opened by Kaze) and `metrics` (opened by the agent) are served. An agent refuses a type it does not know and says that it must be upgraded; Kaze refuses every stream an agent opens except `metrics`.
 
 Serving `terminal` and `metrics` did not need a new protocol version: version 1 already described the stream, and an agent from before phase 4 refuses it with words ("upgrade the agent") while its Docker streams keep working. A new version would have locked those agents out of everything. The same holds for `upgrade` (phase 8), with more reason: a new version would have locked out the very agents that need upgrading.
+
+`reboot` did get protocol 3, though nothing else changed: the server page offers the button only to an agent that can reboot, and the version is how Kaze knows before it asks. Kaze speaks 1 to 3, so older agents still connect.
 
 | Type | Header | Body |
 |---|---|---|
@@ -398,6 +400,7 @@ Serving `terminal` and `metrics` did not need a new protocol version: version 1 
 | `command` | `name` (from the allowlist), typed arguments, `project` | Stdin carries the files; frames back: `stdout`, `stderr`, `exit`, and from protocol 2 `installed` once the project's files are on disk |
 | `metrics` | none | Newline-delimited JSON samples, from the agent, at most 64 KiB each, 64 disks and 64 interfaces |
 | `upgrade` | `version`, and per platform (`linux/amd64`) the binary's `sha256` and `size` | One JSON line from the agent once it is done: empty, or `error` in words |
+| `reboot` (protocol 3) | none | The agent runs `systemctl reboot`, then answers one JSON line: empty, or `error` in words. The line may not come: the server going down takes the stream with it, which Kaze takes as a reboot under way. Refused while a Compose command or an upgrade runs |
 
 Rules for specific streams:
 

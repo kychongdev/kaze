@@ -557,6 +557,7 @@ func TestStreamType_String(t *testing.T) {
 	assert.Equal(t, "metrics", StreamMetrics.String())
 	assert.Equal(t, "upgrade", StreamUpgrade.String())
 	assert.Equal(t, "shell", StreamShell.String())
+	assert.Equal(t, "reboot", StreamReboot.String())
 	assert.Equal(t, "unknown(0)", StreamType(0).String())
 	assert.Equal(t, "unknown(99)", StreamType(99).String())
 }
@@ -566,8 +567,10 @@ func TestStreamType_String(t *testing.T) {
 func TestStreamType_ValuesAreFixed(t *testing.T) {
 	t.Parallel()
 
-	assert.Equal(t, 2, ProtocolVersion)
+	assert.Equal(t, 3, ProtocolVersion)
 	assert.Equal(t, 2, ProtocolKeepsShells)
+	assert.Equal(t, 3, ProtocolReboots)
+	assert.Equal(t, StreamReboot, StreamType(8))
 	assert.Equal(t, StreamDocker, StreamType(1))
 	assert.Equal(t, StreamTerminal, StreamType(2))
 	assert.Equal(t, StreamTCP, StreamType(3))

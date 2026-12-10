@@ -122,8 +122,8 @@ function ScriptRules() {
         them.
       </li>
       <li>
-        Kaze does not reboot the server. It says so when the server asks for
-        one.
+        Kaze does not reboot the server by itself. It says so when the server
+        asks for one; the server&apos;s page has a Reboot button.
       </li>
       <li>The audit log keeps a fingerprint of each version, not its text.</li>
     </ul>

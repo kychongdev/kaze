@@ -33,6 +33,9 @@ const (
 	// is attached: it opens, attaches to, ends or lists them. Since
 	// ProtocolKeepsShells.
 	StreamShell StreamType = 7
+	// StreamReboot asks the agent to reboot its server. Since
+	// ProtocolReboots.
+	StreamReboot StreamType = 8
 )
 
 const (
@@ -69,6 +72,8 @@ func (t StreamType) String() string {
 		return "upgrade"
 	case StreamShell:
 		return "shell"
+	case StreamReboot:
+		return "reboot"
 	default:
 		return fmt.Sprintf("unknown(%d)", byte(t))
 	}

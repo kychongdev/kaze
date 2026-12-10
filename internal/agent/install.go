@@ -71,11 +71,11 @@ func Install(ctx context.Context, params InstallParams) error {
 	service := filepath.Base(params.UnitPath)
 
 	steps := [][]string{
-		{"systemctl", "daemon-reload"},
-		{"systemctl", "enable", service},
+		{systemctl, "daemon-reload"},
+		{systemctl, "enable", service},
 		// restart, not start: an agent that is already running must pick
 		// up a new config file.
-		{"systemctl", "restart", service},
+		{systemctl, "restart", service},
 	}
 
 	for _, step := range steps {

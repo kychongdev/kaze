@@ -89,6 +89,10 @@ type Agent struct {
 
 	// shells holds the shells kept between streams.
 	shells *shellKeeper
+
+	// rebootCommand reboots the server: systemctl reboot, or a stand-in
+	// in tests.
+	rebootCommand []string
 }
 
 // Option changes how an Agent behaves.
@@ -166,6 +170,8 @@ func New(cfg Config, version string, logger *slog.Logger, opts ...Option) (*Agen
 		dockerCLI:   defaultDockerCLI,
 
 		shells: newShellKeeper(logger),
+
+		rebootCommand: defaultRebootCommand,
 	}
 
 	if self, err := os.Executable(); err == nil {
@@ -385,6 +391,8 @@ func (a *Agent) handleStream(ctx context.Context, stream *tunnel.Incoming) {
 		a.serveUpgrade(ctx, stream)
 	case tunnel.StreamShell:
 		a.serveShell(ctx, stream)
+	case tunnel.StreamReboot:
+		a.serveReboot(ctx, stream)
 	default:
 		a.refuse(ctx, stream, "This agent does not know this kind of stream. Upgrade the agent.")
 	}

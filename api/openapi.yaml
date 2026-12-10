@@ -863,6 +863,31 @@ paths:
         default:
           $ref: "#/components/responses/Problem"
 
+  /servers/{id}/reboot:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [servers]
+      operationId: rebootServer
+      summary: Reboot the server through its agent.
+      description: |
+        The agent runs `systemctl reboot`. The answer comes once the reboot
+        is under way; the agent goes offline with the server and connects
+        again once it is up. Containers come back as their restart policies
+        say, and open terminals end.
+
+        It takes `terminal.open`: whoever may open a shell on the server
+        could reboot it from there. Only an agent that says `can_reboot`
+        does it, and never the server Kaze itself runs on. An agent that
+        runs a Compose command refuses until the command is done.
+      x-kaze-access: permission:terminal.open
+      x-kaze-audit: server.reboot
+      responses:
+        "204":
+          description: The reboot is under way.
+        default:
+          $ref: "#/components/responses/Problem"
+
   /groups/{id}/enrollment-tokens:
     parameters:
       - $ref: "#/components/parameters/Id"
@@ -3780,7 +3805,7 @@ components:
 
     Server:
       type: object
-      required: [id, group_id, name, status, hostname, os, arch, kernel, agent_version, docker_version, is_kaze_host, keeps_terminals, open_terminals, terminal_idle_minutes, created_at]
+      required: [id, group_id, name, status, hostname, os, arch, kernel, agent_version, docker_version, is_kaze_host, keeps_terminals, can_reboot, open_terminals, terminal_idle_minutes, created_at]
       properties:
         id:
           type: string
@@ -3826,6 +3851,12 @@ components:
             True while the server's agent is connected and keeps terminals
             running when the browser reloads or leaves. An older agent ends
             them with the connection.
+        can_reboot:
+          type: boolean
+          description: |
+            True while the server's agent is connected and can reboot the
+            server (`POST /servers/{id}/reboot`). False for an older agent
+            and for the server Kaze itself runs on.
         open_terminals:
           type: integer
           description: |

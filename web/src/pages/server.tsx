@@ -44,8 +44,15 @@ import {
 } from "@/components/ui/table"
 import { ContainerActions } from "@/features/container-actions"
 import { OpenTerminals } from "@/features/open-terminals"
+import { RebootProgress, RebootServer } from "@/features/reboot-server"
 import { RepairOverSSH, RepairOverSSHButton } from "@/features/repair-agent"
 import { UpgradeAgent } from "@/features/upgrade-agent"
+import {
+  REBOOT_LIMIT_MS,
+  rebootPhase,
+  seen,
+  type RebootWatch,
+} from "@/lib/reboot"
 import { usePageTitle } from "@/lib/use-page-title"
 
 /** One server: what it is, and the containers on it. */
@@ -53,6 +60,8 @@ export function ServerPage({ serverId }: { serverId: string }) {
   const { data: me } = useSuspenseQuery(meQuery)
   const server = useQuery(serverQuery(serverId))
   const [isRepairing, setIsRepairing] = useState(false)
+  // A reboot asked for on this page, until it is dismissed.
+  const [rebooting, setRebooting] = useState<RebootWatch | null>(null)
 
   usePageTitle(server.data?.name ?? "Server")
 
@@ -100,6 +109,29 @@ export function ServerPage({ serverId }: { serverId: string }) {
     // The development server has no agent to repair.
     server.data.agent_version !== "" &&
     can(me, "server.install_ssh", server.data.group_id)
+
+  // Noted while rendering, from the status the page polls: the server has
+  // to be seen offline before its coming online means it is back.
+  if (rebooting !== null && seen(rebooting, server.data.status) !== rebooting) {
+    setRebooting(seen(rebooting, server.data.status))
+  }
+
+  const rebootState =
+    rebooting === null ? null : rebootPhase(rebooting, server.data.status)
+
+  function watchReboot() {
+    const startedAt = Date.now()
+
+    setRebooting({ startedAt, sawOffline: false, isLate: false })
+    // Fires once; a later reboot has another startedAt and is not touched.
+    window.setTimeout(() => {
+      setRebooting((current) =>
+        current?.startedAt === startedAt
+          ? { ...current, isLate: true }
+          : current
+      )
+    }, REBOOT_LIMIT_MS)
+  }
 
   return (
     <>
@@ -153,9 +185,23 @@ export function ServerPage({ serverId }: { serverId: string }) {
                 Terminal
               </Link>
             ) : null}
+            {/* can_reboot is false for older agents and for Kaze's own
+                server. Hidden while a reboot asked for here is going on. */}
+            {server.data.can_reboot &&
+            (rebootState === null || rebootState === "back") &&
+            can(me, "terminal.open", server.data.group_id) ? (
+              <RebootServer server={server.data} onRebooting={watchReboot} />
+            ) : null}
           </>
         }
       />
+      {rebootState !== null ? (
+        <RebootProgress
+          name={server.data.name}
+          phase={rebootState}
+          onDismiss={() => setRebooting(null)}
+        />
+      ) : null}
       {server.data.status === "online" &&
       // Kaze's own host is upgraded like any other server. Only the
       // development server, which Kaze reaches without an agent, has no
