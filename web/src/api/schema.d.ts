@@ -572,6 +572,36 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/servers/{id}/reboot": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reboot the server through its agent.
+         * @description The agent runs `systemctl reboot`. The answer comes once the reboot
+         *     is under way; the agent goes offline with the server and connects
+         *     again once it is up. Containers come back as their restart policies
+         *     say, and open terminals end.
+         *
+         *     It takes `terminal.open`: whoever may open a shell on the server
+         *     could reboot it from there. Only an agent that says `can_reboot`
+         *     does it, and never the server Kaze itself runs on. An agent that
+         *     runs a Compose command refuses until the command is done.
+         */
+        post: operations["rebootServer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/groups/{id}/enrollment-tokens": {
         parameters: {
             query?: never;
@@ -2617,6 +2647,12 @@ export interface components {
              */
             keeps_terminals: boolean;
             /**
+             * @description True while the server's agent is connected and can reboot the
+             *     server (`POST /servers/{id}/reboot`). False for an older agent
+             *     and for the server Kaze itself runs on.
+             */
+            can_reboot: boolean;
+            /**
              * @description How many terminals are open on the server, everyone's. Upgrading
              *     the agent ends them.
              */
@@ -4319,6 +4355,27 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["AgentUpgrade"];
                 };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    rebootServer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The reboot is under way. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Problem"];
         };

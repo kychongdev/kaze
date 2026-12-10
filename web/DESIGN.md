@@ -50,8 +50,9 @@ Dial: ENERGY 1 / RHYTHM 2 / MOTION 1
 ## Layout
 
 - The areas of Kaze are in a sidebar on the left (the shadcn sidebar):
-  servers, the audit log for those who may read it, and for superadmins
-  groups, users and roles under "Administration". The account menu is at its foot. It folds to a strip of
+  servers, the audit log for those who may read it, and under
+  "Administration" groups, users and roles for superadmins, and Settings for
+  whoever may read or change them. The account menu is at its foot. It folds to a strip of
   icons (the button in the top row, or Ctrl+B / Cmd+B outside a text field),
   and the browser remembers that. On a phone it is a panel over the page.
 - The sidebar takes its share of the window, so a table drops columns by
