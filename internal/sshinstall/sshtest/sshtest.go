@@ -74,6 +74,11 @@ func Start(t *testing.T, options Options) *Server {
 
 			return nil, errors.New("refused")
 		},
+		// Offered and refused without a question, as OpenSSH does when it
+		// has keyboard-interactive on and no PAM behind it.
+		KeyboardInteractiveCallback: func(ssh.ConnMetadata, ssh.KeyboardInteractiveChallenge) (*ssh.Permissions, error) {
+			return nil, errors.New("refused")
+		},
 		PublicKeyCallback: func(meta ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
 			if meta.User() == options.User && options.AuthorizedKey != nil &&
 				bytes.Equal(key.Marshal(), options.AuthorizedKey.Marshal()) {

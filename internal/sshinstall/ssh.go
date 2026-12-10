@@ -245,7 +245,12 @@ func handshakeError(err error) error {
 	switch {
 	case errors.Is(err, errHostKeyRead), errors.Is(err, errHostKeyMismatch):
 		return err
-	case strings.Contains(err.Error(), "unable to authenticate"):
+	case strings.Contains(err.Error(), "unable to authenticate"),
+		// The server listed keyboard-interactive and refused it without a
+		// question, as OpenSSH without PAM does after a wrong password.
+		// x/crypto reports that as an unexpected SSH_MSG_USERAUTH_FAILURE
+		// (51) instead of as a refused login.
+		strings.Contains(err.Error(), "unexpected message type 51 "):
 		return newError(KindLogin, "The server refused the login. Check the user name, and the password or key.")
 	default:
 		return newError(KindUnreachable, "The SSH connection could not be set up: "+err.Error()+".")
