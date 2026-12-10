@@ -490,6 +490,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agents/upgrade": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Upgrade every agent that runs another version than Kaze (server-sent events).
+         * @description Upgrades, a few at a time, the agents of every server the user may
+         *     upgrade whose agent runs another version than this Kaze. Each
+         *     `server` message carries an `AgentUpgradeProgress`: once when the
+         *     server's upgrade starts and once when it ended. A server whose agent
+         *     cannot be reached is listed as `unreachable`, for a repair over SSH.
+         *     The stream ends with a `done` message carrying an `AgentUpgradeTotals`.
+         */
+        post: operations["upgradeAllAgents"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/servers/{id}/ssh-repair": {
         parameters: {
             query?: never;
@@ -2622,6 +2647,21 @@ export interface components {
             /** Format: date-time */
             expires_at: string;
         };
+        AgentUpgradeProgress: {
+            /** Format: uuid */
+            server_id: string;
+            server_name: string;
+            from_version: string;
+            /** @enum {string} */
+            status: "upgrading" | "upgraded" | "failed" | "unreachable";
+            /** @description Why an upgrade failed, or why the agent cannot be reached. */
+            detail?: string;
+        };
+        AgentUpgradeTotals: {
+            upgraded: number;
+            failed: number;
+            unreachable: number;
+        };
         SSHTarget: {
             /** @description The server's address, a host name or an IP address. */
             host: string;
@@ -4179,6 +4219,19 @@ export interface operations {
                     "application/json": components["schemas"]["EnrollmentToken"];
                 };
             };
+            default: components["responses"]["Problem"];
+        };
+    };
+    upgradeAllAgents: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["EventStream"];
             default: components["responses"]["Problem"];
         };
     };

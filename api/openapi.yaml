@@ -783,6 +783,26 @@ paths:
         default:
           $ref: "#/components/responses/Problem"
 
+  /agents/upgrade:
+    post:
+      tags: [servers]
+      operationId: upgradeAllAgents
+      summary: Upgrade every agent that runs another version than Kaze (server-sent events).
+      description: |
+        Upgrades, a few at a time, the agents of every server the user may
+        upgrade whose agent runs another version than this Kaze. Each
+        `server` message carries an `AgentUpgradeProgress`: once when the
+        server's upgrade starts and once when it ended. A server whose agent
+        cannot be reached is listed as `unreachable`, for a repair over SSH.
+        The stream ends with a `done` message carrying an `AgentUpgradeTotals`.
+      x-kaze-access: permission:server.upgrade_agent
+      x-kaze-audit: server.upgrade_all_agents
+      responses:
+        "200":
+          $ref: "#/components/responses/EventStream"
+        default:
+          $ref: "#/components/responses/Problem"
+
   /servers/{id}/ssh-repair:
     parameters:
       - $ref: "#/components/parameters/Id"
@@ -3840,6 +3860,35 @@ components:
         expires_at:
           type: string
           format: date-time
+
+    AgentUpgradeProgress:
+      type: object
+      required: [server_id, server_name, from_version, status]
+      properties:
+        server_id:
+          type: string
+          format: uuid
+        server_name:
+          type: string
+        from_version:
+          type: string
+        status:
+          type: string
+          enum: [upgrading, upgraded, failed, unreachable]
+        detail:
+          type: string
+          description: Why an upgrade failed, or why the agent cannot be reached.
+
+    AgentUpgradeTotals:
+      type: object
+      required: [upgraded, failed, unreachable]
+      properties:
+        upgraded:
+          type: integer
+        failed:
+          type: integer
+        unreachable:
+          type: integer
 
     SSHTarget:
       type: object

@@ -106,6 +106,11 @@ func (r streamResponse) VisitRepairAgentOverSSHResponse(w http.ResponseWriter) e
 	return r.serve(w)
 }
 
+// VisitUpgradeAllAgentsResponse implements the generated response type.
+func (r streamResponse) VisitUpgradeAllAgentsResponse(w http.ResponseWriter) error {
+	return r.serve(w)
+}
+
 // stream returns the response for an event stream. run produces the
 // messages and returns when the stream is over.
 //

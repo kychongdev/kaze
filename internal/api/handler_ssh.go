@@ -13,7 +13,8 @@ const (
 	// defaultSSHPort is the port asked for when none is given.
 	defaultSSHPort = 22
 
-	eventStep = "step"
+	eventStep   = "step"
+	eventServer = "server"
 )
 
 // ReadSSHHostKey connects to a server without logging in and answers its
