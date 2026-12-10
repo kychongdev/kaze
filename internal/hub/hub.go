@@ -349,6 +349,28 @@ func (h *Hub) OpenReboot(ctx context.Context, serverID uuid.UUID) (net.Conn, err
 	return h.open(ctx, serverID, tunnel.StreamReboot, nil)
 }
 
+// OpenBackup asks the agent to copy volumes to storage. The agent answers
+// on the stream once every volume is done (see tunnel.ReadBackupResult);
+// closing the stream before that cancels the backup. Only an agent of
+// tunnel.ProtocolBackups or later serves it; check Protocol first.
+//
+// The header holds storage keys: it must not be logged. The errors are
+// those of OpenTerminal.
+func (h *Hub) OpenBackup(ctx context.Context, serverID uuid.UUID, header tunnel.BackupHeader) (net.Conn, error) {
+	return h.open(ctx, serverID, tunnel.StreamBackup, header)
+}
+
+// OpenRestore asks the agent to copy a backup into a volume. The agent
+// answers on the stream once it is done (see tunnel.ReadRestoreResult).
+// Only an agent of tunnel.ProtocolBackups or later serves it; check
+// Protocol first.
+//
+// The header holds storage keys and the backup's key: it must not be
+// logged. The errors are those of OpenTerminal.
+func (h *Hub) OpenRestore(ctx context.Context, serverID uuid.UUID, header tunnel.RestoreHeader) (net.Conn, error) {
+	return h.open(ctx, serverID, tunnel.StreamRestore, header)
+}
+
 // open starts a stream that only an agent can serve.
 func (h *Hub) open(ctx context.Context, serverID uuid.UUID, kind tunnel.StreamType, header any) (net.Conn, error) {
 	h.mu.Lock()

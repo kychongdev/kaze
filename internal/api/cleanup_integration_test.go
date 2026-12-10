@@ -99,7 +99,7 @@ func TestCleanup_Plans(t *testing.T) {
 	admin.post("/cleanup-plans/"+plan.Id.String()+"/run", nil).expect(http.StatusAccepted).decode(&queued)
 	require.Len(t, queued, 1)
 
-	run := h.awaitCleanupRun(admin, plan.Id.String(), openapi.Manual)
+	run := h.awaitCleanupRun(admin, plan.Id.String(), openapi.CleanupRunTriggerManual)
 	assert.Nil(t, run.Error)
 	assert.Empty(t, run.Failures)
 	assert.Equal(t, "local", run.ServerName)
@@ -122,7 +122,7 @@ func TestCleanup_Plans(t *testing.T) {
 	admin.post("/cleanup-plans", daily).expect(http.StatusCreated).decode(&scheduled)
 	h.clock.Advance(10 * time.Minute)
 
-	h.awaitCleanupRun(admin, scheduled.Id.String(), openapi.Schedule)
+	h.awaitCleanupRun(admin, scheduled.Id.String(), openapi.CleanupRunTriggerSchedule)
 
 	admin.get("/cleanup-plans").expect(http.StatusOK).decode(&listed)
 

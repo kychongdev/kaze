@@ -567,10 +567,13 @@ func TestStreamType_String(t *testing.T) {
 func TestStreamType_ValuesAreFixed(t *testing.T) {
 	t.Parallel()
 
-	assert.Equal(t, 3, ProtocolVersion)
+	assert.Equal(t, 4, ProtocolVersion)
 	assert.Equal(t, 2, ProtocolKeepsShells)
 	assert.Equal(t, 3, ProtocolReboots)
+	assert.Equal(t, 4, ProtocolBackups)
 	assert.Equal(t, StreamReboot, StreamType(8))
+	assert.Equal(t, StreamBackup, StreamType(9))
+	assert.Equal(t, StreamRestore, StreamType(10))
 	assert.Equal(t, StreamDocker, StreamType(1))
 	assert.Equal(t, StreamTerminal, StreamType(2))
 	assert.Equal(t, StreamTCP, StreamType(3))

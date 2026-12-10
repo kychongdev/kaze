@@ -22,13 +22,14 @@ import (
 	"github.com/kychongdev/kaze/internal/docker"
 	"github.com/kychongdev/kaze/internal/fleet"
 	"github.com/kychongdev/kaze/internal/hub"
+	"github.com/kychongdev/kaze/internal/schedule"
 	"github.com/kychongdev/kaze/internal/store"
 )
 
 // How often a plan runs.
 const (
-	FrequencyDaily  = "daily"
-	FrequencyWeekly = "weekly"
+	FrequencyDaily  = schedule.Daily
+	FrequencyWeekly = schedule.Weekly
 )
 
 // What started a run.
@@ -455,26 +456,11 @@ func (s *Service) ServersOf(ctx context.Context, plan PlanParams) ([]fleet.Serve
 // NextRun returns when a plan's schedule next asks for a run after now:
 // the next time its time of day comes, on its weekday for a weekly plan.
 func NextRun(plan PlanParams, now time.Time, location *time.Location) time.Time {
-	local := now.In(location)
-	hour, minute := plan.Minute/60, plan.Minute%60
+	return schedule.Next(plan.schedule(), now, location)
+}
 
-	for offset := range 8 {
-		date := local.AddDate(0, 0, offset)
-		candidate := time.Date(date.Year(), date.Month(), date.Day(), hour, minute, 0, 0, location)
-
-		if !candidate.After(now) {
-			continue
-		}
-
-		if plan.Frequency == FrequencyWeekly && plan.Weekday != nil && int(candidate.Weekday()) != *plan.Weekday {
-			continue
-		}
-
-		return candidate
-	}
-
-	// Not reached: within 8 days every weekday comes after now.
-	return now.Add(day)
+func (p PlanParams) schedule() schedule.Schedule {
+	return schedule.Schedule{Frequency: p.Frequency, Weekday: p.Weekday, Minute: p.Minute}
 }
 
 func checkPlan(params PlanParams) (PlanParams, error) {
@@ -500,20 +486,12 @@ func checkPlan(params PlanParams) (PlanParams, error) {
 }
 
 func checkSchedule(params PlanParams) (PlanParams, error) {
-	switch params.Frequency {
-	case FrequencyDaily:
-		params.Weekday = nil
-	case FrequencyWeekly:
-		if params.Weekday == nil || *params.Weekday < 0 || *params.Weekday > 6 {
-			return params, invalid("A weekly plan needs its day of the week.")
-		}
-	default:
-		return params, invalid("A plan runs daily or weekly.")
+	checked, reason := schedule.Check(params.schedule())
+	if reason != "" {
+		return params, invalid(reason)
 	}
 
-	if params.Minute < 0 || params.Minute >= minutesInDay {
-		return params, invalid("The time of day is between 00:00 and 23:59.")
-	}
+	params.Weekday = checked.Weekday
 
 	return params, nil
 }

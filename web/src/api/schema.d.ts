@@ -2407,6 +2407,203 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/backup-destinations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The destinations of the groups the user holds `backup.view` or `backup.manage` for, by name. */
+        get: operations["listBackupDestinations"];
+        put?: never;
+        /**
+         * @description Needs `backup.manage` for the group. Kaze first writes a small object
+         *     to the bucket and deletes it, and refuses the destination when that
+         *     fails. It makes the key backups are encrypted with and returns its
+         *     secret half once, as `key`: Kaze never shows it again, and without a
+         *     copy the backups cannot be opened if Kaze itself is lost.
+         */
+        post: operations["createBackupDestination"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backup-destinations/{destinationId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                destinationId: components["parameters"]["DestinationId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** Change where a destination points. An empty secret key keeps the stored one; the backup key never changes. */
+        put: operations["updateBackupDestination"];
+        post?: never;
+        /** Remove a destination and Kaze's record of its backups. The backups stay in the storage. 409 while plans use it. */
+        delete: operations["deleteBackupDestination"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backup-plans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The plans of servers in the groups the user holds `backup.view` or `backup.manage` for. */
+        get: operations["listBackupPlans"];
+        put?: never;
+        /** Needs `backup.manage` for the group of the plan's server. The destination must be in that group. */
+        post: operations["createBackupPlan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backup-plans/{planId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                planId: components["parameters"]["PlanId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** Replace a plan's settings. Turning it off drops its waiting run. */
+        put: operations["updateBackupPlan"];
+        post?: never;
+        /** Remove a plan. Its runs and backups stay; retention no longer deletes the backups. */
+        delete: operations["deleteBackupPlan"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backup-plans/{planId}/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                planId: components["parameters"]["PlanId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run a plan now, or as soon as its server is online. 409 when the plan waits for its server already. */
+        post: operations["runBackupPlan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backup-runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Runs of backup plans, newest first, on the servers of the groups the user holds `backup.view` or `backup.manage` for. */
+        get: operations["listBackupRuns"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Backups in storage, newest first, of the groups the user holds `backup.view` or `backup.manage` for. */
+        get: operations["listBackups"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backups/{backupId}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                backupId: components["parameters"]["BackupId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * @description Copies the backup into a volume of a server, which may be another
+         *     server than the one it was made on. Needs `backup.restore` for the
+         *     group of that server, and `backup.view` for the backup's. A volume
+         *     that does not exist is made. To replace what an existing volume
+         *     holds, `overwrite` must be true: the containers that use it are
+         *     stopped meanwhile and started again. Returns at once; the restore
+         *     goes on, and `/backup-restores/{restoreId}` says how it ended.
+         */
+        post: operations["restoreBackup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backup-restores": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Restores into servers of the groups the user holds `backup.view` or `backup.restore` for, newest first. */
+        get: operations["listBackupRestores"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backup-restores/{restoreId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                restoreId: components["parameters"]["RestoreId"];
+            };
+            cookie?: never;
+        };
+        get: operations["getBackupRestore"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -3630,6 +3827,206 @@ export interface components {
             /** @description The latest 20 failed calls, newest first. */
             failures: components["schemas"]["UptimeResult"][];
         };
+        BackupDestinationRequest: {
+            /**
+             * Format: uuid
+             * @description A destination stays in its group; a change is refused.
+             */
+            group_id: string;
+            name: string;
+            /** @description The storage's host and optional port, such as s3.eu-central-1.amazonaws.com. An https:// or http:// address is taken as it says. */
+            endpoint: string;
+            /**
+             * @description HTTPS. Turn off only for storage in a private network.
+             * @default true
+             */
+            secure: boolean;
+            region?: string;
+            bucket: string;
+            /** @description The folder in the bucket every backup goes under. */
+            prefix?: string;
+            access_key: string;
+            /** @description Required when a destination is made; empty keeps the stored one on a change. */
+            secret_key?: string;
+        };
+        BackupDestination: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            group_id: string;
+            name: string;
+            endpoint: string;
+            secure: boolean;
+            region: string;
+            bucket: string;
+            prefix: string;
+            access_key: string;
+            /** @description The public half of the key backups are encrypted with (an age recipient). */
+            recipient: string;
+            can_manage: boolean;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        BackupDestinationCreated: {
+            destination: components["schemas"]["BackupDestination"];
+            /** @description The secret key that opens the backups (an age identity). Shown this once. */
+            key: string;
+        };
+        /**
+         * @description What happens to the containers that use the volumes while they are
+         *     copied: `running` copies while they run, `stop` stops them meanwhile
+         *     and starts them again, `command` runs `command` with `sh -c` in
+         *     `command_container` first, such as a database dump into the volume.
+         * @enum {string}
+         */
+        BackupMode: "running" | "stop" | "command";
+        BackupPlanRequest: {
+            name: string;
+            /** Format: uuid */
+            server_id: string;
+            /** Format: uuid */
+            destination_id: string;
+            /** @description A Compose project whose volumes are backed up, as they are when the plan runs. Set this or volumes. */
+            project?: string;
+            volumes?: string[];
+            mode: components["schemas"]["BackupMode"];
+            command_container?: string;
+            command?: string;
+            frequency: components["schemas"]["CleanupFrequency"];
+            /** @description 0 is Sunday. Weekly plans only. */
+            weekday?: number;
+            /** @description The time of day in minutes after midnight, in Kaze's time zone. */
+            minute_of_day: number;
+            /** @description Keep the newest backup of each of this many last days. */
+            keep_daily: number;
+            keep_weekly: number;
+            keep_monthly: number;
+            is_enabled: boolean;
+            /** @description Alert channels told when a run fails. */
+            channel_ids: string[];
+        };
+        BackupPlan: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** Format: uuid */
+            server_id: string;
+            server_name: string;
+            /** Format: uuid */
+            group_id: string;
+            /** Format: uuid */
+            destination_id: string;
+            project?: string;
+            volumes: string[];
+            mode: components["schemas"]["BackupMode"];
+            command_container?: string;
+            command?: string;
+            frequency: components["schemas"]["CleanupFrequency"];
+            weekday?: number;
+            minute_of_day: number;
+            keep_daily: number;
+            keep_weekly: number;
+            keep_monthly: number;
+            is_enabled: boolean;
+            channel_ids: string[];
+            /** Format: date-time */
+            next_run_at: string;
+            can_manage: boolean;
+            /** @description Whether the user may restore into the plan's server. */
+            can_restore: boolean;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        BackupPlans: {
+            /** @description The time zone plans run in, such as UTC. */
+            time_zone: string;
+            plans: components["schemas"]["BackupPlan"][];
+        };
+        BackupRun: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            plan_id?: string;
+            plan_name: string;
+            /** Format: uuid */
+            server_id?: string;
+            server_name: string;
+            /** @enum {string} */
+            trigger: "schedule" | "manual";
+            /** Format: date-time */
+            requested_at: string;
+            /**
+             * Format: date-time
+             * @description Absent while the run waits for its server.
+             */
+            started_at?: string;
+            /** Format: date-time */
+            ended_at?: string;
+            /**
+             * Format: int64
+             * @description Bytes stored, over all volumes.
+             */
+            size: number;
+            /** @description Volumes that failed, and old backups that could not be deleted, in words. */
+            failures: string[];
+            /** @description Why the run as a whole failed, in words. */
+            error?: string;
+        };
+        Backup: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            destination_id: string;
+            /** Format: uuid */
+            plan_id?: string;
+            /** Format: uuid */
+            server_id?: string;
+            server_name: string;
+            volume: string;
+            /** @description Where the backup is in the bucket. It is a tar file, compressed with zstd and encrypted with age. */
+            key: string;
+            /** Format: int64 */
+            size: number;
+            /** Format: date-time */
+            created_at: string;
+        };
+        BackupRestoreRequest: {
+            /** Format: uuid */
+            server_id: string;
+            volume: string;
+            /**
+             * @description Replace what an existing volume holds.
+             * @default false
+             */
+            overwrite: boolean;
+        };
+        BackupRestore: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            backup_id?: string;
+            from_volume: string;
+            from_server: string;
+            /** Format: uuid */
+            server_id?: string;
+            server_name: string;
+            volume: string;
+            overwrite: boolean;
+            /** Format: date-time */
+            started_at: string;
+            /**
+             * Format: date-time
+             * @description Absent while the restore goes on.
+             */
+            ended_at?: string;
+            /** Format: int64 */
+            size: number;
+            error?: string;
+        };
         UptimePoint: {
             /**
              * Format: date-time
@@ -3826,6 +4223,9 @@ export interface components {
         };
     };
     parameters: {
+        DestinationId: string;
+        BackupId: string;
+        RestoreId: string;
         Id: string;
         SetupToken: string;
         ChannelId: string;
@@ -7246,6 +7646,343 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UptimePoint"][];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listBackupDestinations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The destinations. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackupDestination"][];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    createBackupDestination: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BackupDestinationRequest"];
+            };
+        };
+        responses: {
+            /** @description Created. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackupDestinationCreated"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    updateBackupDestination: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                destinationId: components["parameters"]["DestinationId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BackupDestinationRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackupDestination"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    deleteBackupDestination: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                destinationId: components["parameters"]["DestinationId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listBackupPlans: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The plans. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackupPlans"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    createBackupPlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BackupPlanRequest"];
+            };
+        };
+        responses: {
+            /** @description Created. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackupPlan"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    updateBackupPlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                planId: components["parameters"]["PlanId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BackupPlanRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackupPlan"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    deleteBackupPlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                planId: components["parameters"]["PlanId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    runBackupPlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                planId: components["parameters"]["PlanId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The run, waiting to start. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackupRun"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listBackupRuns: {
+        parameters: {
+            query?: {
+                plan_id?: string;
+                /** @description Only runs listed after this one. */
+                before_id?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The runs. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackupRun"][];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listBackups: {
+        parameters: {
+            query?: {
+                plan_id?: string;
+                server_id?: string;
+                /** @description Only backups listed after this one. */
+                before_id?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The backups. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Backup"][];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    restoreBackup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                backupId: components["parameters"]["BackupId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BackupRestoreRequest"];
+            };
+        };
+        responses: {
+            /** @description The restore, going on. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackupRestore"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listBackupRestores: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The restores. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackupRestore"][];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getBackupRestore: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                restoreId: components["parameters"]["RestoreId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The restore. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackupRestore"];
                 };
             };
             default: components["responses"]["Problem"];

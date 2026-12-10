@@ -18,7 +18,9 @@ Before any Go coding, review, debugging, troubleshooting, or setup task, load th
   their reverse proxy), `internal/alerts` (alert rules, channels and the checks),
   `internal/mail` (sending email over SMTP), `internal/upgrade` (agent binaries and upgrades),
   `internal/reboot` (rebooting servers through their agents), `internal/cleanup` (cleanup plans and their runs),
-  `internal/uptime` (uptime checks and what they found)
+  `internal/uptime` (uptime checks and what they found), `internal/backup` (backup plans,
+  destinations, runs and restores), `internal/bucket` (S3 storage and the backup file format),
+  `internal/schedule` (daily and weekly times, for cleanup and backups)
   — features, flat, one package each.
 - `internal/tunnel` (streams over one connection), `internal/hub` (connected agents, server side),
   `internal/agent` (the agent itself). A change to how a stream starts or what a stream type
@@ -42,6 +44,7 @@ Before any Go coding, review, debugging, troubleshooting, or setup task, load th
 - After changing `api/openapi.yaml` also run `npm run generate` in `web/`. `make web-check`
   before calling dashboard work done; `make build` builds the dashboard into the binary.
 - Integration tests carry `//go:build integration` and use `internal/testdb`.
+- Tests that need S3 storage use `internal/tests3` (an S3 mock in a container).
 - Tests that need Docker use `internal/testdocker` (a daemon in a container). Never point a test at the
   developer's own Docker daemon: prune tests would delete their containers and images.
 - `make dev-db` starts PostgreSQL 19 on port 54320; `make run` runs the server with `.env`.

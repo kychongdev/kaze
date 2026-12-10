@@ -33,6 +33,7 @@ import (
 	"github.com/kychongdev/kaze/internal/alerts"
 	"github.com/kychongdev/kaze/internal/api/openapi"
 	"github.com/kychongdev/kaze/internal/audit"
+	"github.com/kychongdev/kaze/internal/backup"
 	"github.com/kychongdev/kaze/internal/cleanup"
 	"github.com/kychongdev/kaze/internal/compose"
 	"github.com/kychongdev/kaze/internal/docker"
@@ -198,6 +199,8 @@ type harness struct {
 	// rawDocker is Docker's own client for the test daemon, for setting up
 	// and looking at things the API has no endpoint for.
 	rawDocker *dockerclient.Client
+	// backups runs backup plans and restores, on the harness's clock.
+	backups *backup.Service
 }
 
 // harnessOption changes how the timed HTTP server of a harness is set up.
@@ -294,6 +297,12 @@ func newHarness(t *testing.T, options ...harnessOption) *harness {
 		cleanup.WithClock(clock.Now), cleanup.WithSweep(50*time.Millisecond),
 		cleanup.WithPause(time.Millisecond), cleanup.WithLocation(time.UTC))
 
+	// Backups run as in the real server, in UTC. "Back up now" wakes the
+	// worker itself, so a slow sweep keeps the shared database quiet.
+	backups := backup.New(pool, sealer, fleetService, agents, dockerService, watcher, auditLog, logger,
+		backup.WithClock(clock.Now), backup.WithSweep(time.Second), backup.WithLocation(time.UTC),
+		backup.WithHelperImage(testImage))
+
 	// The check of open terminals runs, as in the real server, so a lost
 	// permission ends them.
 	terminals := terminal.New(pool, agents,
@@ -319,6 +328,7 @@ func newHarness(t *testing.T, options ...harnessOption) *harness {
 			Alerts:   watcher,
 			Cleanup:  cleaner,
 			Uptime:   uptime.New(pool, logger, uptime.WithClock(clock.Now)),
+			Backups:  backups,
 			Upgrades: upgrades,
 			SSH:      installer,
 			Reboots:  reboot.New(agents, logger),
@@ -363,6 +373,7 @@ func newHarness(t *testing.T, options ...harnessOption) *harness {
 	// Deploys for hook calls run as in the real server.
 	sweeping.Go(func() { projects.Run(sweepCtx) })
 	sweeping.Go(func() { cleaner.Run(sweepCtx) })
+	sweeping.Go(func() { backups.Run(sweepCtx) })
 	t.Cleanup(func() {
 		stopSweep()
 		sweeping.Wait()
@@ -388,6 +399,7 @@ func newHarness(t *testing.T, options ...harnessOption) *harness {
 		agentURL:  agentURL,
 		group:     group,
 		rawDocker: rawDocker,
+		backups:   backups,
 	}
 
 	h.agentConfig = h.enrollServer("local")

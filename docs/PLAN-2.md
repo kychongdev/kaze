@@ -1,6 +1,6 @@
 # Kaze: plan for the next features
 
-Status: proposed, 2026-12-08. Phases 10, 11, 12 and 13 are built (2026-12-10); the others are not. Phases 15 to 18 were added on 2026-12-10. Each "Open questions" item has a recommendation; it becomes a decision when the phase starts.
+Status: proposed, 2026-12-08. Phases 10 to 14 are built (2026-12-10); the others are not. Phases 15 to 18 were added on 2026-12-10. Each "Open questions" item has a recommendation; it becomes a decision when the phase starts.
 
 This plan follows [PLAN.md](PLAN.md), whose phases 1 to 8 are built. Phase 9 (Swarm) stays in PLAN.md and is not scheduled; the phases below can come before or after it. The rules of PLAN.md hold here too: every operation declares its access and audit, schema changes go in a new migration and need a human review, secrets are never logged, and tests never touch the developer's own Docker.
 
@@ -271,6 +271,8 @@ Done when: a weekly plan removes old images from two servers and the dashboard s
 
 ## Phase 14: volume backups
 
+Status: built, 2026-12-10. The sidebar has "Backups": plans with "Back up now", the backups with "Restore", the restores, the runs, and the destinations. Not built: backing up Kaze's own database, and bind mounts.
+
 Backups of the data in Docker volumes, on a schedule, to storage outside the server, and a way to restore them.
 
 ### Where backups go
@@ -305,6 +307,24 @@ Two new stream types, `backup` and `restore`. Like `upgrade`, they need no new p
 
 - Whether bind mounts (host folders) can be backed up too. Recommendation: yes, folders under a list the agent's config allows, so Kaze cannot read arbitrary host files.
 - Which encryption. Recommendation: `age`, an established format with a Go library, so a backup can also be opened without Kaze.
+
+### Decided (2026-12-10)
+
+- S3-compatible storage only. The storage client is minio-go, uploading in 16 MiB parts, so one volume can be up to about 160 GB.
+- A backup is a tar file, compressed with zstd and encrypted with `age`, named `.tar.zst.age`. The key is an age hybrid post-quantum key (recipient `age1pq1…`, identity `AGE-SECRET-KEY-PQ-1…`), because age 1.4 deprecates its X25519 keys. A backup opens without Kaze: `age -d -i key.txt backup.tar.zst.age | zstd -d | tar -x`.
+- Kaze makes the key when a destination is made and shows its secret half once. The secret key of the storage and the age identity are stored sealed, like registry passwords. A destination belongs to a group, stays in it, and its key never changes. Kaze checks the storage when a destination is saved by writing and deleting `<prefix>/.kaze-check`.
+- Backups are stored at `<prefix>/<server id>/<volume>/<time>.tar.zst.age`.
+- The mode is per plan, not per volume: copy while running, stop the containers that use the volumes, or run a command (`sh -c`, 30 minutes at most) in a named container first. A plan is simpler to read with one mode, and a project with two kinds of volume can have two plans.
+- A plan covers one server, and its destination must be in the server's group. A plan for a Compose project finds the project's volumes by their `com.docker.compose.project` label each time it runs, so volumes added later are backed up too.
+- The helper container is `busybox:1.37` by default (`KAZE_BACKUP_IMAGE`). It is created but never started, without a network, with the volume mounted read-only for a backup; the agent copies the files out of it through the Docker API.
+- What is kept is grandfather-father-son: the newest backup of each of the last `keep_daily` days, `keep_weekly` ISO weeks and `keep_monthly` months, and always the newest backup. Old ones are deleted from storage after each run, then from Kaze's list.
+- Restore reads and decrypts the backup before it touches anything, so a wrong key or a missing backup leaves the volume as it was. A volume that does not exist is made. One that exists needs "replace": its containers stop, its files are deleted, the backup is unpacked and the containers start again. A backup can be restored onto any server the user may restore on, under any volume name.
+- Contrary to the plan above, the two streams came with a new protocol version, 4: a header of a new stream type is the kind of change CLAUDE.md asks a version for. Kaze says "the agent is too old, upgrade it first" instead of opening the stream. Backups and restores count as Compose commands on the agent, so an upgrade or reboot waits for them.
+- Runs work like cleanup runs: one waiting run per plan for a server that is offline, at most four at once, six hours at most, kept 90 days, and ended when Kaze starts if Kaze stopped during one. Restores are kept 90 days too.
+- A failed run sends `backup_failed` to the plan's channels (webhook event `backup.failed`).
+- Audit: `volume.backup` (target the plan) and `volume.restore` (target the volume) for what the agent did; `backup_destination.*`, `backup_plan.*` and `backup.restore` for what the user asked. A plan's audit names the container of its command but never the command, which may hold a password.
+- Kaze's own database and bind mounts are left for later.
+- Tests use the `adobe/s3mock` image as the storage, because MinIO no longer publishes its Docker images.
 
 Done when: a Compose project with a PostgreSQL volume is backed up every night to S3-compatible storage, the oldest backups are deleted as planned, and a backup is restored to a second server and the database works there.
 

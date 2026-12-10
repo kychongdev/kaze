@@ -35,7 +35,7 @@ import (
 // cannot read, or Kaze cannot read from one. Two things never change in a
 // way an older agent cannot follow, because upgrading an agent depends on
 // them: how a stream starts, and the upgrade stream.
-const ProtocolVersion = 3
+const ProtocolVersion = 4
 
 // MinProtocolVersion is the oldest version Kaze still speaks. Raising it
 // turns the agents below it away, and they must be replaced by hand; it is
@@ -51,6 +51,8 @@ const (
 	ProtocolKeepsShells = 2
 	// ProtocolReboots brought StreamReboot.
 	ProtocolReboots = 3
+	// ProtocolBackups brought StreamBackup and StreamRestore.
+	ProtocolBackups = 4
 )
 
 // SupportsProtocol reports whether Kaze speaks the given version of an

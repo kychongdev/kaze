@@ -90,6 +90,100 @@ type AuditLog struct {
 	Result    string
 }
 
+type Backup struct {
+	ID            uuid.UUID
+	DestinationID uuid.UUID
+	PlanID        *uuid.UUID
+	RunID         *uuid.UUID
+	ServerID      *uuid.UUID
+	ServerName    string
+	GroupID       *uuid.UUID
+	Volume        string
+	ObjectKey     string
+	Size          int64
+	CreatedAt     time.Time
+}
+
+type BackupDestination struct {
+	ID        uuid.UUID
+	GroupID   uuid.UUID
+	Name      string
+	Endpoint  string
+	Secure    bool
+	Region    string
+	Bucket    string
+	Prefix    string
+	AccessKey string
+	SecretKey []byte
+	Identity  []byte
+	Recipient string
+	CreatedBy *uuid.UUID
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+type BackupPlan struct {
+	ID               uuid.UUID
+	Name             string
+	ServerID         uuid.UUID
+	DestinationID    uuid.UUID
+	Project          *string
+	Volumes          []string
+	Mode             string
+	CommandContainer *string
+	Command          *string
+	Frequency        string
+	Weekday          *int16
+	MinuteOfDay      int16
+	KeepDaily        int16
+	KeepWeekly       int16
+	KeepMonthly      int16
+	IsEnabled        bool
+	NextRunAt        time.Time
+	CreatedBy        *uuid.UUID
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
+}
+
+type BackupPlanChannel struct {
+	PlanID    uuid.UUID
+	ChannelID uuid.UUID
+}
+
+type BackupRestore struct {
+	ID         uuid.UUID
+	BackupID   *uuid.UUID
+	FromVolume string
+	FromServer string
+	ServerID   *uuid.UUID
+	ServerName string
+	GroupID    *uuid.UUID
+	Volume     string
+	Overwrite  bool
+	UserID     *uuid.UUID
+	StartedAt  time.Time
+	EndedAt    *time.Time
+	Size       int64
+	Error      *string
+}
+
+type BackupRun struct {
+	ID          uuid.UUID
+	PlanID      *uuid.UUID
+	PlanName    string
+	ServerID    *uuid.UUID
+	ServerName  string
+	GroupID     *uuid.UUID
+	Trigger     string
+	UserID      *uuid.UUID
+	RequestedAt time.Time
+	StartedAt   *time.Time
+	EndedAt     *time.Time
+	Size        int64
+	Failures    json.RawMessage
+	Error       *string
+}
+
 type CleanupPlan struct {
 	ID             uuid.UUID
 	Name           string

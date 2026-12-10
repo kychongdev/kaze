@@ -202,6 +202,7 @@ type webhookPayload struct {
 	Check      *webhookThing `json:"check,omitempty"`
 	Deploy     *webhookHook  `json:"deploy,omitempty"`
 	Cleanup    *webhookPlan  `json:"cleanup,omitempty"`
+	Backup     *webhookPlan  `json:"backup,omitempty"`
 	Message    string        `json:"message"`
 	Text       string        `json:"text"`
 	StartedAt  string        `json:"started_at,omitempty"`
@@ -252,6 +253,15 @@ func webhookBody(note Notification) webhookPayload {
 		payload.Event = "cleanup.failed"
 		payload.Server = &webhookThing{ID: note.ServerID.String(), Name: note.ServerName}
 		payload.Cleanup = &webhookPlan{Plan: note.Plan}
+		payload.StartedAt = note.StartedAt.UTC().Format(timeFormat)
+
+		return payload
+	}
+
+	if note.State == StateBackupFailed {
+		payload.Event = "backup.failed"
+		payload.Server = &webhookThing{ID: note.ServerID.String(), Name: note.ServerName}
+		payload.Backup = &webhookPlan{Plan: note.Plan}
 		payload.StartedAt = note.StartedAt.UTC().Format(timeFormat)
 
 		return payload

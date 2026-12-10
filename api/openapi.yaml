@@ -39,6 +39,7 @@ tags:
   - name: alerts
   - name: cleanup
   - name: uptime
+  - name: backups
 
 paths:
   /auth/login:
@@ -3225,8 +3226,352 @@ paths:
         default:
           $ref: "#/components/responses/Problem"
 
+  /backup-destinations:
+    get:
+      tags: [backups]
+      operationId: listBackupDestinations
+      summary: The destinations of the groups the user holds `backup.view` or `backup.manage` for, by name.
+      x-kaze-access: permission:backup.view
+      responses:
+        "200":
+          description: The destinations.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/BackupDestination"
+        default:
+          $ref: "#/components/responses/Problem"
+    post:
+      tags: [backups]
+      operationId: createBackupDestination
+      description: |
+        Needs `backup.manage` for the group. Kaze first writes a small object
+        to the bucket and deletes it, and refuses the destination when that
+        fails. It makes the key backups are encrypted with and returns its
+        secret half once, as `key`: Kaze never shows it again, and without a
+        copy the backups cannot be opened if Kaze itself is lost.
+      x-kaze-access: permission:backup.manage
+      x-kaze-audit: backup_destination.create
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BackupDestinationRequest"
+      responses:
+        "201":
+          description: Created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BackupDestinationCreated"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /backup-destinations/{destinationId}:
+    parameters:
+      - $ref: "#/components/parameters/DestinationId"
+    put:
+      tags: [backups]
+      operationId: updateBackupDestination
+      summary: Change where a destination points. An empty secret key keeps the stored one; the backup key never changes.
+      x-kaze-access: permission:backup.manage
+      x-kaze-audit: backup_destination.update
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BackupDestinationRequest"
+      responses:
+        "200":
+          description: Updated.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BackupDestination"
+        default:
+          $ref: "#/components/responses/Problem"
+    delete:
+      tags: [backups]
+      operationId: deleteBackupDestination
+      summary: Remove a destination and Kaze's record of its backups. The backups stay in the storage. 409 while plans use it.
+      x-kaze-access: permission:backup.manage
+      x-kaze-audit: backup_destination.delete
+      responses:
+        "204":
+          description: Deleted.
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /backup-plans:
+    get:
+      tags: [backups]
+      operationId: listBackupPlans
+      summary: The plans of servers in the groups the user holds `backup.view` or `backup.manage` for.
+      x-kaze-access: permission:backup.view
+      responses:
+        "200":
+          description: The plans.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BackupPlans"
+        default:
+          $ref: "#/components/responses/Problem"
+    post:
+      tags: [backups]
+      operationId: createBackupPlan
+      summary: Needs `backup.manage` for the group of the plan's server. The destination must be in that group.
+      x-kaze-access: permission:backup.manage
+      x-kaze-audit: backup_plan.create
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BackupPlanRequest"
+      responses:
+        "201":
+          description: Created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BackupPlan"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /backup-plans/{planId}:
+    parameters:
+      - $ref: "#/components/parameters/PlanId"
+    put:
+      tags: [backups]
+      operationId: updateBackupPlan
+      summary: Replace a plan's settings. Turning it off drops its waiting run.
+      x-kaze-access: permission:backup.manage
+      x-kaze-audit: backup_plan.update
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BackupPlanRequest"
+      responses:
+        "200":
+          description: Updated.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BackupPlan"
+        default:
+          $ref: "#/components/responses/Problem"
+    delete:
+      tags: [backups]
+      operationId: deleteBackupPlan
+      summary: Remove a plan. Its runs and backups stay; retention no longer deletes the backups.
+      x-kaze-access: permission:backup.manage
+      x-kaze-audit: backup_plan.delete
+      responses:
+        "204":
+          description: Deleted.
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /backup-plans/{planId}/run:
+    parameters:
+      - $ref: "#/components/parameters/PlanId"
+    post:
+      tags: [backups]
+      operationId: runBackupPlan
+      summary: Run a plan now, or as soon as its server is online. 409 when the plan waits for its server already.
+      x-kaze-access: permission:backup.manage
+      x-kaze-audit: backup_plan.run
+      responses:
+        "202":
+          description: The run, waiting to start.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BackupRun"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /backup-runs:
+    get:
+      tags: [backups]
+      operationId: listBackupRuns
+      summary: Runs of backup plans, newest first, on the servers of the groups the user holds `backup.view` or `backup.manage` for.
+      x-kaze-access: permission:backup.view
+      parameters:
+        - name: plan_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: before_id
+          in: query
+          description: Only runs listed after this one.
+          schema:
+            type: string
+            format: uuid
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+      responses:
+        "200":
+          description: The runs.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/BackupRun"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /backups:
+    get:
+      tags: [backups]
+      operationId: listBackups
+      summary: Backups in storage, newest first, of the groups the user holds `backup.view` or `backup.manage` for.
+      x-kaze-access: permission:backup.view
+      parameters:
+        - name: plan_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: server_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: before_id
+          in: query
+          description: Only backups listed after this one.
+          schema:
+            type: string
+            format: uuid
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+      responses:
+        "200":
+          description: The backups.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Backup"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /backups/{backupId}/restore:
+    parameters:
+      - $ref: "#/components/parameters/BackupId"
+    post:
+      tags: [backups]
+      operationId: restoreBackup
+      description: |
+        Copies the backup into a volume of a server, which may be another
+        server than the one it was made on. Needs `backup.restore` for the
+        group of that server, and `backup.view` for the backup's. A volume
+        that does not exist is made. To replace what an existing volume
+        holds, `overwrite` must be true: the containers that use it are
+        stopped meanwhile and started again. Returns at once; the restore
+        goes on, and `/backup-restores/{restoreId}` says how it ended.
+      x-kaze-access: permission:backup.restore
+      x-kaze-audit: backup.restore
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BackupRestoreRequest"
+      responses:
+        "202":
+          description: The restore, going on.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BackupRestore"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /backup-restores:
+    get:
+      tags: [backups]
+      operationId: listBackupRestores
+      summary: Restores into servers of the groups the user holds `backup.view` or `backup.restore` for, newest first.
+      x-kaze-access: permission:backup.view
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+      responses:
+        "200":
+          description: The restores.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/BackupRestore"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /backup-restores/{restoreId}:
+    parameters:
+      - $ref: "#/components/parameters/RestoreId"
+    get:
+      tags: [backups]
+      operationId: getBackupRestore
+      x-kaze-access: permission:backup.view
+      responses:
+        "200":
+          description: The restore.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BackupRestore"
+        default:
+          $ref: "#/components/responses/Problem"
+
 components:
   parameters:
+    DestinationId:
+      name: destinationId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    BackupId:
+      name: backupId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    RestoreId:
+      name: restoreId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
     Id:
       name: id
       in: path
@@ -5648,6 +5993,358 @@ components:
           description: The latest 20 failed calls, newest first.
           items:
             $ref: "#/components/schemas/UptimeResult"
+
+    BackupDestinationRequest:
+      type: object
+      required: [group_id, name, endpoint, bucket, access_key]
+      properties:
+        group_id:
+          type: string
+          format: uuid
+          description: A destination stays in its group; a change is refused.
+        name:
+          type: string
+          minLength: 1
+          maxLength: 64
+        endpoint:
+          type: string
+          description: The storage's host and optional port, such as s3.eu-central-1.amazonaws.com. An https:// or http:// address is taken as it says.
+        secure:
+          type: boolean
+          default: true
+          description: HTTPS. Turn off only for storage in a private network.
+        region:
+          type: string
+        bucket:
+          type: string
+        prefix:
+          type: string
+          description: The folder in the bucket every backup goes under.
+        access_key:
+          type: string
+        secret_key:
+          type: string
+          description: Required when a destination is made; empty keeps the stored one on a change.
+
+    BackupDestination:
+      type: object
+      required: [id, group_id, name, endpoint, secure, region, bucket, prefix, access_key, recipient, can_manage, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        group_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        endpoint:
+          type: string
+        secure:
+          type: boolean
+        region:
+          type: string
+        bucket:
+          type: string
+        prefix:
+          type: string
+        access_key:
+          type: string
+        recipient:
+          type: string
+          description: The public half of the key backups are encrypted with (an age recipient).
+        can_manage:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    BackupDestinationCreated:
+      type: object
+      required: [destination, key]
+      properties:
+        destination:
+          $ref: "#/components/schemas/BackupDestination"
+        key:
+          type: string
+          description: The secret key that opens the backups (an age identity). Shown this once.
+
+    BackupMode:
+      type: string
+      enum: [running, stop, command]
+      description: |
+        What happens to the containers that use the volumes while they are
+        copied: `running` copies while they run, `stop` stops them meanwhile
+        and starts them again, `command` runs `command` with `sh -c` in
+        `command_container` first, such as a database dump into the volume.
+
+    BackupPlanRequest:
+      type: object
+      required: [name, server_id, destination_id, mode, frequency, minute_of_day, keep_daily, keep_weekly, keep_monthly, is_enabled, channel_ids]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 64
+        server_id:
+          type: string
+          format: uuid
+        destination_id:
+          type: string
+          format: uuid
+        project:
+          type: string
+          description: A Compose project whose volumes are backed up, as they are when the plan runs. Set this or volumes.
+        volumes:
+          type: array
+          maxItems: 64
+          items:
+            type: string
+        mode:
+          $ref: "#/components/schemas/BackupMode"
+        command_container:
+          type: string
+        command:
+          type: string
+          maxLength: 4096
+        frequency:
+          $ref: "#/components/schemas/CleanupFrequency"
+        weekday:
+          type: integer
+          minimum: 0
+          maximum: 6
+          description: 0 is Sunday. Weekly plans only.
+        minute_of_day:
+          type: integer
+          minimum: 0
+          maximum: 1439
+          description: The time of day in minutes after midnight, in Kaze's time zone.
+        keep_daily:
+          type: integer
+          minimum: 0
+          maximum: 100
+          description: Keep the newest backup of each of this many last days.
+        keep_weekly:
+          type: integer
+          minimum: 0
+          maximum: 100
+        keep_monthly:
+          type: integer
+          minimum: 0
+          maximum: 100
+        is_enabled:
+          type: boolean
+        channel_ids:
+          type: array
+          maxItems: 20
+          description: Alert channels told when a run fails.
+          items:
+            type: string
+            format: uuid
+
+    BackupPlan:
+      type: object
+      required: [id, name, server_id, server_name, group_id, destination_id, volumes, mode, frequency, minute_of_day, keep_daily, keep_weekly, keep_monthly, is_enabled, channel_ids, next_run_at, can_manage, can_restore, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        server_id:
+          type: string
+          format: uuid
+        server_name:
+          type: string
+        group_id:
+          type: string
+          format: uuid
+        destination_id:
+          type: string
+          format: uuid
+        project:
+          type: string
+        volumes:
+          type: array
+          items:
+            type: string
+        mode:
+          $ref: "#/components/schemas/BackupMode"
+        command_container:
+          type: string
+        command:
+          type: string
+        frequency:
+          $ref: "#/components/schemas/CleanupFrequency"
+        weekday:
+          type: integer
+        minute_of_day:
+          type: integer
+        keep_daily:
+          type: integer
+        keep_weekly:
+          type: integer
+        keep_monthly:
+          type: integer
+        is_enabled:
+          type: boolean
+        channel_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+        next_run_at:
+          type: string
+          format: date-time
+        can_manage:
+          type: boolean
+        can_restore:
+          type: boolean
+          description: Whether the user may restore into the plan's server.
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    BackupPlans:
+      type: object
+      required: [time_zone, plans]
+      properties:
+        time_zone:
+          type: string
+          description: The time zone plans run in, such as UTC.
+        plans:
+          type: array
+          items:
+            $ref: "#/components/schemas/BackupPlan"
+
+    BackupRun:
+      type: object
+      required: [id, plan_name, server_name, trigger, requested_at, size, failures]
+      properties:
+        id:
+          type: string
+          format: uuid
+        plan_id:
+          type: string
+          format: uuid
+        plan_name:
+          type: string
+        server_id:
+          type: string
+          format: uuid
+        server_name:
+          type: string
+        trigger:
+          type: string
+          enum: [schedule, manual]
+        requested_at:
+          type: string
+          format: date-time
+        started_at:
+          type: string
+          format: date-time
+          description: Absent while the run waits for its server.
+        ended_at:
+          type: string
+          format: date-time
+        size:
+          type: integer
+          format: int64
+          description: Bytes stored, over all volumes.
+        failures:
+          type: array
+          description: Volumes that failed, and old backups that could not be deleted, in words.
+          items:
+            type: string
+        error:
+          type: string
+          description: Why the run as a whole failed, in words.
+
+    Backup:
+      type: object
+      required: [id, destination_id, server_name, volume, key, size, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        destination_id:
+          type: string
+          format: uuid
+        plan_id:
+          type: string
+          format: uuid
+        server_id:
+          type: string
+          format: uuid
+        server_name:
+          type: string
+        volume:
+          type: string
+        key:
+          type: string
+          description: Where the backup is in the bucket. It is a tar file, compressed with zstd and encrypted with age.
+        size:
+          type: integer
+          format: int64
+        created_at:
+          type: string
+          format: date-time
+
+    BackupRestoreRequest:
+      type: object
+      required: [server_id, volume]
+      properties:
+        server_id:
+          type: string
+          format: uuid
+        volume:
+          type: string
+        overwrite:
+          type: boolean
+          default: false
+          description: Replace what an existing volume holds.
+
+    BackupRestore:
+      type: object
+      required: [id, from_volume, from_server, server_name, volume, overwrite, started_at, size]
+      properties:
+        id:
+          type: string
+          format: uuid
+        backup_id:
+          type: string
+          format: uuid
+        from_volume:
+          type: string
+        from_server:
+          type: string
+        server_id:
+          type: string
+          format: uuid
+        server_name:
+          type: string
+        volume:
+          type: string
+        overwrite:
+          type: boolean
+        started_at:
+          type: string
+          format: date-time
+        ended_at:
+          type: string
+          format: date-time
+          description: Absent while the restore goes on.
+        size:
+          type: integer
+          format: int64
+        error:
+          type: string
 
     UptimePoint:
       type: object

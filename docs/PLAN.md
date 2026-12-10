@@ -269,6 +269,9 @@ One function, `can(user, permission, server)`, is the only place this is decided
 | | `alert.manage` | Create and change rules and delivery channels |
 | Uptime | `check.view` | See uptime checks, their history and outages (PLAN-2 phase 12) |
 | | `check.manage` | Create, change and delete uptime checks; Kaze calls the address typed in |
+| Backups | `backup.view` | See backup plans, destinations, runs and backups |
+| | `backup.manage` | Create and change backup plans and destinations; holds the storage keys |
+| | `backup.restore` | Restore a backup into a volume, also over the files of an existing one |
 | Audit | `audit.view` | Read audit entries for the group's servers |
 | Swarm | `swarm.view` | See clusters and nodes |
 | | `swarm.manage_nodes` | Promote, demote, drain, label and remove nodes |
@@ -766,6 +769,7 @@ CI (GitHub Actions, `.github/workflows/`): `go mod tidy` and generated code are 
 | `KAZE_METRICS_RAW`, `KAZE_METRICS_1M`, `KAZE_METRICS_1H` | Metrics retention | 24 hours, 14 days, 1 year |
 | `KAZE_SMTP_HOST`, `KAZE_SMTP_PORT`, `KAZE_SMTP_SECURITY`, `KAZE_SMTP_USERNAME`, `KAZE_SMTP_PASSWORD`, `KAZE_SMTP_FROM` | The mail server for email alerts. Security is `starttls`, `tls` or `none` (only without a password). Username and password go together | none: no email; port 587, `starttls` |
 | `KAZE_AGENT_DIR` | A folder of agent binaries named `kaze-<os>-<arch>`, which agents are upgraded to. Kaze's own binary always counts for its own platform. The image sets it to `/usr/local/lib/kaze/agents`, which holds the linux amd64 and arm64 builds | none |
+| `KAZE_BACKUP_IMAGE` | The image of the container a volume is mounted in while an agent backs it up or restores it. Servers pull it when they do not have it; set it to a copy in a private registry when servers cannot reach Docker Hub | `busybox:1.37` |
 
 ### Backups
 

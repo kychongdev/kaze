@@ -95,6 +95,10 @@ type Config struct {
 	// this Kaze's version, which agents are upgraded to. Empty means only
 	// Kaze's own binary is handed out.
 	AgentDir string
+	// BackupImage is the image of the container a volume is mounted in
+	// while an agent backs it up or restores it. Servers pull it when they
+	// do not have it.
+	BackupImage string
 	// SMTP is the mail server alerts are sent through by email.
 	SMTP SMTP
 }
@@ -204,6 +208,7 @@ type settings struct {
 	TrustedProxies []string      `env:"KAZE_TRUSTED_PROXIES" envSeparator:","`
 	DevDockerHost  string        `env:"KAZE_DEV_DOCKER_HOST"`
 	AgentDir       string        `env:"KAZE_AGENT_DIR"`
+	BackupImage    string        `env:"KAZE_BACKUP_IMAGE"    envDefault:"busybox:1.37"`
 	SMTP           SMTP
 }
 
@@ -228,6 +233,7 @@ func Load() (Config, error) {
 		Metrics:        raw.Metrics,
 		DevDockerHost:  strings.TrimSpace(raw.DevDockerHost),
 		AgentDir:       strings.TrimSpace(raw.AgentDir),
+		BackupImage:    strings.TrimSpace(raw.BackupImage),
 		SMTP:           raw.SMTP,
 	}
 

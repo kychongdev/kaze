@@ -21,6 +21,7 @@ import { logViewOf, type LogView } from "@/lib/log-view"
 import { safePath } from "@/lib/safe-path"
 import { usePageTitle } from "@/lib/use-page-title"
 import { ALERT_TABS, AlertsPage, type AlertTab } from "@/pages/alerts"
+import { BackupsPage } from "@/pages/backups"
 import { CleanupPage } from "@/pages/cleanup"
 import { UptimePage } from "@/pages/uptime"
 import { UptimeCheckPage } from "@/pages/uptime-check"
@@ -360,6 +361,12 @@ const cleanupRoute = createRoute({
   component: CleanupPage,
 })
 
+const backupsRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/backups",
+  component: BackupsPage,
+})
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 const auditRoute = createRoute({
@@ -483,6 +490,7 @@ const routeTree = rootRoute.addChildren([
     uptimeRoute,
     uptimeCheckRoute,
     cleanupRoute,
+    backupsRoute,
     auditRoute,
     groupsRoute,
     rolesRoute,

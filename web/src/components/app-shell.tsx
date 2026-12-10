@@ -7,6 +7,7 @@ import {
 import { Link, Outlet, useLocation, useNavigate } from "@tanstack/react-router"
 import {
   ActivityIcon,
+  ArchiveIcon,
   BellRingIcon,
   BrushCleaningIcon,
   ChevronsUpDownIcon,
@@ -60,6 +61,7 @@ type Area = {
     | "/alerts"
     | "/uptime"
     | "/cleanup"
+    | "/backups"
     | "/audit"
     | "/groups"
     | "/users"
@@ -89,6 +91,11 @@ const CLEANUP: Area = {
   to: "/cleanup",
   label: "Cleanup",
   icon: BrushCleaningIcon,
+}
+const BACKUPS: Area = {
+  to: "/backups",
+  label: "Backups",
+  icon: ArchiveIcon,
 }
 const AUDIT: Area = { to: "/audit", label: "Audit log", icon: HistoryIcon }
 
@@ -160,6 +167,7 @@ export function AppShell() {
                   {can(me, "alert.view") ? <AreaLink area={ALERTS} /> : null}
                   {can(me, "check.view") ? <AreaLink area={UPTIME} /> : null}
                   {can(me, "system.prune") ? <AreaLink area={CLEANUP} /> : null}
+                  {can(me, "backup.view") ? <AreaLink area={BACKUPS} /> : null}
                   {can(me, "audit.view") ? <AreaLink area={AUDIT} /> : null}
                 </SidebarMenu>
               </SidebarGroupContent>

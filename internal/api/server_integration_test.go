@@ -282,7 +282,7 @@ func TestServer_Roles(t *testing.T) {
 	var permissions []openapi.Permission
 
 	admin.get("/permissions").expect(http.StatusOK).decode(&permissions)
-	assert.Len(t, permissions, 54)
+	assert.Len(t, permissions, 57)
 
 	var role openapi.Role
 

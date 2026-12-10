@@ -49,6 +49,8 @@ const (
 	StateDeployFailed = "deploy_failed"
 	// StateCleanupFailed says that a cleanup plan's run failed.
 	StateCleanupFailed = "cleanup_failed"
+	// StateBackupFailed says that a backup plan's run failed.
+	StateBackupFailed = "backup_failed"
 )
 
 // Notification is what a channel is told.
@@ -98,6 +100,8 @@ func (n Notification) Subject() string {
 		return fmt.Sprintf("[Kaze] %s: deploy of %s failed", n.ServerName, n.Project)
 	case StateCleanupFailed:
 		return fmt.Sprintf("[Kaze] %s: cleanup %s failed", n.ServerName, n.Plan)
+	case StateBackupFailed:
+		return fmt.Sprintf("[Kaze] %s: backup %s failed", n.ServerName, n.Plan)
 	default:
 		return "[Kaze] Test notification"
 	}
@@ -116,6 +120,8 @@ func (n Notification) Text() string {
 		fmt.Fprintf(&text, "The deploy of %s on %s failed: %s\nHook: %s.", n.Project, n.ServerName, n.Message, n.Hook)
 	case StateCleanupFailed:
 		fmt.Fprintf(&text, "The cleanup of %s did not go through: %s\nPlan: %s.", n.ServerName, n.Message, n.Plan)
+	case StateBackupFailed:
+		fmt.Fprintf(&text, "The backup of %s did not go through: %s\nPlan: %s.", n.ServerName, n.Message, n.Plan)
 	default:
 		text.WriteString(n.Message)
 	}

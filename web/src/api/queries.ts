@@ -88,6 +88,28 @@ export const cleanupPlansQuery = queryOptions({
   queryFn: () => unwrap(api.GET("/cleanup-plans")),
 })
 
+export const backupPlansQuery = queryOptions({
+  queryKey: ["backups", "plans"],
+  queryFn: () => unwrap(api.GET("/backup-plans")),
+})
+
+export const backupDestinationsQuery = queryOptions({
+  queryKey: ["backups", "destinations"],
+  queryFn: () => unwrap(api.GET("/backup-destinations")),
+})
+
+export function volumesQuery(serverId: string) {
+  return queryOptions({
+    queryKey: ["servers", serverId, "volumes"],
+    queryFn: () =>
+      unwrap(
+        api.GET("/servers/{id}/docker/volumes", {
+          params: { path: { id: serverId } },
+        })
+      ),
+  })
+}
+
 export const serversQuery = queryOptions({
   queryKey: ["servers"],
   queryFn: () => unwrap(api.GET("/servers")),

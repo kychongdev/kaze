@@ -36,6 +36,11 @@ const (
 	// StreamReboot asks the agent to reboot its server. Since
 	// ProtocolReboots.
 	StreamReboot StreamType = 8
+	// StreamBackup copies Docker volumes to storage. Since ProtocolBackups.
+	StreamBackup StreamType = 9
+	// StreamRestore copies a backup from storage into a Docker volume.
+	// Since ProtocolBackups.
+	StreamRestore StreamType = 10
 )
 
 const (
@@ -74,6 +79,10 @@ func (t StreamType) String() string {
 		return "shell"
 	case StreamReboot:
 		return "reboot"
+	case StreamBackup:
+		return "backup"
+	case StreamRestore:
+		return "restore"
 	default:
 		return fmt.Sprintf("unknown(%d)", byte(t))
 	}

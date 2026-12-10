@@ -32,6 +32,7 @@ import (
 	"github.com/kychongdev/kaze/internal/alerts"
 	"github.com/kychongdev/kaze/internal/api/openapi"
 	"github.com/kychongdev/kaze/internal/audit"
+	"github.com/kychongdev/kaze/internal/backup"
 	"github.com/kychongdev/kaze/internal/cleanup"
 	"github.com/kychongdev/kaze/internal/compose"
 	"github.com/kychongdev/kaze/internal/docker"
@@ -131,6 +132,8 @@ type Deps struct {
 	Cleanup *cleanup.Service
 	// Uptime keeps the uptime checks and what they found.
 	Uptime *uptime.Service
+	// Backups keeps backup plans and destinations, runs them and restores.
+	Backups *backup.Service
 	// Upgrades hands agents their binary and upgrades them.
 	Upgrades *upgrade.Service
 	// SSH installs and repairs agents over SSH.
@@ -188,6 +191,7 @@ type Server struct {
 	alerts   *alerts.Service
 	cleanup  *cleanup.Service
 	uptime   *uptime.Service
+	backups  *backup.Service
 	upgrades *upgrade.Service
 	ssh      *sshinstall.Service
 	reboots  *reboot.Service
@@ -252,6 +256,7 @@ func New(ctx context.Context, cfg Config, deps Deps, opts ...Option) (*Server, e
 		alerts:         deps.Alerts,
 		cleanup:        deps.Cleanup,
 		uptime:         deps.Uptime,
+		backups:        deps.Backups,
 		upgrades:       deps.Upgrades,
 		ssh:            deps.SSH,
 		reboots:        deps.Reboots,

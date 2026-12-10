@@ -393,6 +393,10 @@ func (a *Agent) handleStream(ctx context.Context, stream *tunnel.Incoming) {
 		a.serveShell(ctx, stream)
 	case tunnel.StreamReboot:
 		a.serveReboot(ctx, stream)
+	case tunnel.StreamBackup:
+		a.serveBackup(ctx, stream)
+	case tunnel.StreamRestore:
+		a.serveRestore(ctx, stream)
 	default:
 		a.refuse(ctx, stream, "This agent does not know this kind of stream. Upgrade the agent.")
 	}
