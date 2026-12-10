@@ -2,7 +2,7 @@
 
 The findings come from a backend review of `main` at `d90b432` (UI excluded). They were checked again on 2026-12-08 against `main` at `f9d736f`.
 
-All 10 were true. As of 2026-12-09, nine are fixed; finding 2 is put off to the next tunnel protocol change.
+All 10 were true, and all 10 are fixed. Finding 2 came last, with tunnel protocol version 2.
 
 ## Summary
 
@@ -31,7 +31,7 @@ The ratings are from the second check. The first review rated 1 to 6 high and 7 
 
 ### 2. Wait for the agent to save Compose files before promoting a revision
 
-- [ ] Put off on 2026-12-09, by decision: it needs a tunnel protocol change and is rare. Recorded in `docs/ENHANCEMENTS.md`, item 2 step B, to ship with the next protocol version.
+- [x] Fixed on 2026-12-09, with tunnel protocol version 2 (`docs/ENHANCEMENTS.md`, item 2 step B). Where: `internal/compose/action.go` (`saysInstalled`), `internal/agent/command.go`. The agent sends `OutputInstalled` once the files are on disk, and Kaze makes the revision current only then. Agents on protocol version 1 keep the old behaviour: the revision is made current once the files are sent.
 - Where: `internal/compose/action.go:491`
 - Problem: Kaze marks a revision current after writing the files to the stream. If the agent cannot write them to disk, the database points to a revision the server never installed.
 - How likely: narrow. It needs a full disk or an unwritable folder on the server. The deploy still shows as failed.
