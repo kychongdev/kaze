@@ -115,7 +115,7 @@ func (s *Server) InstallAgentOverSSH(
 
 		if saved == "" {
 			return nil, newProblem(http.StatusConflict,
-				"No setup script is saved. A superadmin saves one on the Setup script page.")
+				"No setup script is saved. Someone with settings.manage saves one on the Settings page.")
 		}
 
 		script = saved

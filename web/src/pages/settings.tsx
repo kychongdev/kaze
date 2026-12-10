@@ -7,7 +7,7 @@ import {
 } from "@tanstack/react-query"
 import { toast } from "sonner"
 
-import { api, messageOf, unwrap } from "@/api/client"
+import { api, can, messageOf, unwrap } from "@/api/client"
 import { meQuery } from "@/api/queries"
 import { NotAllowed } from "@/components/not-allowed"
 import { PageHeader } from "@/components/page-header"
@@ -38,26 +38,25 @@ const setupScriptQuery = {
 const MAX_LENGTH = 65_536
 
 /**
- * The script "Install over SSH" can run as root before it installs the
- * agent. Only superadmins see it: it runs as root on every server it is
- * used for.
+ * Kaze-wide settings, for now the setup script. Changing them takes
+ * settings.manage, held for any group. Whoever may install over SSH reads
+ * the script too, to see what would run as root.
  */
-export function SetupScriptPage() {
-  usePageTitle("Setup script")
+export function SettingsPage() {
+  usePageTitle("Settings")
 
   const { data: me } = useSuspenseQuery(meQuery)
-  const script = useQuery({
-    ...setupScriptQuery,
-    enabled: me.user.is_superadmin,
-  })
+  const canEdit = can(me, "settings.manage")
+  const canRead = canEdit || can(me, "server.install_ssh")
+  const script = useQuery({ ...setupScriptQuery, enabled: canRead })
 
-  if (!me.user.is_superadmin) {
+  if (!canRead) {
     return (
       <>
-        <PageHeader title="Setup script" />
+        <PageHeader title="Settings" />
         <NotAllowed>
-          Only superadmins change the setup script, because it runs as root on
-          the servers it is used for.
+          Changing Kaze&apos;s settings takes the permission settings.manage.
+          Ask a superadmin for it.
         </NotAllowed>
       </>
     )
@@ -66,25 +65,98 @@ export function SetupScriptPage() {
   return (
     <>
       <PageHeader
-        title="Setup script"
-        description="Runs as root on a server before Kaze installs its agent, when “Run the setup script first” is ticked in Add server."
+        title="Settings"
+        description="These apply to all of Kaze, not to one group."
       />
-      {script.isPending ? (
-        <div className="flex flex-col gap-3" role="status">
-          <span className="sr-only">Loading the setup script</span>
-          <Skeleton className="h-64 w-full" />
-        </div>
-      ) : script.isError ? (
-        <LoadError
-          title="The setup script could not be loaded"
-          error={script.error}
-          onRetry={() => void script.refetch()}
-        />
-      ) : (
-        // A new key after each save starts the editor from what was saved.
-        <ScriptEditor key={script.data.script} saved={script.data.script} />
-      )}
+      <section aria-labelledby="setup-script-heading">
+        <h2
+          id="setup-script-heading"
+          className="mb-1 font-heading text-lg font-semibold"
+        >
+          Setup script
+        </h2>
+        <p className="mb-4 text-sm text-muted-foreground">
+          Runs as root on a server before Kaze installs its agent, when
+          &ldquo;Run the setup script first&rdquo; is ticked in Add server.
+        </p>
+        {script.isPending ? (
+          <div className="flex flex-col gap-3" role="status">
+            <span className="sr-only">Loading the setup script</span>
+            <Skeleton className="h-64 w-full" />
+          </div>
+        ) : script.isError ? (
+          <LoadError
+            title="The setup script could not be loaded"
+            error={script.error}
+            onRetry={() => void script.refetch()}
+          />
+        ) : canEdit ? (
+          // A new key after each save starts the editor from what was saved.
+          <ScriptEditor key={script.data.script} saved={script.data.script} />
+        ) : (
+          <ScriptView script={script.data.script} />
+        )}
+      </section>
     </>
+  )
+}
+
+/** How the script runs, for those who write it and those who run it. */
+function ScriptRules() {
+  return (
+    <ul className="list-disc pl-5 text-sm text-muted-foreground">
+      <li>
+        It runs with sh, as root, with no input. A command that asks a question
+        gets no answer, so tell apt not to ask.
+      </li>
+      <li>
+        It may run more than once on a server, such as when an install is tried
+        again. Write it so that a second run does no harm.
+      </li>
+      <li>
+        It may run for 15 minutes. Its output is shown in the install dialog as
+        it runs.
+      </li>
+      <li>
+        Kaze looks for Docker and its Compose plugin after it, so it can install
+        them.
+      </li>
+      <li>
+        Kaze does not reboot the server. It says so when the server asks for
+        one.
+      </li>
+      <li>The audit log keeps a fingerprint of each version, not its text.</li>
+    </ul>
+  )
+}
+
+/** The script for someone who may run it but not change it. */
+function ScriptView({ script }: { script: string }) {
+  if (script === "") {
+    return (
+      <p className="text-sm text-muted-foreground">
+        No setup script is saved. Someone with settings.manage can save one
+        here.
+      </p>
+    )
+  }
+
+  return (
+    <div className="flex flex-col gap-4">
+      <ScriptRules />
+      <p className="text-sm text-muted-foreground">
+        Only someone with settings.manage can change it.
+      </p>
+      <div className="dark">
+        <pre
+          tabIndex={0}
+          aria-label="Setup script"
+          className="max-h-[60svh] overflow-auto border border-input bg-background p-3 font-mono text-xs/5 text-foreground [color-scheme:dark]"
+        >
+          {script}
+        </pre>
+      </div>
+    </div>
   )
 }
 
@@ -118,27 +190,7 @@ function ScriptEditor({ saved }: { saved: string }) {
 
   return (
     <div className="flex flex-col gap-4">
-      <ul className="list-disc pl-5 text-sm text-muted-foreground">
-        <li>
-          It runs with sh, as root, with no input. A command that asks a
-          question gets no answer, so tell apt not to ask.
-        </li>
-        <li>
-          It may run for 15 minutes. Its output is shown in the install dialog
-          as it runs.
-        </li>
-        <li>
-          Kaze looks for Docker and its Compose plugin after it, so it can
-          install them.
-        </li>
-        <li>
-          Kaze does not reboot the server. It says so when the server asks for
-          one.
-        </li>
-        <li>
-          The audit log keeps a fingerprint of each version, not its text.
-        </li>
-      </ul>
+      <ScriptRules />
 
       {save.isError ? (
         <Alert variant="destructive">

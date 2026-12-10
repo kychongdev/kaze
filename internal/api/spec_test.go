@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"net/http"
 	"testing"
 
@@ -83,7 +84,7 @@ func TestLoadSpec(t *testing.T) {
 	listAudit, isKnown := operations["ListAudit"]
 	require.True(t, isKnown, "ListAudit is not in the spec")
 	assert.Equal(t, accessPermission, listAudit.access)
-	assert.Equal(t, access.AuditView, listAudit.permission)
+	assert.Equal(t, []access.Permission{access.AuditView}, listAudit.permissions)
 }
 
 func TestLoadSpec_CredentialOperationsExist(t *testing.T) {
@@ -104,8 +105,10 @@ func TestReadOperation(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name       string
-		method     string
+		name   string
+		method string
+		// path is /things when empty.
+		path       string
 		id         string
 		extensions map[string]any
 		expected   operation
@@ -123,7 +126,32 @@ func TestReadOperation(t *testing.T) {
 			method:     http.MethodGet,
 			id:         "listThings",
 			extensions: map[string]any{extAccess: "permission:audit.view"},
-			expected:   operation{id: "listThings", route: "/things", access: accessPermission, permission: access.AuditView},
+			expected:   operation{id: "listThings", route: "/things", access: accessPermission, permissions: []access.Permission{access.AuditView}},
+		},
+		{
+			name:       "any of two permissions",
+			method:     http.MethodGet,
+			id:         "getThing",
+			extensions: map[string]any{extAccess: "permission:settings.manage,server.install_ssh"},
+			expected: operation{
+				id: "getThing", route: "/things", access: accessPermission,
+				permissions: []access.Permission{access.SettingsManage, access.ServerInstallSSH},
+			},
+		},
+		{
+			name:       "two permissions in one group",
+			method:     http.MethodGet,
+			path:       "/groups/{id}/things",
+			id:         "getThing",
+			extensions: map[string]any{extAccess: "permission:server.view,server.edit"},
+			wantErr:    true,
+		},
+		{
+			name:       "one unknown permission of two",
+			method:     http.MethodGet,
+			id:         "getThing",
+			extensions: map[string]any{extAccess: "permission:server.view,thing.fly"},
+			wantErr:    true,
 		},
 		{
 			name:       "superadmin write with audit action",
@@ -180,7 +208,9 @@ func TestReadOperation(t *testing.T) {
 
 			declared := &openapi3.Operation{OperationID: tt.id, Extensions: tt.extensions}
 
-			got, err := readOperation(tt.method, "/things", declared)
+			path := cmp.Or(tt.path, "/things")
+
+			got, err := readOperation(tt.method, path, declared)
 
 			if tt.wantErr {
 				require.ErrorIs(t, err, errSpec)

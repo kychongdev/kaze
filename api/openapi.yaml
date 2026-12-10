@@ -11,6 +11,8 @@ info:
     - `authenticated`: any logged-in user.
     - `superadmin`: superadmins only.
     - `permission:<name>`: users holding that permission (superadmins always pass).
+      An operation that spans groups may name several, separated by commas:
+      any one of them is enough.
     - `agent`: the agent of a server, which sends its credential as a bearer token.
 
     Every operation that changes something declares its audit log action with `x-kaze-audit`.
@@ -929,7 +931,7 @@ paths:
         SHA-256 on the server, enrolls the agent as a new server of the group
         and starts it.
 
-        With `run_setup_script`, the setup script a superadmin saved runs as
+        With `run_setup_script`, the saved setup script runs as
         root after the check and before the copy, and Docker is looked for
         after it. Each `output` message carries an `SSHOutput`: a piece of
         what the script printed.
@@ -958,7 +960,10 @@ paths:
       tags: [settings]
       operationId: getSetupScript
       summary: The script "Install over SSH" can run before it installs the agent.
-      x-kaze-access: superadmin
+      description: |
+        Readable by whoever may change it, and by whoever may install over
+        SSH in any group, to see what would run.
+      x-kaze-access: permission:settings.manage,server.install_ssh
       responses:
         "200":
           description: The script; empty when none is saved.
@@ -973,9 +978,11 @@ paths:
       operationId: setSetupScript
       summary: Save the setup script. An empty script removes it.
       description: |
-        The script runs as root on every server installed with it, so only
-        superadmins change it. The audit log keeps its SHA-256, not its text.
-      x-kaze-access: superadmin
+        The script runs as root on every server installed with it. Changing
+        it takes `settings.manage`, a Kaze-wide permission: held for any
+        group, it applies to all of Kaze. The audit log keeps its SHA-256,
+        not its text.
+      x-kaze-access: permission:settings.manage
       x-kaze-audit: settings.setup_script
       requestBody:
         required: true
@@ -3631,7 +3638,7 @@ components:
           description: The version of Kaze, which is the version an agent is upgraded to.
         has_setup_script:
           type: boolean
-          description: Whether a superadmin saved a setup script, which "Install over SSH" can run.
+          description: Whether a setup script is saved, which "Install over SSH" can run.
 
     AgentUpgrade:
       type: object

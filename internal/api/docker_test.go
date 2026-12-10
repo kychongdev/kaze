@@ -41,7 +41,7 @@ func TestLoadSpec_DockerOperations(t *testing.T) {
 		scoped++
 
 		assert.Equal(t, accessPermission, op.access, "%s must need a permission", id)
-		assert.NotEmpty(t, op.permission, "%s names no permission", id)
+		assert.NotEmpty(t, op.permissions, "%s names no permission", id)
 	}
 
 	assert.Greater(t, scoped, 40, "the Docker operations are missing from the spec")
@@ -78,7 +78,7 @@ func TestLoadSpec_DockerOperations(t *testing.T) {
 
 			op, isKnown := operations[test.id]
 			require.True(t, isKnown, "not in the spec")
-			assert.Equal(t, test.permission, op.permission)
+			assert.Equal(t, []access.Permission{test.permission}, op.permissions)
 			assert.Equal(t, test.auditAction, op.auditAction)
 		})
 	}
@@ -104,7 +104,7 @@ func TestLoadSpec_AgentOperations(t *testing.T) {
 	connect, isKnown := operations["ConnectAgent"]
 	require.True(t, isKnown)
 	assert.Equal(t, accessAgent, connect.access)
-	assert.Empty(t, connect.permission)
+	assert.Empty(t, connect.permissions)
 	assert.Equal(t, "/agent/connect", connect.route)
 }
 

@@ -100,7 +100,13 @@ Docker is not installed by Kaze itself. A server without it is refused with word
 
 ### Setup script (added 2026-12-10)
 
-A superadmin can save one shell script on the "Setup script" page under Administration, such as to upgrade packages and install Docker. "Install over SSH" then offers "Run the setup script first", off by default.
+One shell script can be saved on the "Settings" page under Administration, such as to upgrade packages and install Docker. "Install over SSH" then offers "Run the setup script first", ticked by default, with a link to see the script.
+
+- Changing it takes `settings.manage`, a Kaze-wide permission: held for any group, it applies to all of Kaze. Superadmins have it anyway. In a Kaze that already runs, a superadmin adds it to the Admin role by hand, as with `server.install_ssh`.
+- Whoever has `server.install_ssh` in any group may read it, to see what would run. The Settings entry in the sidebar shows for whoever may read or change it.
+- `x-kaze-access` takes several permissions for this, separated by commas, of which any one is enough. Only an operation that spans groups may name more than one.
+- It may run more than once on a server, so it should be written so that a second run does no harm.
+- It never runs on a repair.
 
 - The script is kept in the `app_state` table, key `setup_script`; no new table. Saving an empty script removes it.
 - It runs as root after the check (so a server that already has an agent is refused before it changes anything) and before the copy. It is copied to a private temporary file first and runs with no stdin, for 15 minutes at most. Its output streams to the dialog as `output` events.

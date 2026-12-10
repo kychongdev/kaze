@@ -79,6 +79,10 @@ const (
 	StackRemove           Permission = "stack.remove"
 	SecretView            Permission = "secret.view"
 	SecretManage          Permission = "secret.manage"
+
+	// SettingsManage is Kaze-wide: held for any group, it changes the
+	// settings of all of Kaze.
+	SettingsManage Permission = "settings.manage"
 )
 
 // Areas group the permissions on the role editor.
@@ -92,6 +96,7 @@ const (
 	areaPreviews   = "Previews"
 	areaRegistries = "Registries"
 	areaServers    = "Servers"
+	areaSettings   = "Settings"
 	areaSwarm      = "Swarm"
 	areaSystem     = "System"
 	areaVolumes    = "Volumes"
@@ -160,6 +165,8 @@ var catalog = []Info{
 	{Name: StackRemove, Area: areaSwarm, Description: "Remove stacks"},
 	{Name: SecretView, Area: areaSwarm, Description: "List secrets and configs by name"},
 	{Name: SecretManage, Area: areaSwarm, Description: "Create and remove secrets and configs"},
+
+	{Name: SettingsManage, Area: areaSettings, Description: "Change Kaze-wide settings, such as the setup script. It applies to all of Kaze, whatever group it is given for"},
 }
 
 // known is the catalog as a set, for lookups.

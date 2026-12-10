@@ -420,9 +420,8 @@ function InstallOverSSH({
 }) {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
-  // Off at first: on a server that is already in use, an upgrade of every
-  // package is not something to do by accident.
-  const [runsSetup, setRunsSetup] = useState(false)
+  // On whenever there is a script: a new server is what it is written for.
+  const [runsSetup, setRunsSetup] = useState(hasSetupScript)
 
   const fieldsProblem =
     groupId === null
@@ -470,7 +469,11 @@ function InstallOverSSH({
                 <FieldDescription>
                   It runs as root before the agent is installed, such as to
                   upgrade packages and install Docker. It can take several
-                  minutes.
+                  minutes.{" "}
+                  {/* A new tab: this dialog and what is typed in it stay. */}
+                  <Link to="/settings" target="_blank">
+                    See the script
+                  </Link>
                 </FieldDescription>
               </FieldContent>
             </Field>

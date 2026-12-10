@@ -47,9 +47,12 @@ type operation struct {
 	id string
 	// route is the path as written in the spec, such as /users/{id}. It is
 	// safe to log: it never contains the values of path parameters.
-	route      string
-	access     accessKind
-	permission access.Permission
+	route  string
+	access accessKind
+	// permissions are those of a permission-gated operation: holding any
+	// one of them is enough. Only an operation that spans groups may name
+	// more than one.
+	permissions []access.Permission
 	// auditAction is the audit log action; empty for read-only operations.
 	auditAction string
 }
@@ -109,13 +112,17 @@ func readOperation(method, path string, declared *openapi3.Operation) (operation
 	case rule == "agent":
 		op.access = accessAgent
 	case strings.HasPrefix(rule, permissionPrefix):
-		name := strings.TrimPrefix(rule, permissionPrefix)
-		if !access.Valid(name) {
-			return operation{}, fmt.Errorf("%w: %s names unknown permission %q", errSpec, where, name)
+		permissions, err := readPermissions(where, strings.TrimPrefix(rule, permissionPrefix))
+		if err != nil {
+			return operation{}, err
+		}
+
+		if len(permissions) > 1 && isInGroup(path) {
+			return operation{}, fmt.Errorf("%w: %s acts in one group and must name one permission", errSpec, where)
 		}
 
 		op.access = accessPermission
-		op.permission = access.Permission(name)
+		op.permissions = permissions
 	default:
 		return operation{}, fmt.Errorf(
 			"%w: %s must set %s to public, authenticated, superadmin, agent or permission:<name>",
@@ -131,4 +138,20 @@ func readOperation(method, path string, declared *openapi3.Operation) (operation
 	}
 
 	return op, nil
+}
+
+// readPermissions reads the names after "permission:", separated by
+// commas, of which the user needs any one.
+func readPermissions(where, names string) ([]access.Permission, error) {
+	var permissions []access.Permission
+
+	for name := range strings.SplitSeq(names, ",") {
+		if !access.Valid(name) {
+			return nil, fmt.Errorf("%w: %s names unknown permission %q", errSpec, where, name)
+		}
+
+		permissions = append(permissions, access.Permission(name))
+	}
+
+	return permissions, nil
 }

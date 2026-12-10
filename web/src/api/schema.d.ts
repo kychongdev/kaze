@@ -636,7 +636,7 @@ export interface paths {
          *     SHA-256 on the server, enrolls the agent as a new server of the group
          *     and starts it.
          *
-         *     With `run_setup_script`, the setup script a superadmin saved runs as
+         *     With `run_setup_script`, the saved setup script runs as
          *     root after the check and before the copy, and Docker is looked for
          *     after it. Each `output` message carries an `SSHOutput`: a piece of
          *     what the script printed.
@@ -661,12 +661,18 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The script "Install over SSH" can run before it installs the agent. */
+        /**
+         * The script "Install over SSH" can run before it installs the agent.
+         * @description Readable by whoever may change it, and by whoever may install over
+         *     SSH in any group, to see what would run.
+         */
         get: operations["getSetupScript"];
         /**
          * Save the setup script. An empty script removes it.
-         * @description The script runs as root on every server installed with it, so only
-         *     superadmins change it. The audit log keeps its SHA-256, not its text.
+         * @description The script runs as root on every server installed with it. Changing
+         *     it takes `settings.manage`, a Kaze-wide permission: held for any
+         *     group, it applies to all of Kaze. The audit log keeps its SHA-256,
+         *     not its text.
          */
         put: operations["setSetupScript"];
         post?: never;
@@ -2503,7 +2509,7 @@ export interface components {
             access: components["schemas"]["EffectiveAccess"];
             /** @description The version of Kaze, which is the version an agent is upgraded to. */
             kaze_version: string;
-            /** @description Whether a superadmin saved a setup script, which "Install over SSH" can run. */
+            /** @description Whether a setup script is saved, which "Install over SSH" can run. */
             has_setup_script: boolean;
         };
         AgentUpgrade: {

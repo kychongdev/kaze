@@ -272,8 +272,20 @@ func TestSSH_SetupScript(t *testing.T) {
 	admin.get("/auth/me").expect(http.StatusOK).decode(&me)
 	assert.False(t, me.HasSetupScript)
 
-	// Only superadmins see or change it, even with every SSH permission.
-	_, member := h.member(admin, "ops@example.com", "server.view", "server.enroll", "server.install_ssh")
-	member.get("/settings/setup-script").problem(http.StatusForbidden)
-	member.put("/settings/setup-script", map[string]any{"script": "true"}).problem(http.StatusForbidden)
+	// Who may install over SSH may read it, to see what would run, but
+	// not change it.
+	_, installer := h.member(admin, "ops@example.com", "server.view", "server.enroll", "server.install_ssh")
+	installer.get("/settings/setup-script").expect(http.StatusOK)
+	installer.put("/settings/setup-script", map[string]any{"script": "true"}).problem(http.StatusForbidden)
+
+	// settings.manage changes it, given for any group.
+	_, settings := h.member(admin, "settings@example.com", "settings.manage")
+	settings.put("/settings/setup-script", map[string]any{"script": "true\n"}).expect(http.StatusOK).decode(&saved)
+	assert.Equal(t, "true\n", saved.Script)
+	settings.get("/settings/setup-script").expect(http.StatusOK)
+
+	// Anyone else neither.
+	_, viewer := h.member(admin, "viewer@example.com", "server.view")
+	viewer.get("/settings/setup-script").problem(http.StatusForbidden)
+	viewer.put("/settings/setup-script", map[string]any{"script": "true"}).problem(http.StatusForbidden)
 }

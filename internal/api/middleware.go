@@ -332,6 +332,11 @@ const (
 	groupRoutePrefix  = "/groups/{id}/"
 )
 
+// isInGroup reports whether an operation acts inside one server group.
+func isInGroup(route string) bool {
+	return strings.HasPrefix(route, serverRoutePrefix) || strings.HasPrefix(route, groupRoutePrefix)
+}
+
 // decision is the outcome of the access check for one request.
 type decision int
 
@@ -529,7 +534,9 @@ func (s *Server) decideForGroupID(
 ) (verdict, error) {
 	subject := subjectOf(user)
 
-	isAllowed, err := s.access.Can(ctx, subject, state.op.permission, groupID)
+	// An operation in one group names one permission: the spec is refused
+	// otherwise.
+	isAllowed, err := s.access.Can(ctx, subject, state.op.permissions[0], groupID)
 	if err != nil {
 		return verdict{}, err
 	}
@@ -562,12 +569,18 @@ func (s *Server) isAllowed(ctx context.Context, user identity.User, op *operatio
 	case accessSuperadmin:
 		return user.IsSuperadmin, nil
 	case accessPermission:
-		scope, err := s.access.ScopeOf(ctx, subjectOf(user), op.permission)
-		if err != nil {
-			return false, err
+		for _, permission := range op.permissions {
+			scope, err := s.access.ScopeOf(ctx, subjectOf(user), permission)
+			if err != nil {
+				return false, err
+			}
+
+			if scope.Any() {
+				return true, nil
+			}
 		}
 
-		return scope.Any(), nil
+		return false, nil
 	case accessAgent, accessUnknown:
 		// Agent operations never reach this check; if one does, no user
 		// may pass.

@@ -13,8 +13,8 @@ import {
   LinkIcon,
   type LucideIcon,
   ServerIcon,
+  SettingsIcon,
   ShieldUserIcon,
-  FileCodeIcon,
   UsersIcon,
 } from "lucide-react"
 
@@ -60,7 +60,7 @@ type Area = {
     | "/groups"
     | "/users"
     | "/roles"
-    | "/setup-script"
+    | "/settings"
   label: string
   icon: LucideIcon
 }
@@ -83,8 +83,17 @@ const ADMIN_AREAS: Area[] = [
   { to: "/groups", label: "Groups", icon: FolderIcon },
   { to: "/users", label: "Users", icon: UsersIcon },
   { to: "/roles", label: "Roles", icon: ShieldUserIcon },
-  { to: "/setup-script", label: "Setup script", icon: FileCodeIcon },
 ]
+
+/**
+ * Kaze-wide settings: for whoever may change them, and for whoever may
+ * install over SSH, who reads the setup script there.
+ */
+const SETTINGS: Area = {
+  to: "/settings",
+  label: "Settings",
+  icon: SettingsIcon,
+}
 
 /** Where the browser remembers whether the sidebar is narrow. */
 const SIDEBAR_KEY = "kaze.sidebar"
@@ -96,6 +105,8 @@ const SIDEBAR_KEY = "kaze.sidebar"
  */
 export function AppShell() {
   const { data: me } = useSuspenseQuery(meQuery)
+  const canSeeSettings =
+    can(me, "settings.manage") || can(me, "server.install_ssh")
   const [isOpen, setIsOpen] = useState(
     () => localStorage.getItem(SIDEBAR_KEY) !== "narrow"
   )
@@ -138,14 +149,17 @@ export function AppShell() {
               </SidebarGroupContent>
             </SidebarGroup>
 
-            {me.user.is_superadmin ? (
+            {me.user.is_superadmin || canSeeSettings ? (
               <SidebarGroup>
                 <SidebarGroupLabel>Administration</SidebarGroupLabel>
                 <SidebarGroupContent>
                   <SidebarMenu>
-                    {ADMIN_AREAS.map((area) => (
-                      <AreaLink key={area.to} area={area} />
-                    ))}
+                    {me.user.is_superadmin
+                      ? ADMIN_AREAS.map((area) => (
+                          <AreaLink key={area.to} area={area} />
+                        ))
+                      : null}
+                    {canSeeSettings ? <AreaLink area={SETTINGS} /> : null}
                   </SidebarMenu>
                 </SidebarGroupContent>
               </SidebarGroup>

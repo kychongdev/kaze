@@ -128,7 +128,7 @@ type Deps struct {
 	Upgrades *upgrade.Service
 	// SSH installs and repairs agents over SSH.
 	SSH *sshinstall.Service
-	// Settings keeps the settings superadmins change, such as the setup
+	// Settings keeps the Kaze-wide settings, such as the setup
 	// script.
 	Settings *settings.Service
 	// Previews stores the open previews. Their traffic does not come

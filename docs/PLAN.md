@@ -280,6 +280,7 @@ One function, `can(user, permission, server)`, is the only place this is decided
 | | `stack.remove` | Remove stacks |
 | | `secret.view` | List secrets and configs by name |
 | | `secret.manage` | Create and remove secrets and configs |
+| Settings | `settings.manage` | Change Kaze-wide settings, such as the setup script (PLAN-2 phase 11). It applies to all of Kaze, whatever group it is given for |
 
 ### Starter roles
 
