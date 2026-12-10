@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 )
@@ -195,36 +197,60 @@ func (c *Conn) putTemporary(ctx context.Context, content io.Reader, step string)
 	return temporary, nil
 }
 
+// killGraceSeconds is how long a setup script that passed its limit gets
+// to end after it is asked to, before it is killed.
+const killGraceSeconds = 30
+
+const killGrace = killGraceSeconds * time.Second
+
+// runScript runs the script in $1 as root, for at most $2 seconds. A
+// first line "#!" names the program that runs it, as the kernel would
+// read it, such as bash; without one it runs with sh. The program is run
+// by name, not the file itself, so a temporary folder mounted noexec
+// does not matter.
+//
+// timeout stops the script on the server when it passes its limit, with
+// the programs it started: closing the SSH session would not. A server
+// whose timeout cannot kill after a grace period runs it without a limit
+// of its own; Kaze then says it may still be running.
+var runScript = `set -f
+IFS= read -r first < "$1" || true
+first=${first%"$(printf '\r')"}
+script=$1
+limit=$2
+case $first in
+'#!'*) set -- ${first#??} "$script" ;;
+*) set -- sh "$script" ;;
+esac
+if timeout -k 1 5 true >/dev/null 2>&1; then
+	timeout -k ` + strconv.Itoa(killGraceSeconds) + ` "$limit" "$@" </dev/null
+else
+	"$@" </dev/null
+fi
+status=$?
+rm -f "$script"
+exit $status`
+
 // RunScript runs a setup script as root and copies what it prints to out
 // as it prints it. The script goes to a temporary file first, so it runs
 // with no stdin: a command in it that asks a question gets no answer
-// instead of reading the rest of the script. It answers whether the
-// server asks for a reboot afterwards, as Debian and Ubuntu do after a
-// kernel upgrade.
-func (c *Conn) RunScript(ctx context.Context, script string, out io.Writer) (needsReboot bool, err error) {
+// instead of reading the rest of the script. A script still running
+// after limit is stopped on the server. It answers whether the server
+// asks for a reboot afterwards, as Debian and Ubuntu do after a kernel
+// upgrade.
+func (c *Conn) RunScript(ctx context.Context, script string, limit time.Duration, out io.Writer) (needsReboot bool, err error) {
 	temporary, err := c.putTemporary(ctx, strings.NewReader(script), "Copying the setup script to the server")
 	if err != nil {
 		return false, err
 	}
 
-	run := `sh "$1" </dev/null
-status=$?
-rm -f "$1"
-exit $status`
+	seconds := strconv.FormatFloat(limit.Seconds(), 'f', -1, 64)
+	started := time.Now()
 
-	if _, err := c.runTo(ctx, c.rootCommand(run, []string{temporary}), nil, out); err != nil {
+	if _, err := c.runTo(ctx, c.rootCommand(runScript, []string{temporary, seconds}), nil, out); err != nil {
 		_, _ = c.run(context.WithoutCancel(ctx), "rm -f "+quote(temporary), nil)
 
-		if ctx.Err() != nil {
-			return false, ctx.Err()
-		}
-
-		if exit, isExit := errors.AsType[*ssh.ExitError](err); isExit {
-			return false, newError(KindFailed, fmt.Sprintf(
-				"The setup script failed with exit status %d. Its output above says why.", exit.ExitStatus()))
-		}
-
-		return false, failed("Running the setup script", err)
+		return false, scriptError(ctx, err, limit, time.Since(started))
 	}
 
 	output, err := c.runAsRoot(ctx, `test -e /var/run/reboot-required && echo reboot; true`, nil)
@@ -299,4 +325,27 @@ func scrub(err error, secret string) error {
 	}
 
 	return &commandError{output: strings.ReplaceAll(command.output, secret, "…"), err: command.err}
+}
+
+// stillRunning ends what Kaze says about a script it lost: closing the
+// SSH session does not stop it.
+const stillRunning = " It may still be running on the server: check before trying again."
+
+// scriptError says in words how a setup script ended badly.
+func scriptError(ctx context.Context, err error, limit, took time.Duration) error {
+	exit, isExit := errors.AsType[*ssh.ExitError](err)
+
+	switch {
+	case isExit && took >= limit:
+		return newError(KindFailed, "The setup script did not end within "+limit.String()+" and was stopped.")
+	case isExit:
+		return newError(KindFailed, fmt.Sprintf(
+			"The setup script failed with exit status %d. Its output above says why.", exit.ExitStatus()))
+	case ctx.Err() != nil && took >= limit:
+		return newError(KindFailed, "The setup script did not end within "+limit.String()+"."+stillRunning)
+	case ctx.Err() != nil:
+		return ctx.Err()
+	default:
+		return newError(KindUnreachable, "The connection was lost while the setup script ran."+stillRunning)
+	}
 }

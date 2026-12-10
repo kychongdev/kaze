@@ -42,6 +42,8 @@ type machineOptions struct {
 	// noSudo makes sudo ask for a password, which Kaze never gives.
 	noSudo   bool
 	hasAgent bool
+	// setupLimit, when set, is how long a setup script may run.
+	setupLimit time.Duration
 }
 
 func linuxServer() machineOptions {
@@ -104,6 +106,11 @@ func newRig(t *testing.T, options machineOptions, sshOptions ...func(*sshtest.Op
 
 	server := sshtest.Start(t, sshOpts)
 
+	serviceOptions := []Option{WithLayout(layout), WithWait(2*time.Second, 10*time.Millisecond)}
+	if options.setupLimit != 0 {
+		serviceOptions = append(serviceOptions, WithSetupLimit(options.setupLimit))
+	}
+
 	fake := &fakeFleet{connected: true}
 	binaries := fakeBinaries{path: source, sha256: fileSHA256(t, source)}
 
@@ -114,8 +121,7 @@ func newRig(t *testing.T, options machineOptions, sshOptions ...func(*sshtest.Op
 		logPath: logPath,
 		source:  source,
 		fleet:   fake,
-		service: New(testKazeURL, binaries, fake, fake, slog.New(slog.DiscardHandler),
-			WithLayout(layout), WithWait(2*time.Second, 10*time.Millisecond)),
+		service: New(testKazeURL, binaries, fake, fake, slog.New(slog.DiscardHandler), serviceOptions...),
 	}
 }
 
@@ -593,7 +599,7 @@ func TestInstall_SetupScript(t *testing.T) {
 	assert.Equal(t, []Step{StepConnect, StepCheck, StepSetup, StepCopy, StepEnroll, StepStart, StepWait}, r.doneSteps())
 	assert.Contains(t, r.output(), "updating packages, it's slow\n")
 	assert.Contains(t, r.output(), "a warning\n")
-	assert.Contains(t, r.log(t), "sudo -n -- sh -c sh \"$1\"", "the script ran through sudo")
+	assert.Contains(t, r.log(t), "sudo -n -- sh -c set -f", "the script ran through sudo")
 	assert.FileExists(t, r.layout.BinaryPath)
 
 	// The script went over stdin to a file, never on a command line, and
@@ -656,6 +662,60 @@ func TestInstall_SetupScriptRefused(t *testing.T) {
 			assert.Contains(t, err.Error(), test.message)
 			assert.Contains(t, r.output(), test.output)
 			assert.NoFileExists(t, r.layout.BinaryPath, "nothing was installed")
+		})
+	}
+}
+
+// A script that passes its limit is stopped on the server, not only
+// left behind by Kaze: closing the SSH session would not stop it.
+func TestInstall_SetupScriptStoppedAtItsLimit(t *testing.T) {
+	t.Parallel()
+
+	options := linuxServer()
+	options.hasDocker = false
+	options.setupLimit = time.Second
+	r := newRig(t, options)
+	late := filepath.Join(r.root(), "still-ran")
+
+	_, err := r.installWithScript(t, "echo started\nsleep 3\ntouch '"+late+"'\n")
+	require.Error(t, err)
+	assert.Equal(t, KindFailed, kindOf(err), err.Error())
+	assert.Contains(t, err.Error(), "did not end within 1s and was stopped")
+	assert.Contains(t, r.output(), "started")
+
+	// Past the time the script would have gone on to its last line.
+	time.Sleep(3 * time.Second)
+	assert.NoFileExists(t, late, "the script went on after Kaze gave up")
+}
+
+// A "#!" line picks the program, such as bash where sh is dash. Without
+// one the script runs with sh.
+func TestInstall_SetupScriptShebang(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		script string
+		output string
+	}{
+		{name: "bash through env", script: "#!/usr/bin/env bash\necho \"bash ${BASH_VERSINFO[0]:+yes}\"\n", output: "bash yes"},
+		{name: "bash, CRLF line ends", script: "#!/bin/bash\r\necho \"bash ${BASH_VERSINFO[0]:+yes}\"\r\n", output: "bash yes"},
+		{name: "no #! line", script: "echo \"$0\"\n", output: "/kaze."},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			options := linuxServer()
+			options.hasDocker = false
+			r := newRig(t, options)
+
+			// Docker is still missing, so the install stops after the script.
+			_, err := r.installWithScript(t, test.script)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "After the setup script", err.Error())
+			assert.Contains(t, r.output(), test.output)
 		})
 	}
 }

@@ -88,6 +88,8 @@ type Service struct {
 	layout   Layout
 	wait     time.Duration
 	poll     time.Duration
+	// setupLimit is how long a setup script may run.
+	setupLimit time.Duration
 }
 
 // Option changes how a Service behaves.
@@ -107,6 +109,11 @@ func WithWait(wait, poll time.Duration) Option {
 	}
 }
 
+// WithSetupLimit changes how long a setup script may run. Tests use it.
+func WithSetupLimit(limit time.Duration) Option {
+	return func(s *Service) { s.setupLimit = limit }
+}
+
 // New returns a Service. kazeURL is the address agents dial, Kaze's public
 // address.
 func New(kazeURL string, binaries Binaries, fleet Fleet, agents Agents, logger *slog.Logger, opts ...Option) *Service {
@@ -119,6 +126,8 @@ func New(kazeURL string, binaries Binaries, fleet Fleet, agents Agents, logger *
 		layout:   DefaultLayout,
 		wait:     connectWait,
 		poll:     pollEvery,
+
+		setupLimit: setupTimeout,
 	}
 
 	for _, opt := range opts {
@@ -152,7 +161,7 @@ type InstallParams struct {
 func (s *Service) Install(ctx context.Context, params InstallParams, report Report) (fleet.Server, error) {
 	timeout := runTimeout
 	if params.SetupScript != "" {
-		timeout += setupTimeout
+		timeout += s.setupWait()
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, timeout)
@@ -343,15 +352,13 @@ func (s *Service) Repair(ctx context.Context, params RepairParams, report Report
 func (s *Service) setup(ctx context.Context, conn *Conn, script string, report Report) error {
 	report(Progress{Step: StepSetup})
 
-	scriptCtx, cancel := context.WithTimeout(ctx, setupTimeout)
+	// The server stops the script at its limit; Kaze waits a little longer,
+	// for that to happen and be said.
+	scriptCtx, cancel := context.WithTimeout(ctx, s.setupWait())
 	defer cancel()
 
-	needsReboot, err := conn.RunScript(scriptCtx, script, &reportWriter{report: report})
+	needsReboot, err := conn.RunScript(scriptCtx, script, s.setupLimit, &reportWriter{report: report})
 	if err != nil {
-		if ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
-			return newError(KindFailed, "The setup script did not end within "+setupTimeout.String()+".")
-		}
-
 		return err
 	}
 
@@ -372,6 +379,12 @@ func (s *Service) setup(ctx context.Context, conn *Conn, script string, report R
 	report(Progress{Step: StepSetup, IsDone: true, Detail: detail})
 
 	return nil
+}
+
+// setupWait is how long Kaze waits for a setup script: its limit, the
+// grace before it is killed, and a little more.
+func (s *Service) setupWait() time.Duration {
+	return s.setupLimit + killGrace + 15*time.Second
 }
 
 // reportWriter passes what a command prints on as Progress. The SSH
