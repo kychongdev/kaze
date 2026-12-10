@@ -40,7 +40,12 @@ const (
 	minMinuteMetricsKept = 24 * time.Hour
 	minHourMetricsKept   = 24 * time.Hour
 	minTerminalIdle      = time.Minute
-	maxDBConns           = 1000
+	// A login alone can be three requests: the password, the code, and a
+	// second try at one of them.
+	minAuthRateLimit = 5
+	// More than the whole API allows one address would never be reached.
+	maxAuthRateLimit = 600
+	maxDBConns       = 1000
 )
 
 // ErrInvalid is returned when a setting is missing or has a value Kaze
@@ -70,6 +75,10 @@ type Config struct {
 	AuditRetention time.Duration
 	// TerminalIdle closes a terminal that got no input for this long.
 	TerminalIdle time.Duration
+	// AuthRateLimit is how many requests a minute one address may make to
+	// the endpoints that take a password, a code, a token or the secret of
+	// a deploy hook, all counted together.
+	AuthRateLimit int
 	// Metrics says how long host metrics are kept at each resolution.
 	Metrics MetricsRetention
 	// PreviewDomain is where preview hostnames live: a scheme, a host and
@@ -190,6 +199,7 @@ type settings struct {
 	SetupLinkTTL   time.Duration `env:"KAZE_SETUP_LINK_TTL"  envDefault:"24h"`
 	AuditRetention time.Duration `env:"KAZE_AUDIT_RETENTION" envDefault:"8760h"`
 	TerminalIdle   time.Duration `env:"KAZE_TERMINAL_IDLE"   envDefault:"30m"`
+	AuthRateLimit  int           `env:"KAZE_AUTH_RATE_LIMIT" envDefault:"20"`
 	PreviewDomain  string        `env:"KAZE_PREVIEW_DOMAIN"`
 	TrustedProxies []string      `env:"KAZE_TRUSTED_PROXIES" envSeparator:","`
 	DevDockerHost  string        `env:"KAZE_DEV_DOCKER_HOST"`
@@ -214,6 +224,7 @@ func Load() (Config, error) {
 		SetupLinkTTL:   raw.SetupLinkTTL,
 		AuditRetention: raw.AuditRetention,
 		TerminalIdle:   raw.TerminalIdle,
+		AuthRateLimit:  raw.AuthRateLimit,
 		Metrics:        raw.Metrics,
 		DevDockerHost:  strings.TrimSpace(raw.DevDockerHost),
 		AgentDir:       strings.TrimSpace(raw.AgentDir),
@@ -289,6 +300,10 @@ func (c Config) validate() error {
 
 	if c.TerminalIdle < minTerminalIdle {
 		return invalid("KAZE_TERMINAL_IDLE must be at least 1m")
+	}
+
+	if c.AuthRateLimit < minAuthRateLimit || c.AuthRateLimit > maxAuthRateLimit {
+		return invalid("KAZE_AUTH_RATE_LIMIT must be from 5 to 600")
 	}
 
 	if err := c.SMTP.validate(); err != nil {

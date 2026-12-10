@@ -613,7 +613,7 @@ func TestServer_RateLimitCredentials(t *testing.T) {
 	// machine: the window would move on and the test would count wrong. A
 	// wrong enrollment token is refused at once and is counted by the same
 	// limit.
-	for range authRateLimit {
+	for range defaultAuthRateLimit {
 		visitor.post("/agent/enroll", map[string]any{"token": "not-an-enrollment-token-at-all"}).
 			problem(http.StatusUnauthorized)
 	}

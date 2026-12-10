@@ -694,7 +694,7 @@ Docker socket access is root-equivalent, so Kaze holds root on every enrolled se
 - **Setup and reset:** new users and resets go through a one-time setup link that expires in 24 hours. A lost superadmin account is recovered with `kaze user reset` on the Kaze server.
 - **Passwords:** argon2id, a minimum length, and login rate limiting by IP and by account.
 - **Sessions:** the cookie is `__Host-kaze_session`: `HttpOnly`, `Secure`, `SameSite=Strict` and host-only (on `http://localhost` in development it is `kaze_session` without `Secure`). Only a hash of the token is stored. Sessions end after 12 hours idle or 7 days in total, and at once when the user is disabled, deleted or changes their password. Cross-site requests are refused by Go's `http.CrossOriginProtection` (`Sec-Fetch-Site` and `Origin`).
-- **Rate limits:** 600 requests a minute per address for the API, 20 a minute per address for the endpoints that take a password, a code or a setup token, and 5 failed logins per account in 15 minutes.
+- **Rate limits:** 600 requests a minute per address for the API, 20 a minute per address (`KAZE_AUTH_RATE_LIMIT`) for the endpoints that take a password, a code, a setup or enrollment token or the secret of a deploy hook, counted together, and 5 failed logins per account in 15 minutes.
 - **Browser headers:** every response sets a deny-all Content-Security-Policy, `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store`, and HSTS when served over HTTPS. The dashboard's own page gets a wider policy: scripts, fonts and connections from Kaze itself only, no inline script and no `eval`. Styles may be inline, because the terminal and the toast library add style elements while running.
 - **Dashboard:** it is served from the same origin as the API, so the session cookie stays `SameSite=Strict` and no CORS is needed. After sign-in it only returns to a path inside the dashboard, never to another site.
 - **Logs:** the request log and the audit log record the route as written in the spec, never the real path, so setup tokens are not logged. Emails, passwords, tokens and the database address are never written to the request log. The audit log names the account an action was for, by email; a failed login names one only when the account exists, so what was typed for an unknown account is not kept.
@@ -749,6 +749,7 @@ CI (GitHub Actions, `.github/workflows/`): `go mod tidy` and generated code are 
 | `KAZE_SESSION_IDLE`, `KAZE_SESSION_MAX` | Session limits | 12 hours, 7 days |
 | `KAZE_SETUP_LINK_TTL` | How long a setup link works | 24 hours |
 | `KAZE_TRUSTED_PROXIES` | Addresses or CIDR ranges of Caddy; `X-Forwarded-For` is believed only from these | none |
+| `KAZE_AUTH_RATE_LIMIT` | How many requests a minute one address may make to the endpoints that take a password, a code, a token or the secret of a deploy hook, counted together (5 to 600). Raise it when a CI that calls deploy hooks shares its address with the people who log in | 20 |
 | `KAZE_AUTO_MIGRATE` | Apply migrations when the server starts | `true` |
 | `KAZE_DB_MAX_CONNS` | Size of the Postgres connection pool | 10 |
 | `KAZE_LOG_FORMAT`, `KAZE_LOG_LEVEL` | `json` or `text`; `debug`, `info`, `warn`, `error`. Logs go to stderr | `json`, `info` |

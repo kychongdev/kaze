@@ -34,6 +34,7 @@ func setEnv(t *testing.T, overrides map[string]string) {
 		"KAZE_SETUP_LINK_TTL":  "24h",
 		"KAZE_AUDIT_RETENTION": "8760h",
 		"KAZE_TERMINAL_IDLE":   "30m",
+		"KAZE_AUTH_RATE_LIMIT": "20",
 		"KAZE_PREVIEW_DOMAIN":  "",
 		"KAZE_TRUSTED_PROXIES": "",
 		"KAZE_LOG_FORMAT":      "json",
@@ -76,6 +77,7 @@ func TestLoad(t *testing.T) { //nolint:paralleltest // changes environment varia
 	assert.Equal(t, 24*time.Hour, cfg.SetupLinkTTL)
 	assert.Equal(t, 365*24*time.Hour, cfg.AuditRetention)
 	assert.Equal(t, 30*time.Minute, cfg.TerminalIdle)
+	assert.Equal(t, 20, cfg.AuthRateLimit)
 	assert.Equal(t, MetricsRetention{Raw: 24 * time.Hour, Minutes: 14 * 24 * time.Hour, Hours: 365 * 24 * time.Hour}, cfg.Metrics)
 	assert.Equal(t, LogFormatText, cfg.Log.Format)
 	assert.Equal(t, slog.LevelDebug, cfg.Log.Level)
@@ -142,6 +144,8 @@ func TestLoad_Invalid(t *testing.T) { //nolint:paralleltest // changes environme
 		{name: "zero setup link ttl", overrides: map[string]string{"KAZE_SETUP_LINK_TTL": "0s"}, mentions: "KAZE_SETUP_LINK_TTL"},
 		{name: "audit retention too short", overrides: map[string]string{"KAZE_AUDIT_RETENTION": "1h"}, mentions: "KAZE_AUDIT_RETENTION"},
 		{name: "terminal idle too short", overrides: map[string]string{"KAZE_TERMINAL_IDLE": "5s"}, mentions: "KAZE_TERMINAL_IDLE"},
+		{name: "auth rate limit too low", overrides: map[string]string{"KAZE_AUTH_RATE_LIMIT": "4"}, mentions: "KAZE_AUTH_RATE_LIMIT"},
+		{name: "auth rate limit above the whole API's", overrides: map[string]string{"KAZE_AUTH_RATE_LIMIT": "601"}, mentions: "KAZE_AUTH_RATE_LIMIT"},
 		{name: "raw metrics kept too briefly", overrides: map[string]string{"KAZE_METRICS_RAW": "30m"}, mentions: "KAZE_METRICS_RAW"},
 		{name: "minute metrics kept too briefly", overrides: map[string]string{"KAZE_METRICS_1M": "2h"}, mentions: "KAZE_METRICS_1M"},
 		{name: "hour metrics kept too briefly", overrides: map[string]string{"KAZE_METRICS_1H": "1h"}, mentions: "KAZE_METRICS_1H"},

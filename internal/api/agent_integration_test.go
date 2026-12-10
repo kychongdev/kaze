@@ -488,7 +488,7 @@ func TestAgent_EnrollIsRateLimited(t *testing.T) {
 	visitor := h.newClient()
 	wrong := map[string]any{"token": strings.Repeat("x", 43)}
 
-	for range authRateLimit {
+	for range defaultAuthRateLimit {
 		visitor.post(routeEnroll, wrong).problem(http.StatusUnauthorized)
 	}
 

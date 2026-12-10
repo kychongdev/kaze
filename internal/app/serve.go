@@ -94,6 +94,7 @@ func (a *App) Serve(ctx context.Context, version string) error {
 			SessionMax:     a.cfg.SessionMax,
 			TrustedProxies: a.cfg.TrustedProxies,
 			TerminalIdle:   a.cfg.TerminalIdle,
+			AuthRateLimit:  a.cfg.AuthRateLimit,
 		},
 		api.Deps{
 			Pool:     a.pool,

@@ -54,9 +54,9 @@ const (
 	// little more.
 	maxComposeBodyBytes = 5 << 20
 
-	// authRateLimit is how many requests per minute one address may make to
-	// the endpoints that take credentials.
-	authRateLimit = 20
+	// defaultAuthRateLimit is how many requests per minute one address may
+	// make to the endpoints that take credentials, deploy hooks included.
+	defaultAuthRateLimit = 20
 	// apiRateLimit is how many requests per minute one address may make to
 	// the API as a whole.
 	apiRateLimit = 600
@@ -94,6 +94,10 @@ type Config struct {
 	// TerminalIdle closes a terminal that saw no typing and no output for this long. Zero
 	// means defaultTerminalIdle.
 	TerminalIdle time.Duration
+	// AuthRateLimit is how many requests per minute one address may make
+	// to the endpoints that take credentials, deploy hooks included. Zero
+	// means defaultAuthRateLimit.
+	AuthRateLimit int
 }
 
 // Deps are the services the HTTP layer calls.
@@ -169,9 +173,12 @@ type Server struct {
 	upgrades *upgrade.Service
 	// terminalIdle closes a terminal that saw no typing and no output for this long.
 	terminalIdle time.Duration
-	ui           fs.FS
-	logger       *slog.Logger
-	sessions     *scs.SessionManager
+	// authRateLimit is how many requests per minute one address may make
+	// to the endpoints that take credentials.
+	authRateLimit int
+	ui            fs.FS
+	logger        *slog.Logger
+	sessions      *scs.SessionManager
 	// sessionStore is kept so Close can stop its cleanup goroutine.
 	sessionStore *pgxstore.PostgresStore
 	now          func() time.Time
@@ -225,6 +232,7 @@ func New(ctx context.Context, cfg Config, deps Deps, opts ...Option) (*Server, e
 		upgrades:       deps.Upgrades,
 		metrics:        deps.Metrics,
 		terminalIdle:   cmp.Or(cfg.TerminalIdle, defaultTerminalIdle),
+		authRateLimit:  cmp.Or(cfg.AuthRateLimit, defaultAuthRateLimit),
 		ui:             deps.UI,
 		logger:         deps.Logger,
 		now:            time.Now,
@@ -344,7 +352,7 @@ func (s *Server) routes() http.Handler {
 			s.rateLimit(apiRateLimit),
 			crossOrigin.Handler,
 			s.resolveOperation,
-			s.rateLimitCredentials(s.rateLimit(authRateLimit)),
+			s.rateLimitCredentials(s.rateLimit(s.authRateLimit)),
 			s.sessions.LoadAndSave,
 			s.authenticate,
 			s.authorize,
