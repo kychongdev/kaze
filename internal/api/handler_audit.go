@@ -38,6 +38,15 @@ func auditActionsOf(operations map[string]operation) []string {
 	return slices.Compact(actions)
 }
 
+// withAction adds an action that is written by something other than a
+// request, keeping the list sorted.
+func withAction(actions []string, action string) []string {
+	actions = append(actions, action)
+	slices.Sort(actions)
+
+	return slices.Compact(actions)
+}
+
 // ListAudit returns audit entries, newest first.
 //
 // A user sees the entries of the groups they hold audit.view for. Entries

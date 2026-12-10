@@ -2245,6 +2245,105 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/cleanup-plans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * @description The plans for a group or a server are shown to those who hold
+         *     `system.prune` for that group; plans for every server to everyone who
+         *     holds it anywhere.
+         */
+        get: operations["listCleanupPlans"];
+        put?: never;
+        /**
+         * @description Needs `system.prune` for the plan's group, or for every group when the
+         *     plan covers every server.
+         */
+        post: operations["createCleanupPlan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/cleanup-plans/{planId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                planId: components["parameters"]["PlanId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** Replace a plan's settings. Turning it off drops the runs that wait for a server. */
+        put: operations["updateCleanupPlan"];
+        post?: never;
+        delete: operations["deleteCleanupPlan"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/cleanup-plans/{planId}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                planId: components["parameters"]["PlanId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** What the plan would remove from each of its servers now. Nothing is removed. */
+        post: operations["previewCleanupPlan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/cleanup-plans/{planId}/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                planId: components["parameters"]["PlanId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run the plan on each of its servers now. A server that is offline is cleaned up when it is back. */
+        post: operations["runCleanupPlan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/cleanup-runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Runs of cleanup plans, newest first, on the servers of the groups the user holds `system.prune` for. */
+        get: operations["listCleanupRuns"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -3354,6 +3453,126 @@ export interface components {
             username?: string;
             password?: string;
         };
+        /** @enum {string} */
+        CleanupFrequency: "daily" | "weekly";
+        CleanupPlans: {
+            /** @description The time zone the plans' times of day are in, such as "UTC". */
+            time_zone: string;
+            plans: components["schemas"]["CleanupPlan"][];
+        };
+        CleanupPlanRequest: {
+            name: string;
+            /**
+             * Format: uuid
+             * @description The one server the plan covers.
+             */
+            server_id?: string;
+            /**
+             * Format: uuid
+             * @description The group whose servers the plan covers. Neither this nor server_id means every server.
+             */
+            group_id?: string;
+            frequency: components["schemas"]["CleanupFrequency"];
+            /** @description For a weekly plan, the day it runs; 0 is Sunday. */
+            weekday?: number;
+            /** @description The time of day it runs, in minutes after midnight in Kaze's time zone. */
+            minute_of_day: number;
+            /** @description Removes containers that stopped at least this many days ago. Absent leaves containers alone. */
+            container_days?: number;
+            /** @description Removes images no container uses, made at least this many days ago. Absent leaves images alone. */
+            image_days?: number;
+            /** @description Every unused image, not only those without a name. */
+            all_images: boolean;
+            /** @description Removes build cache not used for this many days. Absent leaves it alone. */
+            build_cache_days?: number;
+            /** @description Removes networks no container uses. */
+            networks: boolean;
+            is_enabled: boolean;
+            /** @description Alert channels told when a run fails. */
+            channel_ids: string[];
+        };
+        CleanupPlan: components["schemas"]["CleanupPlanRequest"] & {
+            /** Format: uuid */
+            id: string;
+            /** Format: date-time */
+            next_run_at: string;
+            /** @description Whether the user may change, run and delete the plan. */
+            can_manage: boolean;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        CleanupItem: {
+            name: string;
+            /**
+             * Format: int64
+             * @description An image's size in bytes, layers it shares with other images included.
+             */
+            size?: number;
+        };
+        CleanupPreview: {
+            /** Format: uuid */
+            server_id: string;
+            server_name: string;
+            /** @description Why the server could not be looked at, such as that it is offline. */
+            error?: string;
+            containers: components["schemas"]["CleanupItem"][];
+            images: components["schemas"]["CleanupItem"][];
+            networks: components["schemas"]["CleanupItem"][];
+            build_cache_records: number;
+            /** Format: int64 */
+            build_cache_size: number;
+            /**
+             * Format: int64
+             * @description The most space removing it all frees, in bytes. Images that share layers free less.
+             */
+            max_size: number;
+        };
+        CleanupRun: {
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: uuid
+             * @description Absent once the plan is deleted.
+             */
+            plan_id?: string;
+            plan_name: string;
+            /**
+             * Format: uuid
+             * @description Absent once the server is removed.
+             */
+            server_id?: string;
+            server_name: string;
+            /** @enum {string} */
+            trigger: "schedule" | "manual";
+            /** Format: date-time */
+            requested_at: string;
+            /**
+             * Format: date-time
+             * @description Absent while the run waits for its server to be online.
+             */
+            started_at?: string;
+            /** Format: date-time */
+            ended_at?: string;
+            removed: components["schemas"]["CleanupRemoved"];
+            /**
+             * Format: int64
+             * @description Bytes freed by removing images and build cache.
+             */
+            space_reclaimed: number;
+            /** @description What could not be removed, and why. */
+            failures: string[];
+            /** @description Why the run as a whole did not finish. */
+            error?: string;
+        };
+        CleanupRemoved: {
+            containers: string[];
+            images: string[];
+            networks: string[];
+            /** @description How many build cache entries were removed. */
+            build_cache: number;
+        };
     };
     responses: {
         /** @description An error, as RFC 9457 problem details. */
@@ -3394,6 +3613,7 @@ export interface components {
         Id: string;
         SetupToken: string;
         ChannelId: string;
+        PlanId: string;
         RuleId: string;
         RegistryId: string;
         /** @description A Compose project name. */
@@ -6501,6 +6721,172 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AlertEvent"][];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listCleanupPlans: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The plans. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CleanupPlans"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    createCleanupPlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CleanupPlanRequest"];
+            };
+        };
+        responses: {
+            /** @description Created. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CleanupPlan"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    updateCleanupPlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                planId: components["parameters"]["PlanId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CleanupPlanRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CleanupPlan"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    deleteCleanupPlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                planId: components["parameters"]["PlanId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. Its past runs stay in the history; its waiting runs go. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    previewCleanupPlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                planId: components["parameters"]["PlanId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One entry per server the plan covers. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CleanupPreview"][];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    runCleanupPlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                planId: components["parameters"]["PlanId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The runs that were queued. A server the plan already waits for is not queued again. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CleanupRun"][];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listCleanupRuns: {
+        parameters: {
+            query?: {
+                plan_id?: string;
+                /** @description Only runs listed after this one. */
+                before_id?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The runs. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CleanupRun"][];
                 };
             };
             default: components["responses"]["Problem"];

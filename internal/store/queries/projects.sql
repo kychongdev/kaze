@@ -79,3 +79,9 @@ WHERE project_versions.project_id = @project_id
 -- Removes a project whose first deploy never reached the server, so it
 -- does not stay behind as a project with nothing in it.
 DELETE FROM projects WHERE id = @id AND current_version_id IS NULL;
+
+-- name: ListCurrentProjectVersionsOfServer :many
+-- The version each project of a server runs now.
+SELECT v.* FROM projects p
+JOIN project_versions v ON v.id = p.current_version_id
+WHERE p.server_id = @server_id;

@@ -9,6 +9,7 @@ import (
 
 	"github.com/kychongdev/kaze/internal/access"
 	"github.com/kychongdev/kaze/internal/alerts"
+	"github.com/kychongdev/kaze/internal/cleanup"
 	"github.com/kychongdev/kaze/internal/compose"
 	"github.com/kychongdev/kaze/internal/docker"
 	"github.com/kychongdev/kaze/internal/fleet"
@@ -110,6 +111,7 @@ var knownProblems = []struct {
 	{err: alerts.ErrNotFound, status: http.StatusNotFound, detail: "No such alert rule or channel."},
 	{err: alerts.ErrNameTaken, status: http.StatusConflict, detail: "Another channel already has this name."},
 	{err: alerts.ErrEmailOff, status: http.StatusConflict, detail: "Kaze has no mail server set up, so it cannot send email. Set KAZE_SMTP_HOST and KAZE_SMTP_FROM, then restart Kaze."},
+	{err: cleanup.ErrNotFound, status: http.StatusNotFound, detail: "No such cleanup plan or run."},
 	{err: compose.ErrNotFound, status: http.StatusNotFound, detail: "No such Compose project or version on this server."},
 	{err: compose.ErrNotManaged, status: http.StatusConflict, detail: "Kaze does not have this project's file: it was started by hand. Import its file first."},
 	{err: compose.ErrAlreadyManaged, status: http.StatusConflict, detail: "Kaze already has this project's file."},
@@ -157,6 +159,10 @@ func problemFor(err error) (status int, detail string, isKnown bool) {
 	}
 
 	if invalid, ok := errors.AsType[*alerts.InvalidError](err); ok {
+		return http.StatusBadRequest, invalid.Reason, true
+	}
+
+	if invalid, ok := errors.AsType[*cleanup.InvalidError](err); ok {
 		return http.StatusBadRequest, invalid.Reason, true
 	}
 

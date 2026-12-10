@@ -1,6 +1,6 @@
 # Kaze: plan for the next features
 
-Status: proposed, 2026-12-08. Phases 10 and 11 are built (2026-12-10); the others are not. Each "Open questions" item has a recommendation; it becomes a decision when the phase starts.
+Status: proposed, 2026-12-08. Phases 10, 11 and 13 are built (2026-12-10); the others are not. Each "Open questions" item has a recommendation; it becomes a decision when the phase starts.
 
 This plan follows [PLAN.md](PLAN.md), whose phases 1 to 8 are built. Phase 9 (Swarm) stays in PLAN.md and is not scheduled; the phases below can come before or after it. The rules of PLAN.md hold here too: every operation declares its access and audit, schema changes go in a new migration and need a human review, secrets are never logged, and tests never touch the developer's own Docker.
 
@@ -212,6 +212,8 @@ Done when: a check of a site that is stopped sends a notification within two min
 
 Old images and build cache fill disks; this is the usual cause of a full-disk alert. Kaze can already prune by hand (`system.prune`). This phase runs it on a schedule, and shows first what it would remove.
 
+Status: built, 2026-12-10. The sidebar has "Cleanup": plans, a preview of each with "Clean up now", and the runs of every plan.
+
 ### Behaviour
 
 - A cleanup plan applies to a server, a group or every server, and says when it runs (daily or weekly, at a time in Kaze's time zone) and what it removes:
@@ -232,6 +234,19 @@ Making plans needs `system.prune` where the plan applies.
 ### Open questions
 
 - Whether to also offer "Clean up now" for a plan. Recommendation: yes; it runs the plan once, after the preview.
+
+### Decided (2026-12-10)
+
+- "Clean up now" is in the preview dialog. It runs the plan once on every server it covers.
+- Kaze removes one thing at a time, with a short pause between, instead of one big prune. A big prune is what made the server slow.
+- A stopped container counts from when it stopped, not from when it was made. Unused images count from when they were made.
+- The images of a Compose project's current version are read from its files, with the variables of its `.env` file put in. A name that needs a variable Kaze cannot know is not kept by this rule.
+- Kaze's time zone is the `TZ` of its process; `deploy/compose.yaml` sets `TZ` (UTC by default).
+- A server that is offline gets one waiting run per plan. It starts when the server is back, at most four servers at once.
+- A run is checked again before it starts: a plan that was deleted, turned off, or no longer covers the server is not run.
+- Runs are kept 90 days. A run cut short because Kaze stopped is ended when Kaze starts again.
+- The audit entry `docker.scheduled_prune` names the plan as its target. A scheduled run has no user; "Clean up now" names who pressed it.
+- A failed run sends `cleanup_failed` to the plan's channels (webhook event `cleanup.failed`).
 
 Done when: a weekly plan removes old images from two servers and the dashboard says how much space it freed on each.
 

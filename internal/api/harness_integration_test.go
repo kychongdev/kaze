@@ -33,6 +33,7 @@ import (
 	"github.com/kychongdev/kaze/internal/alerts"
 	"github.com/kychongdev/kaze/internal/api/openapi"
 	"github.com/kychongdev/kaze/internal/audit"
+	"github.com/kychongdev/kaze/internal/cleanup"
 	"github.com/kychongdev/kaze/internal/compose"
 	"github.com/kychongdev/kaze/internal/docker"
 	"github.com/kychongdev/kaze/internal/fleet"
@@ -287,6 +288,10 @@ func newHarness(t *testing.T, options ...harnessOption) *harness {
 	// The alert checks do not run: the alerts package tests them.
 	watcher := alerts.New(pool, sealer, fleetService, agents, hostMetrics, nil, publicURL, logger)
 	projects := compose.New(pool, sealer, agents, dockerService, fleetService, logger, compose.WithNotifier(watcher))
+	// Cleanup runs as in the real server, on the harness's clock, in UTC.
+	cleaner := cleanup.New(pool, fleetService, agents, dockerService, projects, watcher, auditLog, logger,
+		cleanup.WithClock(clock.Now), cleanup.WithSweep(50*time.Millisecond),
+		cleanup.WithPause(time.Millisecond), cleanup.WithLocation(time.UTC))
 
 	// The check of open terminals runs, as in the real server, so a lost
 	// permission ends them.
@@ -311,6 +316,7 @@ func newHarness(t *testing.T, options ...harnessOption) *harness {
 			Metrics:  hostMetrics,
 			Compose:  projects,
 			Alerts:   watcher,
+			Cleanup:  cleaner,
 			Upgrades: upgrades,
 			SSH:      installer,
 			Reboots:  reboot.New(agents, logger),
@@ -354,6 +360,7 @@ func newHarness(t *testing.T, options ...harnessOption) *harness {
 	sweeping.Go(func() { terminals.Run(sweepCtx) })
 	// Deploys for hook calls run as in the real server.
 	sweeping.Go(func() { projects.Run(sweepCtx) })
+	sweeping.Go(func() { cleaner.Run(sweepCtx) })
 	t.Cleanup(func() {
 		stopSweep()
 		sweeping.Wait()

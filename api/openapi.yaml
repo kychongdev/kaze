@@ -37,6 +37,7 @@ tags:
   - name: metrics
   - name: compose
   - name: alerts
+  - name: cleanup
 
 paths:
   /auth/login:
@@ -2950,6 +2951,161 @@ paths:
         default:
           $ref: "#/components/responses/Problem"
 
+  /cleanup-plans:
+    get:
+      tags: [cleanup]
+      operationId: listCleanupPlans
+      description: |
+        The plans for a group or a server are shown to those who hold
+        `system.prune` for that group; plans for every server to everyone who
+        holds it anywhere.
+      x-kaze-access: permission:system.prune
+      responses:
+        "200":
+          description: The plans.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CleanupPlans"
+        default:
+          $ref: "#/components/responses/Problem"
+    post:
+      tags: [cleanup]
+      operationId: createCleanupPlan
+      description: |
+        Needs `system.prune` for the plan's group, or for every group when the
+        plan covers every server.
+      x-kaze-access: permission:system.prune
+      x-kaze-audit: cleanup_plan.create
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CleanupPlanRequest"
+      responses:
+        "201":
+          description: Created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CleanupPlan"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /cleanup-plans/{planId}:
+    parameters:
+      - $ref: "#/components/parameters/PlanId"
+    put:
+      tags: [cleanup]
+      operationId: updateCleanupPlan
+      summary: Replace a plan's settings. Turning it off drops the runs that wait for a server.
+      x-kaze-access: permission:system.prune
+      x-kaze-audit: cleanup_plan.update
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CleanupPlanRequest"
+      responses:
+        "200":
+          description: Updated.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CleanupPlan"
+        default:
+          $ref: "#/components/responses/Problem"
+    delete:
+      tags: [cleanup]
+      operationId: deleteCleanupPlan
+      x-kaze-access: permission:system.prune
+      x-kaze-audit: cleanup_plan.delete
+      responses:
+        "204":
+          description: Deleted. Its past runs stay in the history; its waiting runs go.
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /cleanup-plans/{planId}/preview:
+    parameters:
+      - $ref: "#/components/parameters/PlanId"
+    post:
+      tags: [cleanup]
+      operationId: previewCleanupPlan
+      summary: What the plan would remove from each of its servers now. Nothing is removed.
+      x-kaze-access: permission:system.prune
+      x-kaze-audit: cleanup_plan.preview
+      responses:
+        "200":
+          description: One entry per server the plan covers.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/CleanupPreview"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /cleanup-plans/{planId}/run:
+    parameters:
+      - $ref: "#/components/parameters/PlanId"
+    post:
+      tags: [cleanup]
+      operationId: runCleanupPlan
+      summary: Run the plan on each of its servers now. A server that is offline is cleaned up when it is back.
+      x-kaze-access: permission:system.prune
+      x-kaze-audit: cleanup_plan.run
+      responses:
+        "202":
+          description: The runs that were queued. A server the plan already waits for is not queued again.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/CleanupRun"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /cleanup-runs:
+    get:
+      tags: [cleanup]
+      operationId: listCleanupRuns
+      summary: Runs of cleanup plans, newest first, on the servers of the groups the user holds `system.prune` for.
+      x-kaze-access: permission:system.prune
+      parameters:
+        - name: plan_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: before_id
+          in: query
+          description: Only runs listed after this one.
+          schema:
+            type: string
+            format: uuid
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+      responses:
+        "200":
+          description: The runs.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/CleanupRun"
+        default:
+          $ref: "#/components/responses/Problem"
+
 components:
   parameters:
     Id:
@@ -2969,6 +3125,13 @@ components:
         maxLength: 100
     ChannelId:
       name: channelId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    PlanId:
+      name: planId
       in: path
       required: true
       schema:
@@ -5199,3 +5362,212 @@ components:
           type: string
           minLength: 1
           maxLength: 4096
+
+    CleanupFrequency:
+      type: string
+      enum: [daily, weekly]
+
+    CleanupPlans:
+      type: object
+      required: [time_zone, plans]
+      properties:
+        time_zone:
+          type: string
+          description: The time zone the plans' times of day are in, such as "UTC".
+        plans:
+          type: array
+          items:
+            $ref: "#/components/schemas/CleanupPlan"
+
+    CleanupPlanRequest:
+      type: object
+      required: [name, frequency, minute_of_day, all_images, networks, is_enabled, channel_ids]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 64
+        server_id:
+          type: string
+          format: uuid
+          description: The one server the plan covers.
+        group_id:
+          type: string
+          format: uuid
+          description: The group whose servers the plan covers. Neither this nor server_id means every server.
+        frequency:
+          $ref: "#/components/schemas/CleanupFrequency"
+        weekday:
+          type: integer
+          minimum: 0
+          maximum: 6
+          description: For a weekly plan, the day it runs; 0 is Sunday.
+        minute_of_day:
+          type: integer
+          minimum: 0
+          maximum: 1439
+          description: The time of day it runs, in minutes after midnight in Kaze's time zone.
+        container_days:
+          type: integer
+          minimum: 0
+          maximum: 3650
+          description: Removes containers that stopped at least this many days ago. Absent leaves containers alone.
+        image_days:
+          type: integer
+          minimum: 0
+          maximum: 3650
+          description: Removes images no container uses, made at least this many days ago. Absent leaves images alone.
+        all_images:
+          type: boolean
+          description: Every unused image, not only those without a name.
+        build_cache_days:
+          type: integer
+          minimum: 0
+          maximum: 3650
+          description: Removes build cache not used for this many days. Absent leaves it alone.
+        networks:
+          type: boolean
+          description: Removes networks no container uses.
+        is_enabled:
+          type: boolean
+        channel_ids:
+          type: array
+          maxItems: 20
+          description: Alert channels told when a run fails.
+          items:
+            type: string
+            format: uuid
+
+    CleanupPlan:
+      allOf:
+        - $ref: "#/components/schemas/CleanupPlanRequest"
+        - type: object
+          required: [id, next_run_at, can_manage, created_at, updated_at]
+          properties:
+            id:
+              type: string
+              format: uuid
+            next_run_at:
+              type: string
+              format: date-time
+            can_manage:
+              type: boolean
+              description: Whether the user may change, run and delete the plan.
+            created_at:
+              type: string
+              format: date-time
+            updated_at:
+              type: string
+              format: date-time
+
+    CleanupItem:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+        size:
+          type: integer
+          format: int64
+          description: An image's size in bytes, layers it shares with other images included.
+
+    CleanupPreview:
+      type: object
+      required: [server_id, server_name, containers, images, networks, build_cache_records, build_cache_size, max_size]
+      properties:
+        server_id:
+          type: string
+          format: uuid
+        server_name:
+          type: string
+        error:
+          type: string
+          description: Why the server could not be looked at, such as that it is offline.
+        containers:
+          type: array
+          items:
+            $ref: "#/components/schemas/CleanupItem"
+        images:
+          type: array
+          items:
+            $ref: "#/components/schemas/CleanupItem"
+        networks:
+          type: array
+          items:
+            $ref: "#/components/schemas/CleanupItem"
+        build_cache_records:
+          type: integer
+        build_cache_size:
+          type: integer
+          format: int64
+        max_size:
+          type: integer
+          format: int64
+          description: The most space removing it all frees, in bytes. Images that share layers free less.
+
+    CleanupRun:
+      type: object
+      required: [id, plan_name, server_name, trigger, requested_at, removed, space_reclaimed, failures]
+      properties:
+        id:
+          type: string
+          format: uuid
+        plan_id:
+          type: string
+          format: uuid
+          description: Absent once the plan is deleted.
+        plan_name:
+          type: string
+        server_id:
+          type: string
+          format: uuid
+          description: Absent once the server is removed.
+        server_name:
+          type: string
+        trigger:
+          type: string
+          enum: [schedule, manual]
+        requested_at:
+          type: string
+          format: date-time
+        started_at:
+          type: string
+          format: date-time
+          description: Absent while the run waits for its server to be online.
+        ended_at:
+          type: string
+          format: date-time
+        removed:
+          $ref: "#/components/schemas/CleanupRemoved"
+        space_reclaimed:
+          type: integer
+          format: int64
+          description: Bytes freed by removing images and build cache.
+        failures:
+          type: array
+          description: What could not be removed, and why.
+          items:
+            type: string
+        error:
+          type: string
+          description: Why the run as a whole did not finish.
+
+    CleanupRemoved:
+      type: object
+      required: [containers, images, networks, build_cache]
+      properties:
+        containers:
+          type: array
+          items:
+            type: string
+        images:
+          type: array
+          items:
+            type: string
+        networks:
+          type: array
+          items:
+            type: string
+        build_cache:
+          type: integer
+          description: How many build cache entries were removed.

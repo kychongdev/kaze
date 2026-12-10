@@ -86,6 +86,49 @@ type AuditLog struct {
 	Result    string
 }
 
+type CleanupPlan struct {
+	ID             uuid.UUID
+	Name           string
+	ServerID       *uuid.UUID
+	GroupID        *uuid.UUID
+	Frequency      string
+	Weekday        *int16
+	MinuteOfDay    int16
+	ContainerDays  *int32
+	ImageDays      *int32
+	AllImages      bool
+	BuildCacheDays *int32
+	Networks       bool
+	IsEnabled      bool
+	NextRunAt      time.Time
+	CreatedBy      *uuid.UUID
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+}
+
+type CleanupPlanChannel struct {
+	PlanID    uuid.UUID
+	ChannelID uuid.UUID
+}
+
+type CleanupRun struct {
+	ID             uuid.UUID
+	PlanID         *uuid.UUID
+	PlanName       string
+	ServerID       *uuid.UUID
+	ServerName     string
+	GroupID        *uuid.UUID
+	Trigger        string
+	UserID         *uuid.UUID
+	RequestedAt    time.Time
+	StartedAt      *time.Time
+	EndedAt        *time.Time
+	Removed        json.RawMessage
+	SpaceReclaimed int64
+	Failures       json.RawMessage
+	Error          *string
+}
+
 type ComposeHook struct {
 	ID         uuid.UUID
 	ProjectID  uuid.UUID

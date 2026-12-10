@@ -207,6 +207,45 @@ func (q *Queries) GetProjectVersionByID(ctx context.Context, id uuid.UUID) (Proj
 	return i, err
 }
 
+const listCurrentProjectVersionsOfServer = `-- name: ListCurrentProjectVersionsOfServer :many
+SELECT v.id, v.project_id, v.version, v.compose_enc, v.env_enc, v.source, v.restored_from, v.created_by, v.created_at, v.deployed_at, v.exit_code FROM projects p
+JOIN project_versions v ON v.id = p.current_version_id
+WHERE p.server_id = $1
+`
+
+// The version each project of a server runs now.
+func (q *Queries) ListCurrentProjectVersionsOfServer(ctx context.Context, serverID uuid.UUID) ([]ProjectVersion, error) {
+	rows, err := q.db.Query(ctx, listCurrentProjectVersionsOfServer, serverID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ProjectVersion{}
+	for rows.Next() {
+		var i ProjectVersion
+		if err := rows.Scan(
+			&i.ID,
+			&i.ProjectID,
+			&i.Version,
+			&i.ComposeEnc,
+			&i.EnvEnc,
+			&i.Source,
+			&i.RestoredFrom,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.DeployedAt,
+			&i.ExitCode,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listProjectVersions = `-- name: ListProjectVersions :many
 SELECT
     project_versions.id,

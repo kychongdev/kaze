@@ -82,7 +82,7 @@ func (s *Server) reachOf(ctx context.Context, serverID, groupID *uuid.UUID, serv
 		server, err := s.fleet.GetServer(ctx, *serverID)
 		if err != nil {
 			if errors.Is(err, fleet.ErrServerNotFound) {
-				return ruleReach{}, newProblem(http.StatusBadRequest, "The rule's server does not exist.")
+				return ruleReach{}, newProblem(http.StatusBadRequest, "That server does not exist.")
 			}
 
 			return ruleReach{}, err

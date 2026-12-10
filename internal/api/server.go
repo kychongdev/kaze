@@ -32,6 +32,7 @@ import (
 	"github.com/kychongdev/kaze/internal/alerts"
 	"github.com/kychongdev/kaze/internal/api/openapi"
 	"github.com/kychongdev/kaze/internal/audit"
+	"github.com/kychongdev/kaze/internal/cleanup"
 	"github.com/kychongdev/kaze/internal/compose"
 	"github.com/kychongdev/kaze/internal/docker"
 	"github.com/kychongdev/kaze/internal/fleet"
@@ -125,6 +126,8 @@ type Deps struct {
 	Compose *compose.Service
 	// Alerts keeps the alert rules, channels and the alerts that fired.
 	Alerts *alerts.Service
+	// Cleanup keeps the cleanup plans and runs them.
+	Cleanup *cleanup.Service
 	// Upgrades hands agents their binary and upgrades them.
 	Upgrades *upgrade.Service
 	// SSH installs and repairs agents over SSH.
@@ -180,6 +183,7 @@ type Server struct {
 	metrics  *metrics.Service
 	compose  *compose.Service
 	alerts   *alerts.Service
+	cleanup  *cleanup.Service
 	upgrades *upgrade.Service
 	ssh      *sshinstall.Service
 	reboots  *reboot.Service
@@ -242,6 +246,7 @@ func New(ctx context.Context, cfg Config, deps Deps, opts ...Option) (*Server, e
 		previews:       deps.Previews,
 		compose:        deps.Compose,
 		alerts:         deps.Alerts,
+		cleanup:        deps.Cleanup,
 		upgrades:       deps.Upgrades,
 		ssh:            deps.SSH,
 		reboots:        deps.Reboots,
@@ -254,7 +259,8 @@ func New(ctx context.Context, cfg Config, deps Deps, opts ...Option) (*Server, e
 		now:            time.Now,
 		specRouter:     specRouter,
 		operations:     operations,
-		auditActions:   auditActionsOf(operations),
+		// A cleanup run has no request of its own.
+		auditActions: withAction(auditActionsOf(operations), cleanup.AuditAction),
 	}
 
 	for _, opt := range opts {

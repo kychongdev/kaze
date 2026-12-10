@@ -76,6 +76,11 @@ export const alertRulesQuery = queryOptions({
   queryFn: () => unwrap(api.GET("/alert-rules")),
 })
 
+export const cleanupPlansQuery = queryOptions({
+  queryKey: ["cleanup", "plans"],
+  queryFn: () => unwrap(api.GET("/cleanup-plans")),
+})
+
 export const serversQuery = queryOptions({
   queryKey: ["servers"],
   queryFn: () => unwrap(api.GET("/servers")),

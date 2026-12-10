@@ -13,6 +13,7 @@ import (
 
 	"github.com/kychongdev/kaze/internal/alerts"
 	"github.com/kychongdev/kaze/internal/api"
+	"github.com/kychongdev/kaze/internal/cleanup"
 	"github.com/kychongdev/kaze/internal/compose"
 	"github.com/kychongdev/kaze/internal/docker"
 	"github.com/kychongdev/kaze/internal/hub"
@@ -90,6 +91,14 @@ func (a *App) Serve(ctx context.Context, version string) error {
 		return err
 	}
 
+	cleaner := cleanup.New(a.pool, a.fleet, agents, dockerService, projects, watcher, a.audit, a.logger)
+
+	if ended, err := cleaner.EndInterrupted(ctx); err != nil {
+		return err
+	} else if ended > 0 {
+		a.logger.InfoContext(ctx, "ended cleanup runs that Kaze stopped during", slog.Int64("runs", ended))
+	}
+
 	handler, err := api.New(
 		ctx,
 		api.Config{
@@ -112,6 +121,7 @@ func (a *App) Serve(ctx context.Context, version string) error {
 			Previews: previews,
 			Compose:  projects,
 			Alerts:   watcher,
+			Cleanup:  cleaner,
 			Upgrades: upgrades,
 			SSH:      installer,
 			Reboots:  reboot.New(agents, a.logger),
@@ -147,7 +157,7 @@ func (a *App) Serve(ctx context.Context, version string) error {
 		ErrorLog:          slog.NewLogLogger(a.logger.Handler(), slog.LevelWarn),
 	}
 
-	return a.run(ctx, server, listener, agents, hostMetrics.Run, watcher.Run, shells.Run, projects.Run)
+	return a.run(ctx, server, listener, agents, hostMetrics.Run, watcher.Run, shells.Run, projects.Run, cleaner.Run)
 }
 
 // endInterruptedRuns ends the Compose runs that were running when Kaze

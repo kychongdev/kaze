@@ -46,6 +46,8 @@ const (
 	StateTest     = "test"
 	// StateDeployFailed says that a deploy hook's run failed.
 	StateDeployFailed = "deploy_failed"
+	// StateCleanupFailed says that a cleanup plan's run failed.
+	StateCleanupFailed = "cleanup_failed"
 )
 
 // Notification is what a channel is told.
@@ -67,6 +69,8 @@ type Notification struct {
 	// a failed deploy.
 	Project string
 	Hook    string
+	// Plan names the cleanup plan, for a failed cleanup.
+	Plan string
 }
 
 // Subject is a one-line summary, for the subject of an email.
@@ -78,6 +82,8 @@ func (n Notification) Subject() string {
 		return fmt.Sprintf("[Kaze] Recovered: %s: %s", n.ServerName, n.RuleName)
 	case StateDeployFailed:
 		return fmt.Sprintf("[Kaze] %s: deploy of %s failed", n.ServerName, n.Project)
+	case StateCleanupFailed:
+		return fmt.Sprintf("[Kaze] %s: cleanup %s failed", n.ServerName, n.Plan)
 	default:
 		return "[Kaze] Test notification"
 	}
@@ -94,6 +100,8 @@ func (n Notification) Text() string {
 		fmt.Fprintf(&text, "Recovered on %s: %s.\nRule: %s.", n.ServerName, n.Message, n.RuleName)
 	case StateDeployFailed:
 		fmt.Fprintf(&text, "The deploy of %s on %s failed: %s\nHook: %s.", n.Project, n.ServerName, n.Message, n.Hook)
+	case StateCleanupFailed:
+		fmt.Fprintf(&text, "The cleanup of %s did not go through: %s\nPlan: %s.", n.ServerName, n.Message, n.Plan)
 	default:
 		text.WriteString(n.Message)
 	}

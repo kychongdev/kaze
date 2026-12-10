@@ -25,6 +25,10 @@ export type AlertChannelKind = Schemas["AlertChannelKind"]
 export type AlertRule = Schemas["AlertRule"]
 export type AlertRuleKind = Schemas["AlertRuleKind"]
 export type AlertEvent = Schemas["AlertEvent"]
+export type CleanupPlan = Schemas["CleanupPlan"]
+export type CleanupPlanRequest = Schemas["CleanupPlanRequest"]
+export type CleanupPreview = Schemas["CleanupPreview"]
+export type CleanupRun = Schemas["CleanupRun"]
 export type OpenTerminal = Schemas["OpenTerminal"]
 
 /** Where the API lives. The dashboard is served from the same origin. */

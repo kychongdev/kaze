@@ -21,6 +21,7 @@ import { logViewOf, type LogView } from "@/lib/log-view"
 import { safePath } from "@/lib/safe-path"
 import { usePageTitle } from "@/lib/use-page-title"
 import { ALERT_TABS, AlertsPage, type AlertTab } from "@/pages/alerts"
+import { CleanupPage } from "@/pages/cleanup"
 import { AuditPage } from "@/pages/audit"
 import {
   CONTAINER_TABS,
@@ -335,6 +336,12 @@ const alertsRoute = createRoute({
   },
 })
 
+const cleanupRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/cleanup",
+  component: CleanupPage,
+})
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 const auditRoute = createRoute({
@@ -455,6 +462,7 @@ const routeTree = rootRoute.addChildren([
     imagesRoute,
     previewsRoute,
     alertsRoute,
+    cleanupRoute,
     auditRoute,
     groupsRoute,
     rolesRoute,
