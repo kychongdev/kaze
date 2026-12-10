@@ -123,14 +123,19 @@ The same connection also fixes an agent that cannot be reached through its tunne
 | Method and path | Purpose |
 |---|---|
 | `POST /groups/{id}/ssh-install` | Starts an install; the body has the address, login and expected or confirmed fingerprint. Server-sent events report each step |
-| `POST /ssh/host-key` | Connects without logging in and answers the host key fingerprint, for step 2 |
+| `POST /groups/{id}/ssh-host-key` | Connects without logging in and answers the host key fingerprint, for step 2 |
 | `POST /servers/{id}/ssh-repair` | Replaces the binary and restarts the agent over SSH; events as above |
 | `POST /agents/upgrade` | Upgrades every agent that needs it and that the user may upgrade; events per server |
 
-### Open questions
+### Decided (2026-12-10)
 
-- Whether to keep an SSH key for later repairs. Recommendation: no. A stored root key in Kaze is a large target; a repair asks for the login again.
-- Which library. Recommendation: `golang.org/x/crypto/ssh`, with SFTP from `github.com/pkg/sftp`, or `cat` over the session's stdin to avoid the extra library.
+- **No SSH login is kept**, for repairs either. A stored root key in Kaze is a large target; a repair asks for the login again.
+- **`golang.org/x/crypto/ssh` alone.** The binary goes over the session's stdin with `cat`, to a private temporary file, and is moved into place as root only after its SHA-256 matches. No SFTP library.
+- **The enrollment token goes over stdin too**, never on a command line, so it does not show in the server's process list.
+- **The host key is read under a group**, `POST /groups/{id}/ssh-host-key`, so the permission is checked for that group like the install.
+- **A server that already has a Kaze agent is not installed over.** Its config file would be replaced and its old server left behind in Kaze. The words say to use "Repair over SSH" on its page, or to remove `/etc/kaze/agent.json` first.
+- **A repair checks it reached the right machine**: the host name must be the one the agent last reported.
+- **Existing databases:** the Admin starter role is made once, so in a Kaze that already runs, a superadmin adds `server.install_ssh` to the roles that should have it. Superadmins have it anyway.
 
 Done when: a fresh Linux server with Docker is added from the dashboard without opening a terminal on it, and an agent from before phase 8 is upgraded from the dashboard over SSH.
 
