@@ -957,6 +957,7 @@ Not done:
 - Swarm init, join and leave.
 - Stack deploy, rollback, remove and import.
 - Task exec routed to the right node; previews for services with a published port.
+- Deploy hooks and runs for stacks, as Compose projects have them ([PLAN-2.md](PLAN-2.md#phase-10-deploy-hooks)).
 
 Done when: every endpoint in the Swarm table works against a multi-node test swarm.
 

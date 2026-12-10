@@ -73,7 +73,7 @@ Decided (2026-12-10):
 ### Open questions
 
 - ~~Whether a hook may name the image tag to deploy.~~ Decided (2026-12-10): no. A hook always pulls the images exactly as the project's Compose file names them, and takes no tag or other input. To deploy a new version, the CI pushes it under the tag the file names (such as `:latest`), or the tag is changed in the project's files.
-- Whether Swarm stacks get hooks too. Recommendation: yes, in phase 9, with the same tables.
+- ~~Whether Swarm stacks get hooks too.~~ Decided (2026-12-10): yes, built with phase 9. A stack's hook works like a project's: it pulls the images the stack file names and deploys the current version, its runs are kept the same way, and it uses the same tables.
 
 Done when: a GitHub Actions job pushes an image and calls the hook, and the project runs the new image, with the run and its output on the project page.
 
