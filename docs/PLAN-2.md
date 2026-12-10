@@ -1,6 +1,6 @@
 # Kaze: plan for the next features
 
-Status: proposed, 2026-12-08. Phase 10 is built (2026-12-10); the others are not. Each "Open questions" item has a recommendation; it becomes a decision when the phase starts.
+Status: proposed, 2026-12-08. Phases 10 and 11 are built (2026-12-10); the others are not. Each "Open questions" item has a recommendation; it becomes a decision when the phase starts.
 
 This plan follows [PLAN.md](PLAN.md), whose phases 1 to 8 are built. Phase 9 (Swarm) stays in PLAN.md and is not scheduled; the phases below can come before or after it. The rules of PLAN.md hold here too: every operation declares its access and audit, schema changes go in a new migration and need a human review, secrets are never logged, and tests never touch the developer's own Docker.
 
@@ -81,6 +81,8 @@ Decided (2026-12-10):
 Done when: a GitHub Actions job pushes an image and calls the hook, and the project runs the new image, with the run and its output on the project page.
 
 ## Phase 11: agent install over SSH
+
+Status: built, 2026-12-10. "Add server" has an "Install over SSH" tab, an offline server's page has "Repair over SSH", and the servers list has an "Agent" column and "Upgrade agents". Not built: pasting the expected fingerprint before connecting. The dialog always reads the host key first and shows it to compare, with the `ssh-keygen -lf` command that prints it on the server.
 
 Adding a server today means logging in to it and running three commands. With this, the dashboard does it: you give an SSH login once, Kaze connects, installs the agent and forgets the login.
 
