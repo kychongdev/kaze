@@ -203,7 +203,7 @@ func (s *Server) session(channel ssh.Channel, requests <-chan *ssh.Request) {
 		code := s.exec(channel, payload.Command)
 
 		status := make([]byte, 4)
-		binary.BigEndian.PutUint32(status, uint32(code)) //nolint:gosec // exit codes are small
+		binary.BigEndian.PutUint32(status, uint32(code)) // #nosec G115 -- exit codes are small
 		_, _ = channel.SendRequest("exit-status", false, status)
 
 		return
