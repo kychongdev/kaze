@@ -278,6 +278,13 @@ func (e *commandError) Unwrap() error {
 // run runs a command as the login user and returns what it printed. A
 // command that exits with an error returns a *commandError with its output.
 func (c *Conn) run(ctx context.Context, command string, stdin io.Reader) (string, error) {
+	return c.runTo(ctx, command, stdin, nil)
+}
+
+// runTo is run that also copies what the command prints to out, as it
+// prints it. out is written from two goroutines at once, for stdout and
+// stderr, so it must be safe for that.
+func (c *Conn) runTo(ctx context.Context, command string, stdin io.Reader, out io.Writer) (string, error) {
 	session, err := c.client.NewSession()
 	if err != nil {
 		return "", newError(KindUnreachable, "The SSH connection was lost.")
@@ -292,6 +299,11 @@ func (c *Conn) run(ctx context.Context, command string, stdin io.Reader) (string
 	session.Stdout = stdout
 	session.Stderr = stderr
 	session.Stdin = stdin
+
+	if out != nil {
+		session.Stdout = io.MultiWriter(stdout, out)
+		session.Stderr = io.MultiWriter(stderr, out)
+	}
 
 	err = session.Run(command)
 
@@ -316,6 +328,14 @@ func (c *Conn) run(ctx context.Context, command string, stdin io.Reader) (string
 // value never becomes part of the script. input follows the sudo password
 // on stdin.
 func (c *Conn) runAsRoot(ctx context.Context, script string, input io.Reader, args ...string) (string, error) {
+	command, stdin := c.rootCommand(script, input, args)
+
+	return c.run(ctx, command, stdin)
+}
+
+// rootCommand is the command line that runs script as root, and what goes
+// to its stdin.
+func (c *Conn) rootCommand(script string, input io.Reader, args []string) (string, io.Reader) {
 	words := []string{"sh", "-c", quote(script), "sh"}
 	for _, arg := range args {
 		words = append(words, quote(arg))
@@ -340,7 +360,7 @@ func (c *Conn) runAsRoot(ctx context.Context, script string, input io.Reader, ar
 		words = append([]string{"sudo", "-n", "--"}, words...)
 	}
 
-	return c.run(ctx, strings.Join(words, " "), stdin)
+	return strings.Join(words, " "), stdin
 }
 
 // quote makes s one word for a POSIX shell.

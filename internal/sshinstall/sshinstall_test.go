@@ -543,3 +543,141 @@ func TestLimitedBuffer(t *testing.T) {
 	_, _ = io.WriteString(buffer, "gh")
 	assert.Equal(t, "abcd", buffer.String())
 }
+
+func (r *rig) installWithScript(t *testing.T, script string) (fleet.Server, error) {
+	t.Helper()
+
+	return r.service.Install(t.Context(), InstallParams{
+		Access: r.access(), GroupID: uuid.New(), ServerName: "web-1", SetupScript: script,
+	}, r.record)
+}
+
+// root is the pretend server's own folder.
+func (r *rig) root() string {
+	return filepath.Dir(filepath.Dir(r.layout.BinaryPath))
+}
+
+func (r *rig) output() string {
+	var output strings.Builder
+
+	for _, step := range r.steps {
+		output.WriteString(step.Output)
+	}
+
+	return output.String()
+}
+
+func (r *rig) doneSteps() []Step {
+	var done []Step
+
+	for _, step := range r.steps {
+		if step.IsDone {
+			done = append(done, step.Step)
+		}
+	}
+
+	return done
+}
+
+// installsDocker is a setup script that puts a docker command on the
+// pretend server, as a real one would install Docker.
+func installsDocker(root string) string {
+	return `echo "updating packages, it's slow"
+echo "a warning" >&2
+printf '#!/bin/sh\nexit 0\n' > '` + filepath.Join(root, "stubs", "docker") + `'
+chmod +x '` + filepath.Join(root, "stubs", "docker") + `'
+touch '` + filepath.Join(root, "ran-as") + `'`
+}
+
+func TestInstall_SetupScript(t *testing.T) {
+	t.Parallel()
+
+	options := linuxServer()
+	options.hasDocker = false
+	r := newRig(t, options)
+	script := installsDocker(r.root())
+
+	_, err := r.installWithScript(t, script)
+	require.NoError(t, err)
+
+	assert.Equal(t, []Step{StepConnect, StepCheck, StepSetup, StepCopy, StepEnroll, StepStart, StepWait}, r.doneSteps())
+	assert.Contains(t, r.output(), "updating packages, it's slow\n")
+	assert.Contains(t, r.output(), "a warning\n")
+	assert.Contains(t, r.log(t), "sudo -S", "the script ran through sudo")
+	assert.FileExists(t, r.layout.BinaryPath)
+
+	// The script went over stdin to a file, never on a command line, and
+	// the file is gone.
+	for _, command := range r.server.Commands() {
+		assert.NotContains(t, command, "updating packages")
+	}
+
+	leftovers, err := filepath.Glob(filepath.Join(r.root(), "tmp", "kaze.*"))
+	require.NoError(t, err)
+	assert.Empty(t, leftovers)
+}
+
+func TestInstall_SetupScriptRefused(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		options func(*machineOptions)
+		script  func(root string) string
+		kind    Kind
+		message string
+		output  string
+	}{
+		{
+			name:    "the script fails",
+			options: func(o *machineOptions) { o.hasDocker = false },
+			script:  func(string) string { return "echo 'no network' >&2\nexit 3" },
+			kind:    KindFailed,
+			message: "failed with exit status 3",
+			output:  "no network",
+		},
+		{
+			name:    "Docker is still missing",
+			options: func(o *machineOptions) { o.hasDocker = false },
+			script:  func(string) string { return "echo done" },
+			kind:    KindMachine,
+			message: "After the setup script: Docker is not installed",
+		},
+		{
+			name:    "the server already has an agent",
+			options: func(o *machineOptions) { o.hasAgent = true },
+			script:  installsDocker,
+			kind:    KindMachine,
+			message: "already has a Kaze agent",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			options := linuxServer()
+			test.options(&options)
+			r := newRig(t, options)
+
+			_, err := r.installWithScript(t, test.script(r.root()))
+			require.Error(t, err)
+			assert.Equal(t, test.kind, kindOf(err), err.Error())
+			assert.Contains(t, err.Error(), test.message)
+			assert.Contains(t, r.output(), test.output)
+			assert.NoFileExists(t, r.layout.BinaryPath, "nothing was installed")
+		})
+	}
+}
+
+func TestInstall_SetupScriptNotRunForAnAgent(t *testing.T) {
+	t.Parallel()
+
+	options := linuxServer()
+	options.hasAgent = true
+	r := newRig(t, options)
+
+	_, err := r.installWithScript(t, installsDocker(r.root()))
+	require.Error(t, err)
+	assert.NoFileExists(t, filepath.Join(r.root(), "ran-as"), "the script did not run")
+}

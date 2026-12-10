@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -24,6 +25,10 @@ const (
 
 	// pollEvery is how often Kaze looks whether the agent connected.
 	pollEvery = time.Second
+
+	// setupTimeout is how long a setup script may run. Upgrading every
+	// package of a server that was not upgraded for a while is slow.
+	setupTimeout = 15 * time.Minute
 )
 
 // Step names one part of a run, as the dashboard lists them.
@@ -33,6 +38,7 @@ type Step string
 const (
 	StepConnect Step = "connect"
 	StepCheck   Step = "check"
+	StepSetup   Step = "setup"
 	StepCopy    Step = "copy"
 	StepEnroll  Step = "enroll"
 	StepStart   Step = "start"
@@ -46,6 +52,9 @@ type Progress struct {
 	IsDone bool
 	// Detail says what was found or done, such as the server's platform.
 	Detail string
+	// Output is a piece of what the setup script printed, when it is not
+	// empty. It is not a change of the step, and can end mid-line.
+	Output string
 }
 
 // Report receives each change of a run.
@@ -133,12 +142,20 @@ type InstallParams struct {
 	GroupID    uuid.UUID
 	ServerName string
 	CreatedBy  *uuid.UUID
+	// SetupScript, when it is not empty, runs as root before the agent is
+	// installed, such as to install Docker.
+	SetupScript string
 }
 
 // Install puts an agent on a server that has none, enrolls it as a new
 // server of the group and waits for it to connect.
 func (s *Service) Install(ctx context.Context, params InstallParams, report Report) (fleet.Server, error) {
-	ctx, cancel := context.WithTimeout(ctx, runTimeout)
+	timeout := runTimeout
+	if params.SetupScript != "" {
+		timeout += setupTimeout
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	conn, machine, err := s.connect(ctx, params.Access, report)
@@ -147,10 +164,8 @@ func (s *Service) Install(ctx context.Context, params InstallParams, report Repo
 	}
 	defer func() { _ = conn.Close() }()
 
-	if machine.HasAgent {
-		return fleet.Server{}, newError(KindMachine,
-			"The server already has a Kaze agent. If it is in Kaze, use Repair over SSH on its page. "+
-				"Otherwise remove "+s.layout.ConfigPath+" on the server first.")
+	if err := s.refuseInstall(machine, params.SetupScript != ""); err != nil {
+		return fleet.Server{}, err
 	}
 
 	binary, err := s.binaryFor(machine)
@@ -170,6 +185,12 @@ func (s *Service) Install(ctx context.Context, params InstallParams, report Repo
 	}
 
 	report(Progress{Step: StepCheck, IsDone: true, Detail: machineText(machine)})
+
+	if params.SetupScript != "" {
+		if err := s.setup(ctx, conn, params.SetupScript, report); err != nil {
+			return fleet.Server{}, err
+		}
+	}
 
 	if err := s.copy(ctx, conn, binary, report); err != nil {
 		return fleet.Server{}, err
@@ -191,8 +212,41 @@ func (s *Service) Install(ctx context.Context, params InstallParams, report Repo
 	report(Progress{Step: StepStart, IsDone: true})
 	report(Progress{Step: StepWait})
 
-	server, err := s.awaitAgent(ctx, func(ctx context.Context) (fleet.Server, bool, error) {
-		server, err := s.fleet.ServerByName(ctx, token.ServerName)
+	server, err := s.awaitNew(ctx, token.ServerName)
+	if err != nil {
+		return fleet.Server{}, err
+	}
+
+	report(Progress{Step: StepWait, IsDone: true})
+	s.logger.InfoContext(ctx, "agent installed over ssh", "server", server.Name, "server_id", server.ID)
+
+	return server, nil
+}
+
+// refuseInstall says why an agent is not installed on the machine, or nil.
+func (s *Service) refuseInstall(machine Machine, hasSetupScript bool) error {
+	// Checked before a setup script changes anything.
+	if machine.HasAgent {
+		return newError(KindMachine,
+			"The server already has a Kaze agent. If it is in Kaze, use Repair over SSH on its page. "+
+				"Otherwise remove "+s.layout.ConfigPath+" on the server first.")
+	}
+
+	// Without a setup script, a server without Docker is refused now.
+	// With one, after the script, which may install it.
+	if !hasSetupScript {
+		if problem := machine.readiness(); problem != "" {
+			return newError(KindMachine, problem)
+		}
+	}
+
+	return nil
+}
+
+// awaitNew waits for the agent of a new server to connect.
+func (s *Service) awaitNew(ctx context.Context, serverName string) (fleet.Server, error) {
+	return s.awaitAgent(ctx, func(ctx context.Context) (fleet.Server, bool, error) {
+		server, err := s.fleet.ServerByName(ctx, serverName)
 		if errors.Is(err, fleet.ErrServerNotFound) {
 			return fleet.Server{}, false, nil
 		}
@@ -205,14 +259,6 @@ func (s *Service) Install(ctx context.Context, params InstallParams, report Repo
 
 		return server, isConnected, nil
 	})
-	if err != nil {
-		return fleet.Server{}, err
-	}
-
-	report(Progress{Step: StepWait, IsDone: true})
-	s.logger.InfoContext(ctx, "agent installed over ssh", "server", server.Name, "server_id", server.ID)
-
-	return server, nil
 }
 
 // RepairParams describes a server whose agent is to be replaced.
@@ -238,6 +284,10 @@ func (s *Service) Repair(ctx context.Context, params RepairParams, report Report
 		return newError(KindMachine, fmt.Sprintf(
 			"This is %s, not %s, the host name %s last reported. Check the address.",
 			machine.Hostname, params.Server.Hostname, params.Server.Name))
+	}
+
+	if problem := machine.readiness(); problem != "" {
+		return newError(KindMachine, problem)
 	}
 
 	if !machine.HasAgent {
@@ -288,7 +338,60 @@ func (s *Service) Repair(ctx context.Context, params RepairParams, report Report
 	return nil
 }
 
-// connect logs in and inspects the server, reporting both steps.
+// setup runs the setup script, passing on what it prints, and checks
+// again that the server can run an agent.
+func (s *Service) setup(ctx context.Context, conn *Conn, script string, report Report) error {
+	report(Progress{Step: StepSetup})
+
+	scriptCtx, cancel := context.WithTimeout(ctx, setupTimeout)
+	defer cancel()
+
+	needsReboot, err := conn.RunScript(scriptCtx, script, &reportWriter{report: report})
+	if err != nil {
+		if ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+			return newError(KindFailed, "The setup script did not end within "+setupTimeout.String()+".")
+		}
+
+		return err
+	}
+
+	machine, err := conn.Inspect(ctx, s.layout)
+	if err != nil {
+		return err
+	}
+
+	if problem := machine.readiness(); problem != "" {
+		return newError(KindMachine, "After the setup script: "+problem)
+	}
+
+	detail := "Ran as root."
+	if needsReboot {
+		detail = "Ran as root. The server asks for a reboot; Kaze does not reboot it, do it when it suits you."
+	}
+
+	report(Progress{Step: StepSetup, IsDone: true, Detail: detail})
+
+	return nil
+}
+
+// reportWriter passes what a command prints on as Progress. The SSH
+// session writes stdout and stderr from two goroutines.
+type reportWriter struct {
+	mu     sync.Mutex
+	report Report
+}
+
+func (w *reportWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	w.report(Progress{Step: StepSetup, Output: string(p)})
+
+	return len(p), nil
+}
+
+// connect logs in and inspects the server, reporting both steps. Whether
+// the server can run an agent is for the caller to check.
 func (s *Service) connect(ctx context.Context, access Access, report Report) (*Conn, Machine, error) {
 	report(Progress{Step: StepConnect})
 
@@ -301,12 +404,6 @@ func (s *Service) connect(ctx context.Context, access Access, report Report) (*C
 	report(Progress{Step: StepCheck})
 
 	machine, err := conn.Inspect(ctx, s.layout)
-	if err == nil {
-		if problem := machine.readiness(); problem != "" {
-			err = newError(KindMachine, problem)
-		}
-	}
-
 	if err != nil {
 		_ = conn.Close()
 

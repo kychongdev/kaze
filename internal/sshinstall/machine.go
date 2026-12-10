@@ -7,6 +7,8 @@ import (
 	"io"
 	"slices"
 	"strings"
+
+	"golang.org/x/crypto/ssh"
 )
 
 // Layout is where the agent lives on a server. Tests point it at a
@@ -139,20 +141,9 @@ func (m Machine) readiness() string {
 // the login user first, so the copy needs no sudo password on stdin, and
 // is moved into place by root.
 func (c *Conn) PutBinary(ctx context.Context, layout Layout, binary io.Reader, sha256 string) error {
-	output, err := c.run(ctx, `umask 077 && mktemp "${TMPDIR:-/tmp}/kaze.XXXXXXXX"`, nil)
+	temporary, err := c.putTemporary(ctx, binary, "Copying the agent to the server")
 	if err != nil {
-		return failed("Making a temporary file on the server", err)
-	}
-
-	temporary := strings.TrimSpace(output)
-	if temporary == "" || strings.ContainsAny(temporary, "\n'") {
-		return newError(KindFailed, "The server did not make a temporary file.")
-	}
-
-	if _, err := c.run(ctx, "cat > "+quote(temporary), binary); err != nil {
-		_, _ = c.run(context.WithoutCancel(ctx), "rm -f "+quote(temporary), nil)
-
-		return failed("Copying the agent to the server", err)
+		return err
 	}
 
 	// The binary is checked where it will run, before it replaces
@@ -162,7 +153,7 @@ install -m 0755 "$1" "$2.new"
 rm -f "$1"
 sha256sum "$2.new"`
 
-	output, err = c.runAsRoot(ctx, place, nil, temporary, layout.BinaryPath)
+	output, err := c.runAsRoot(ctx, place, nil, temporary, layout.BinaryPath)
 	if err != nil {
 		_, _ = c.run(context.WithoutCancel(ctx), "rm -f "+quote(temporary), nil)
 
@@ -181,6 +172,70 @@ sha256sum "$2.new"`
 	}
 
 	return nil
+}
+
+// putTemporary copies content to a new private temporary file of the login
+// user and returns its path. step names the copy in an error.
+func (c *Conn) putTemporary(ctx context.Context, content io.Reader, step string) (string, error) {
+	output, err := c.run(ctx, `umask 077 && mktemp "${TMPDIR:-/tmp}/kaze.XXXXXXXX"`, nil)
+	if err != nil {
+		return "", failed("Making a temporary file on the server", err)
+	}
+
+	temporary := strings.TrimSpace(output)
+	if temporary == "" || strings.ContainsAny(temporary, "\n'") {
+		return "", newError(KindFailed, "The server did not make a temporary file.")
+	}
+
+	if _, err := c.run(ctx, "cat > "+quote(temporary), content); err != nil {
+		_, _ = c.run(context.WithoutCancel(ctx), "rm -f "+quote(temporary), nil)
+
+		return "", failed(step, err)
+	}
+
+	return temporary, nil
+}
+
+// RunScript runs a setup script as root and copies what it prints to out
+// as it prints it. The script goes to a temporary file first, so it runs
+// with no stdin: a command in it that asks a question gets no answer
+// instead of reading the rest of the script. It answers whether the
+// server asks for a reboot afterwards, as Debian and Ubuntu do after a
+// kernel upgrade.
+func (c *Conn) RunScript(ctx context.Context, script string, out io.Writer) (needsReboot bool, err error) {
+	temporary, err := c.putTemporary(ctx, strings.NewReader(script), "Copying the setup script to the server")
+	if err != nil {
+		return false, err
+	}
+
+	run := `sh "$1" </dev/null
+status=$?
+rm -f "$1"
+exit $status`
+
+	command, stdin := c.rootCommand(run, nil, []string{temporary})
+
+	if _, err := c.runTo(ctx, command, stdin, out); err != nil {
+		_, _ = c.run(context.WithoutCancel(ctx), "rm -f "+quote(temporary), nil)
+
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
+
+		if exit, isExit := errors.AsType[*ssh.ExitError](err); isExit {
+			return false, newError(KindFailed, fmt.Sprintf(
+				"The setup script failed with exit status %d. Its output above says why.", exit.ExitStatus()))
+		}
+
+		return false, failed("Running the setup script", err)
+	}
+
+	output, err := c.runAsRoot(ctx, `test -e /var/run/reboot-required && echo reboot; true`, nil)
+	if err != nil {
+		return false, failed("Checking whether the server needs a reboot", err)
+	}
+
+	return strings.TrimSpace(output) == "reboot", nil
 }
 
 // Enroll runs `kaze agent enroll` on the server. The token goes over stdin
