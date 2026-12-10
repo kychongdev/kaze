@@ -1,6 +1,6 @@
 # Kaze: dashboard enhancements
 
-Status: agreed, 2026-12-10. Items 1 and 2 are built (2026-12-10); items 3, 4 and 5 were added the same day and are not built. The earlier list of
+Status: agreed, 2026-12-10. Items 1 and 2 are built (2026-12-10); items 3 to 7 were added the same day and are not built. The earlier list of
 enhancements was all built and is in git history (before this file was
 rewritten). These are smaller changes than the phases in [PLAN-2.md](PLAN-2.md);
 each item can be built and shipped on its own. Each says what is there today,
@@ -11,12 +11,18 @@ needs a new `tunnel.ProtocolVersion`, and UI work follows `web/DESIGN.md`.
 
 ## Order
 
+Of what is not built, item 7 comes first: without it a private image cannot
+be pulled from the dashboard at all. Then 3 to 6 in their order.
+
 1. Item 1 (timestamps on by default): one line, visible at once.
 2. Item 2 (the shadcn time picker for the log range).
 3. Item 3 (the container list grouped by Compose project): dashboard only.
 4. Item 4 (a Volumes page per server): before item 5, and before phase 14 of
    PLAN-2.md shows backups, which belong on this page.
 5. Item 5 (a Networks page per server).
+6. Item 6 (a server's activity): on its own, any time.
+7. Item 7 (a Registries page): first of all. Its AWS part can follow the rest
+   of it.
 
 ## 1. Log timestamps ticked by default
 
@@ -193,3 +199,183 @@ Done when: a server's Networks page lists its networks, opening one shows its
 containers and their addresses, a container can be attached to and detached
 from a network there, and `make lint`, `make test-integration` and
 `make web-check` pass.
+
+## 6. A server's activity
+
+Today: every action is written to the audit log with its server
+(`audit_log.server_id`), and the Audit page lists them. But the list can be
+filtered only by user, action and time: `GET /audit` has no server filter.
+The server's page has no link to it, and an entry's details show the server
+as a raw ID. "What did we do on this server?" means reading the whole log.
+
+Change: an "Activity" view of one server, which is the Audit page with two
+new filters. No second list is built.
+
+- **A server filter.** `GET /audit` takes `server_id`. The access rule does
+  not change: a person sees entries of the groups where they hold
+  `audit.view`.
+- **A "changes only" filter.** `GET /audit` takes `changes=true`, which
+  leaves out the entries that changed nothing on the server:
+  - opening, reconnecting to and ending a host terminal (`terminal.*`);
+  - opening a shell in a container (`container.exec`);
+  - previewing a cleanup plan (`cleanup_plan.preview`);
+  - reading a server's SSH host key (`server.ssh_host_key`);
+  - logging in and out (`auth.login`, `auth.login_totp`, `auth.logout`).
+
+  Plain viewing (lists, logs, metrics) is not in the audit log at all, so
+  there is nothing to leave out for it. Everything else stays: containers
+  started, stopped, edited and removed, images pulled and removed, Compose
+  deploys and hook runs, cleanup and backup runs, restores, reboots, agent
+  installs and upgrades, previews opened and closed.
+- **Where the list of "not a change" lives.** In one place in
+  `internal/audit`, by action name. A test reads every `x-kaze-audit` action
+  of `api/openapi.yaml` and fails when one is in neither list, so a new
+  operation must be classed when it is added.
+- **The Audit page** gets a "Server" filter, by name, and a "Changes only"
+  checkbox. Both live in the URL. An entry's details show the server's name
+  as a link, not its ID. A server that was removed shows the name the entry
+  kept, or "Removed server".
+- **The server's page** gets an "Activity" button next to Compose and Images,
+  for those with `audit.view` in the server's group. It opens the Audit page
+  with that server chosen and "Changes only" ticked. Unticking shows the
+  terminals and shells too: they are left out of the view, never out of the
+  log.
+- **A container's page** gets the same link, with the container as well
+  (`GET /audit` takes `target`, the name an entry was made on).
+
+A shell can change anything on a server, and the log cannot know what was
+typed in it (PLAN.md: the terminal audit records who, where and when, not
+what). So the Activity view says, in one line above the list, when terminals
+or shells were opened in the time shown: "3 terminal sessions are not listed.
+Show them." That keeps the view short without hiding that someone had a
+shell.
+
+After changing `api/openapi.yaml`: `make generate`, and `npm run generate` in
+`web/`. No schema change is expected; if the server filter needs an index on
+`audit_log (server_id, id)`, that is a new migration and needs a human
+review.
+
+Recommendation: do it as described.
+
+Done when: "Activity" on a server's page lists that server's changes only,
+newest first, a terminal opened on it is not listed but is counted in the
+line above, unticking "Changes only" shows it, and `make lint`,
+`make test-integration` and `make web-check` pass.
+
+## 7. A Registries page
+
+Today: Kaze stores a login for a private registry per group and host, and
+uses it for pulls, new containers, Compose deploys and deploy hooks
+(`internal/fleet/registry.go`). The API is complete: `GET, POST
+/groups/{id}/registries`, `PATCH, DELETE /registries/{rid}`, with
+`registry.view` and `registry.manage`. The dashboard has no screen for any of
+it. The Images page says "The group's registry login is used when it has
+one" (`web/src/pages/images.tsx`), and nobody can add one without calling
+the API by hand.
+
+Change: a page to see, add, change and remove registry logins.
+
+- **Where.** "Registries" in the sidebar, for those who hold `registry.view`
+  in at least one group. Not inside Groups: that page is for superadmins,
+  and `registry.manage` is a permission a group's own admin can hold.
+- **The table.** Group, name, registry (host), username, last changed. Never
+  a password. Only the groups where the person holds `registry.view`.
+- **Add**, for those with `registry.manage` in the chosen group: group,
+  provider, name, host, username, password. Choosing a provider fills the
+  host where it is fixed, and puts the right words on the two fields (see
+  the table below). "Other" leaves all of it open.
+- **Edit**: name, username, password. The password field is empty and says
+  "Leave empty to keep the one that is stored." The host cannot be changed,
+  as the API says: remove the login and add another.
+- **Remove**, with a confirmation that says pulls from that registry will
+  fail for the group's servers from then on.
+- **The password field** is handled like the SSH key field of phase 11, so a
+  password manager does not offer to save it as the person's own login. Its value is dropped from the
+  page's memory once it is sent.
+- **One login per group and host** stays the rule. A second one for the same
+  host is refused with words that say which login already has it.
+- **On the Images page**, the hint links "registry login" to this page. A
+  pull that the registry refuses for lack of a login says so in plain words
+  ("ghcr.io refused the login" or "ghcr.io wants a login and this group has
+  none") with the same link, in place of Docker's raw text.
+
+### Test a login
+
+A "Test" button on a login, for those with `registry.manage`. New operation
+`POST /registries/{rid}/test`, audited as `registry.test`.
+
+- Kaze asks the Docker daemon of one online server of the group to try the
+  login (`POST /auth` of the Docker API, through the `docker` stream). So the
+  test runs from where the pulls run, and Kaze itself never calls a typed
+  address. No new agent and no new protocol version.
+- The answer is in words: "The login works", or what the registry said. It
+  never repeats the password.
+- With no online server in the group, the button says why it cannot test.
+
+After changing `api/openapi.yaml`: `make generate`, and `npm run generate` in
+`web/`.
+
+### Which registries work
+
+What Kaze can keep today is one fixed username and one fixed password (at
+most 4096 characters) per host. Every registry that takes such a pair works
+now, with no change to the back end:
+
+| Provider | Host | Username | Password |
+|---|---|---|---|
+| Docker Hub | `docker.io` (filled in) | The Docker ID | An access token, read only |
+| GitHub | `ghcr.io` | The GitHub user name | A personal access token (classic) with `read:packages` |
+| GitLab | `registry.gitlab.com`, or the host of one's own GitLab | A deploy token's name, or the user name | The deploy token, or a personal access token with `read_registry` |
+| DigitalOcean | `registry.digitalocean.com` | An API token | The same API token again |
+| Google (Artifact Registry) | `<region>-docker.pkg.dev` | `_json_key` | The whole JSON key file of a service account that may read |
+| Azure | `<name>.azurecr.io` | A service principal's ID, or a token's name | Its secret, or the token's password |
+| Quay | `quay.io` | A robot account, `org+name` | The robot's token |
+| One's own (Harbor, Gitea, Forgejo, Nexus, `registry`) | Its host, with the port when it has one | The user or robot account | Its password or token |
+
+The form's help text for a provider says the same, in one line, and asks for
+a token that can only read.
+
+Not working, and said so in the form:
+
+- **Logins that run out.** Google's `oauth2accesstoken` (an hour) and
+  Azure's `az acr login --expose-token` (three hours) are passwords that stop
+  working. The kinds in the table do not run out by themselves.
+- **Two accounts on one host in one group.** One login per group and host.
+- **A registry over plain HTTP or with a certificate the server does not
+  trust.** That is a setting of the server's Docker (`insecure-registries`),
+  not of the login.
+
+### AWS
+
+AWS (ECR, `<account>.dkr.ecr.<region>.amazonaws.com`) is the one main
+provider that does not fit. Its username is `AWS` and its password is made by
+`aws ecr get-login-password` and lasts 12 hours. Stored as it is, the login
+works for half a day and then every pull fails.
+
+Change, as a second step after the page:
+
+- For an ECR host, the two fields are "Access key ID" and "Secret access
+  key", of an IAM user that may only read images
+  (`AmazonEC2ContainerRegistryReadOnly`). They are stored like any username
+  and password. No schema change: the host tells Kaze it is ECR, and the
+  region is read from the host.
+- When a login for an ECR host is needed, Kaze asks AWS for a password
+  (`ecr:GetAuthorizationToken`) with those keys and hands that to Docker. It
+  keeps the answer in memory until an hour before it runs out, and never in
+  the database or a log.
+- A login for an ECR host with the username `AWS` is refused when it is
+  saved, with words that say why and what to type instead.
+- "Test" works for it the same way.
+- `public.ecr.aws` needs no login to pull, and is not handled.
+
+Open question: how Kaze signs the call to AWS. Recommendation: the `ecr`
+module of AWS's own Go SDK, not a signer written here.
+
+Recommendation: build the page, the test and the table's help first; that
+covers every main provider except AWS. Then the AWS part.
+
+Done when: a login for `ghcr.io` is added on the Registries page, "Test" says
+it works, a private image of that registry is pulled from the Images page, a
+wrong password gives a plain message with a link to the page, and `make
+lint`, `make test-integration` and `make web-check` pass. For the AWS part: a
+private ECR image is still pulled a day after its login was saved.

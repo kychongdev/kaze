@@ -519,6 +519,7 @@ Suggested on 2026-12-08 and not chosen yet:
 Suggested on 2026-12-10 and not chosen yet:
 
 - Muting alerts by hand: "no alerts for this server or check for N hours", for work done outside Kaze. Phase 15 already keeps quiet about what Kaze itself did.
+- Compose files from a Git repository: a project takes its `compose.yaml` and `.env` from a repository (GitHub, GitLab and others, with a read-only token or deploy key stored like a registry login) instead of from the editor, and a push or a deploy hook fetches the newest files and deploys them. Kaze only fetches files; it builds no image, so "Git deploy, and why it is not here" below still holds. Put off on 2026-12-10.
 
 ## Git deploy, and why it is not here
 
