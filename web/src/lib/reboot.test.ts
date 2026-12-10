@@ -1,36 +1,53 @@
 import { describe, expect, it } from "vitest"
 
-import { rebootPhase, seen, type RebootWatch } from "@/lib/reboot"
+import {
+  rebootPhase,
+  seen,
+  startWatch,
+  timedOut,
+  type RebootWatch,
+} from "@/lib/reboot"
 
-const asked: RebootWatch = { startedAt: 1, sawOffline: false, isLate: false }
+const before = "2026-12-10T10:00:00Z"
+const after = "2026-12-10T10:01:30Z"
+const asked: RebootWatch = startWatch(1, before)
 
 describe("rebootPhase", () => {
-  it("is not back while the server has not gone down yet", () => {
-    expect(rebootPhase(asked, "online")).toBe("rebooting")
+  it("is not back while the agent is still on its old connection", () => {
+    const stillUp = seen(asked, { status: "online", connected_since: before })
+
+    expect(stillUp).toBe(asked)
+    expect(rebootPhase(stillUp)).toBe("rebooting")
+    expect(
+      rebootPhase(
+        seen(asked, { status: "offline", connected_since: undefined })
+      )
+    ).toBe("rebooting")
   })
 
-  it("is back once the server went down and came up again", () => {
-    const down = seen(asked, "offline")
+  it("is back on a new connection, without having seen it offline", () => {
+    // A hidden tab does not poll, so the page can miss the time offline.
+    const back = seen(asked, { status: "online", connected_since: after })
 
-    expect(rebootPhase(down, "offline")).toBe("rebooting")
-    expect(rebootPhase(seen(down, "online"), "online")).toBe("back")
+    expect(rebootPhase(back)).toBe("back")
   })
 
-  it("says it is late, until the server is back", () => {
-    const late = { ...asked, isLate: true }
+  it("is late once the limit passed, and back if the server comes later", () => {
+    const late = timedOut(asked)
 
-    expect(rebootPhase(late, "online")).toBe("late")
-    expect(rebootPhase(late, "offline")).toBe("late")
-    expect(rebootPhase(seen(late, "offline"), "online")).toBe("back")
+    expect(rebootPhase(late)).toBe("late")
+    expect(
+      rebootPhase(seen(late, { status: "online", connected_since: after }))
+    ).toBe("back")
   })
-})
 
-describe("seen", () => {
-  it("keeps the same watch when nothing changed", () => {
-    expect(seen(asked, "online")).toBe(asked)
+  it("stays back after the limit, and when the server goes away later", () => {
+    const back = seen(asked, { status: "online", connected_since: after })
+    const later = seen(timedOut(back), {
+      status: "offline",
+      connected_since: undefined,
+    })
 
-    const down = seen(asked, "agent_outdated")
-    expect(down.sawOffline).toBe(true)
-    expect(seen(down, "offline")).toBe(down)
+    expect(rebootPhase(later)).toBe("back")
   })
 })

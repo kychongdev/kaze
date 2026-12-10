@@ -8,12 +8,19 @@ import {
   SquareTerminalIcon,
 } from "lucide-react"
 
-import { can, isStatus, type Container, type Server } from "@/api/client"
+import {
+  can,
+  isStatus,
+  messageOf,
+  type Container,
+  type Server,
+} from "@/api/client"
 import { containersQuery, meQuery, serverQuery } from "@/api/queries"
 import { PageHeader } from "@/components/page-header"
 import { ServerUnreachable } from "@/components/server-unreachable"
 import { LoadError, LoadingRows } from "@/components/states"
 import { ContainerState, ServerStatus } from "@/components/status"
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import {
   Breadcrumb,
   BreadcrumbItem,
@@ -51,6 +58,8 @@ import {
   REBOOT_LIMIT_MS,
   rebootPhase,
   seen,
+  startWatch,
+  timedOut,
   type RebootWatch,
 } from "@/lib/reboot"
 import { usePageTitle } from "@/lib/use-page-title"
@@ -76,7 +85,13 @@ export function ServerPage({ serverId }: { serverId: string }) {
     )
   }
 
-  if (server.isError) {
+  // A reload that fails keeps the page as it last was: replacing it would
+  // close an open dialog, such as a repair under way, while Kaze restarts.
+  // Only a server that is gone, or never loaded, gets the error page.
+  if (
+    server.data === undefined ||
+    (server.isError && isStatus(server.error, 404))
+  ) {
     return (
       <>
         <ServerBreadcrumb name="Server" />
@@ -110,25 +125,23 @@ export function ServerPage({ serverId }: { serverId: string }) {
     server.data.agent_version !== "" &&
     can(me, "server.install_ssh", server.data.group_id)
 
-  // Noted while rendering, from the status the page polls: the server has
-  // to be seen offline before its coming online means it is back.
-  if (rebooting !== null && seen(rebooting, server.data.status) !== rebooting) {
-    setRebooting(seen(rebooting, server.data.status))
+  // Noted while rendering, from what the page polls: once the agent is on
+  // a new connection, the server is back.
+  if (rebooting !== null && seen(rebooting, server.data) !== rebooting) {
+    setRebooting(seen(rebooting, server.data))
   }
 
-  const rebootState =
-    rebooting === null ? null : rebootPhase(rebooting, server.data.status)
+  const rebootState = rebooting === null ? null : rebootPhase(rebooting)
 
-  function watchReboot() {
+  /** since is the agent's connected_since when Reboot was clicked. */
+  function watchReboot(since: string | undefined) {
     const startedAt = Date.now()
 
-    setRebooting({ startedAt, sawOffline: false, isLate: false })
+    setRebooting(startWatch(startedAt, since))
     // Fires once; a later reboot has another startedAt and is not touched.
     window.setTimeout(() => {
       setRebooting((current) =>
-        current?.startedAt === startedAt
-          ? { ...current, isLate: true }
-          : current
+        current?.startedAt === startedAt ? timedOut(current) : current
       )
     }, REBOOT_LIMIT_MS)
   }
@@ -195,6 +208,14 @@ export function ServerPage({ serverId }: { serverId: string }) {
           </>
         }
       />
+      {server.isError ? (
+        <Alert className="mb-6">
+          <AlertTitle>This page could not be brought up to date</AlertTitle>
+          <AlertDescription>
+            {`${messageOf(server.error)} It shows what Kaze last said and tries again by itself.`}
+          </AlertDescription>
+        </Alert>
+      ) : null}
       {rebootState !== null ? (
         <RebootProgress
           name={server.data.name}

@@ -2647,6 +2647,13 @@ export interface components {
              */
             keeps_terminals: boolean;
             /**
+             * Format: date-time
+             * @description When the current connection of the server's agent began. Left out
+             *     while no agent is connected. A new value means the agent
+             *     connected again, such as after a reboot.
+             */
+            connected_since?: string;
+            /**
              * @description True while the server's agent is connected and can reboot the
              *     server (`POST /servers/{id}/reboot`). False for an older agent
              *     and for the server Kaze itself runs on.

@@ -29,22 +29,30 @@ export function RebootServer({
   onRebooting,
 }: {
   server: Server
-  /** Runs once the reboot is under way. */
-  onRebooting: () => void
+  /**
+   * Runs once the reboot is under way, with the agent's connected_since
+   * from when it was asked for.
+   */
+  onRebooting: (connectedSince: string | undefined) => void
 }) {
   const queryClient = useQueryClient()
   const [isOpen, setIsOpen] = useState(false)
 
   const reboot = useMutation({
-    mutationFn: () =>
-      unwrap(
+    // Given the connection the agent had at the click, and answers it
+    // back: once the agent is on a new one, the server is back.
+    mutationFn: async (connectedSince: string | undefined) => {
+      await unwrap(
         api.POST("/servers/{id}/reboot", {
           params: { path: { id: server.id } },
         })
-      ),
-    onSuccess: async () => {
+      )
+
+      return connectedSince
+    },
+    onSuccess: async (connectedSince) => {
       setIsOpen(false)
-      onRebooting()
+      onRebooting(connectedSince)
       toast.success(`${server.name} is rebooting`)
       await queryClient.invalidateQueries({ queryKey: serversQuery.queryKey })
     },
@@ -97,7 +105,7 @@ export function RebootServer({
             <Button
               variant="destructive"
               disabled={reboot.isPending}
-              onClick={() => reboot.mutate()}
+              onClick={() => reboot.mutate(server.connected_since)}
             >
               {reboot.isPending ? <Spinner data-icon="inline-start" /> : null}
               Reboot

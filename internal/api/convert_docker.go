@@ -4,6 +4,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/kychongdev/kaze/internal/api/openapi"
 	"github.com/kychongdev/kaze/internal/docker"
 	"github.com/kychongdev/kaze/internal/fleet"
@@ -52,11 +53,23 @@ func (s *Server) toAPIServer(server fleet.Server, openTerminals int) openapi.Ser
 		KeepsTerminals:    s.terminal.KeepsShells(server.ID),
 		// Rebooting Kaze's own server would take Kaze down with it.
 		CanReboot:           !server.IsKazeHost && s.reboots.CanReboot(server.ID),
+		ConnectedSince:      s.connectedSince(server.ID),
 		OpenTerminals:       openTerminals,
 		TerminalIdleMinutes: s.defaultIdleMinutes(),
 		LastSeenAt:          server.LastSeenAt,
 		CreatedAt:           server.CreatedAt,
 	}
+}
+
+// connectedSince is when the server's agent connected, or nil while it is
+// not connected.
+func (s *Server) connectedSince(serverID uuid.UUID) *time.Time {
+	since, isConnected := s.hub.ConnectedSince(serverID)
+	if !isConnected {
+		return nil
+	}
+
+	return &since
 }
 
 func toAPIRegistry(registry fleet.Registry) openapi.Registry {

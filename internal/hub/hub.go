@@ -15,6 +15,7 @@ import (
 	"net"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/moby/moby/client"
@@ -75,6 +76,8 @@ type session struct {
 	docker *client.Client
 	// protocol is the tunnel.ProtocolVersion the agent speaks.
 	protocol int
+	// connectedAt is when this connection of the agent began.
+	connectedAt time.Time
 	// hasMetrics is true while a metrics stream of this agent is served.
 	hasMetrics atomic.Bool
 }
@@ -224,7 +227,7 @@ func (h *Hub) attach(serverID uuid.UUID, protocol int, conn io.ReadWriteCloser) 
 		return nil, err
 	}
 
-	current := &session{tunnel: tunnelSession, docker: dockerClient, protocol: protocol}
+	current := &session{tunnel: tunnelSession, docker: dockerClient, protocol: protocol, connectedAt: time.Now()}
 
 	h.mu.Lock()
 
@@ -404,6 +407,21 @@ func (h *Hub) Protocol(serverID uuid.UUID) (version int, isConnected bool) {
 	}
 
 	return current.protocol, true
+}
+
+// ConnectedSince returns when the current connection of the server's agent
+// began. A new time means the agent connected again, such as after a
+// reboot. isConnected is false when no agent of the server is connected.
+func (h *Hub) ConnectedSince(serverID uuid.UUID) (since time.Time, isConnected bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	current := h.sessions[serverID]
+	if current == nil {
+		return time.Time{}, false
+	}
+
+	return current.connectedAt, true
 }
 
 // MarkOutdated records that the server's agent was turned away because it

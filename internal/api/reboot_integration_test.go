@@ -43,6 +43,27 @@ func TestReboot(t *testing.T) {
 	// reboot is refused in its words.
 	problem := operator.post(serverRoute+"/reboot", nil).problem(http.StatusConflict)
 	assert.Contains(t, problem, "rebooting")
+
+	// The server comes back: its agent connects anew, which the dashboard
+	// tells by connected_since.
+	require.NotNil(t, server.ConnectedSince)
+	h.stopAgent()
+	h.awaitStatus(h.agentConfig.ServerID, hub.StatusOffline)
+
+	var down openapi.Server
+
+	admin.get(serverRoute).expect(http.StatusOK).decode(&down)
+	assert.Nil(t, down.ConnectedSince)
+	assert.False(t, down.CanReboot)
+
+	h.startAgent(h.agentConfig)
+	h.awaitStatus(h.agentConfig.ServerID, hub.StatusOnline)
+
+	var back openapi.Server
+
+	admin.get(serverRoute).expect(http.StatusOK).decode(&back)
+	require.NotNil(t, back.ConnectedSince)
+	assert.True(t, back.ConnectedSince.After(*server.ConnectedSince))
 }
 
 func TestReboot_NotKazesOwnServer(t *testing.T) {

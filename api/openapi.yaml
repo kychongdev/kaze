@@ -3851,6 +3851,13 @@ components:
             True while the server's agent is connected and keeps terminals
             running when the browser reloads or leaves. An older agent ends
             them with the connection.
+        connected_since:
+          type: string
+          format: date-time
+          description: |
+            When the current connection of the server's agent began. Left out
+            while no agent is connected. A new value means the agent
+            connected again, such as after a reboot.
         can_reboot:
           type: boolean
           description: |
