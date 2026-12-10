@@ -25,9 +25,11 @@ import { Textarea } from "@/components/ui/textarea"
 import { readEventStream } from "@/lib/event-stream"
 import {
   EMPTY_LOGIN,
-  INSTALL_STEPS,
   REPAIR_STEPS,
   accessBody,
+  appendOutput,
+  installSteps,
+  outputLines,
   hostKeyFile,
   loginProblem,
   portOf,
@@ -73,6 +75,7 @@ export function SSHRunDialog({
   fields,
   fieldsProblem,
   isRepair,
+  withSetup = false,
   runPath,
   runBody,
   runLabel,
@@ -89,6 +92,8 @@ export function SSHRunDialog({
   /** Why the caller's own fields cannot be used yet, or null. */
   fieldsProblem: string | null
   isRepair: boolean
+  /** Whether the run starts with the setup script. */
+  withSetup?: boolean
   runPath: string
   runBody: (access: SSHAccess) => unknown
   /** The button that starts the run, such as "Install agent". */
@@ -142,7 +147,7 @@ export function SSHRunDialog({
     setStage({ name: "login" })
   }
 
-  const order = isRepair ? REPAIR_STEPS : INSTALL_STEPS
+  const order = isRepair ? REPAIR_STEPS : installSteps(withSetup)
 
   return (
     <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
@@ -174,6 +179,7 @@ export function SSHRunDialog({
       ) : (
         <RunView
           steps={stepViews(order, run.steps, run.state.status === "failed")}
+          output={run.output}
           state={run.state}
           isRepair={isRepair}
           finished={finished}
@@ -392,11 +398,13 @@ function HostKeyCheck({ host, hostKey }: { host: string; hostKey: HostKey }) {
 
 function RunView({
   steps,
+  output,
   state,
   isRepair,
   finished,
 }: {
   steps: StepView[]
+  output: string
   state: RunState
   isRepair: boolean
   finished: (result: unknown) => ReactNode
@@ -408,6 +416,8 @@ function RunView({
           <StepRow key={view.step} view={view} isRepair={isRepair} />
         ))}
       </ol>
+
+      {output !== "" ? <ScriptOutput output={output} /> : null}
 
       {state.status === "running" ? (
         <p className="text-sm text-muted-foreground">
@@ -433,6 +443,54 @@ function RunView({
       ) : (
         finished(state.result)
       )}
+    </div>
+  )
+}
+
+/** How close to the end of the output still counts as at the end. */
+const AT_END_PX = 24
+
+/**
+ * What the setup script printed, as it prints it. Dark in both themes, like
+ * a log. New lines keep it at its end unless the user scrolled up to read.
+ */
+function ScriptOutput({ output }: { output: string }) {
+  const isAtEnd = useRef(true)
+  const lines = outputLines(output)
+
+  // The last line is a new element each time a line is printed.
+  const keepAtEnd = (node: HTMLDivElement | null) => {
+    if (node && isAtEnd.current) {
+      node.scrollIntoView({ block: "nearest" })
+    }
+  }
+
+  return (
+    <div className="dark">
+      <div
+        onScroll={(event) => {
+          const element = event.currentTarget
+
+          isAtEnd.current =
+            element.scrollHeight - element.scrollTop - element.clientHeight <
+            AT_END_PX
+        }}
+        tabIndex={0}
+        role="log"
+        aria-label="Output of the setup script"
+        className="max-h-64 overflow-auto bg-background p-3 font-mono text-xs/5 text-foreground [color-scheme:dark]"
+      >
+        {lines.map((line, index) => (
+          <div
+            // Lines only ever come at the end, so the index is stable.
+            key={index}
+            ref={index === lines.length - 1 ? keepAtEnd : undefined}
+            className="break-all whitespace-pre-wrap"
+          >
+            {line || " "}
+          </div>
+        ))}
+      </div>
     </div>
   )
 }
@@ -493,6 +551,7 @@ function stateWord(state: StepView["state"]): string {
  */
 function useSSHRun() {
   const [steps, setSteps] = useState<SSHStep[]>([])
+  const [output, setOutput] = useState("")
   const [state, setState] = useState<RunState>({ status: "running" })
   const abort = useRef<AbortController | null>(null)
 
@@ -504,6 +563,7 @@ function useSSHRun() {
     abort.current = controller
 
     setSteps([])
+    setOutput("")
     setState({ status: "running" })
 
     let ended: RunState = { status: "lost" }
@@ -523,6 +583,9 @@ function useSSHRun() {
 
           if (event === "step") {
             setSteps((current) => [...current, payload as SSHStep])
+          } else if (event === "output") {
+            const piece = (payload as { text: string }).text
+            setOutput((current) => appendOutput(current, piece))
           } else if (event === "done") {
             ended = { status: "done", result: payload }
           } else if (event === "error") {
@@ -546,5 +609,5 @@ function useSSHRun() {
     return ended
   }
 
-  return { steps, state, start }
+  return { steps, output, state, start }
 }

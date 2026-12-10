@@ -5,7 +5,11 @@ import {
   INSTALL_STEPS,
   REPAIR_STEPS,
   accessBody,
+  appendOutput,
   hostKeyFile,
+  installSteps,
+  outputLines,
+  stepLabel,
   loginProblem,
   portOf,
   stepViews,
@@ -127,5 +131,41 @@ describe("hostKeyFile", () => {
       "/etc/ssh/ssh_host_ecdsa_key.pub"
     )
     expect(hostKeyFile("ssh-rsa")).toBe("/etc/ssh/ssh_host_rsa_key.pub")
+  })
+})
+
+describe("the setup step", () => {
+  it("comes after the check when the script runs", () => {
+    expect(installSteps(true)).toEqual([
+      "connect",
+      "check",
+      "setup",
+      "copy",
+      "enroll",
+      "start",
+      "wait",
+    ])
+    expect(installSteps(false)).toEqual(INSTALL_STEPS)
+    expect(stepLabel("setup", false)).toBe("Run the setup script")
+  })
+})
+
+describe("script output", () => {
+  it("joins pieces that end mid-line and splits them into lines", () => {
+    const output = appendOutput(
+      appendOutput("", "Reading pack"),
+      "ages\r\nDone\n"
+    )
+
+    expect(outputLines(output)).toEqual(["Reading packages", "Done"])
+    expect(outputLines("")).toEqual([])
+    expect(outputLines("50%\r100%")).toEqual(["50%", "100%"])
+  })
+
+  it("drops the oldest output when there is too much", () => {
+    const output = appendOutput("a".repeat(200_000), "end")
+
+    expect(output.length).toBe(200_000)
+    expect(output.endsWith("end")).toBe(true)
   })
 })

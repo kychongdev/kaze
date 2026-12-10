@@ -14,6 +14,13 @@ export const INSTALL_STEPS: SSHStepName[] = [
   "wait",
 ]
 
+/** The steps of an install that runs the setup script first. */
+export function installSteps(withSetup: boolean): SSHStepName[] {
+  return withSetup
+    ? ["connect", "check", "setup", "copy", "enroll", "start", "wait"]
+    : INSTALL_STEPS
+}
+
 /** A repair keeps the server's credential, so it does not join Kaze again. */
 export const REPAIR_STEPS: SSHStepName[] = [
   "connect",
@@ -29,6 +36,8 @@ export function stepLabel(step: SSHStepName, isRepair: boolean): string {
       return "Log in"
     case "check":
       return "Check the server"
+    case "setup":
+      return "Run the setup script"
     case "copy":
       return "Copy the agent"
     case "enroll":
@@ -179,6 +188,56 @@ export function accessBody(login: SSHLogin, fingerprint: string): SSHAccess {
  * The file on the server that holds a host key of this type, for the user
  * to compare the fingerprint with.
  */
+/** The most of a script's output the dialog keeps, in characters. */
+const MAX_OUTPUT = 200_000
+
+/**
+ * Adds a piece of output to what was printed so far. When it grows too
+ * long the oldest part goes, so a script that prints without end does not
+ * slow the page.
+ */
+export function appendOutput(output: string, piece: string): string {
+  const all = output + piece
+
+  return all.length > MAX_OUTPUT ? all.slice(all.length - MAX_OUTPUT) : all
+}
+
+/** Output as lines. A carriage return ends a line too. */
+export function outputLines(output: string): string[] {
+  if (output === "") {
+    return []
+  }
+
+  const lines = output.split(/\r\n|\n|\r/)
+  // Output that ends with a line break has no line after it.
+  if (lines[lines.length - 1] === "") {
+    lines.pop()
+  }
+
+  return lines
+}
+
+/** A script to start from: Debian or Ubuntu, packages upgraded, Docker. */
+export const EXAMPLE_SETUP_SCRIPT = `#!/bin/sh
+# Runs as root on a new server before Kaze installs its agent.
+set -eu
+
+if ! command -v apt-get >/dev/null 2>&1; then
+  echo "This script is for Debian and Ubuntu." >&2
+  exit 1
+fi
+
+export DEBIAN_FRONTEND=noninteractive
+apt-get update
+apt-get -y -o Dpkg::Options::=--force-confold upgrade
+
+# The official script installs Docker and its Compose plugin.
+if ! command -v docker >/dev/null 2>&1; then
+  apt-get -y install ca-certificates curl
+  curl -fsSL https://get.docker.com | sh
+fi
+`
+
 export function hostKeyFile(algorithm: string): string {
   if (algorithm === "ssh-ed25519") {
     return "/etc/ssh/ssh_host_ed25519_key.pub"

@@ -25,8 +25,10 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog"
+import { Checkbox } from "@/components/ui/checkbox"
 import {
   Field,
+  FieldContent,
   FieldDescription,
   FieldGroup,
   FieldLabel,
@@ -135,6 +137,7 @@ function AddServerDialog({ me, onDone }: { me: Me; onDone: () => void }) {
         name={name}
         onNameChange={setName}
         methodTabs={methodTabs}
+        hasSetupScript={me.has_setup_script}
         onDone={onDone}
       />
     )
@@ -379,6 +382,7 @@ function InstallOverSSH({
   name,
   onNameChange,
   methodTabs,
+  hasSetupScript,
   onDone,
 }: {
   groups: GroupChoice[]
@@ -387,10 +391,14 @@ function InstallOverSSH({
   name: string
   onNameChange: (name: string) => void
   methodTabs: ReactNode
+  hasSetupScript: boolean
   onDone: () => void
 }) {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
+  // Off at first: on a server that is already in use, an upgrade of every
+  // package is not something to do by accident.
+  const [runsSetup, setRunsSetup] = useState(false)
 
   const fieldsProblem =
     groupId === null
@@ -402,7 +410,11 @@ function InstallOverSSH({
   return (
     <SSHRunDialog
       title="Add a server"
-      description="Kaze logs in to the server over SSH, puts the agent on it and starts it. The server needs Linux, systemd and Docker with the Compose plugin."
+      description={
+        hasSetupScript
+          ? "Kaze logs in to the server over SSH, puts the agent on it and starts it. The server needs Linux, systemd and Docker with the Compose plugin, or a setup script that installs them."
+          : "Kaze logs in to the server over SSH, puts the agent on it and starts it. The server needs Linux, systemd and Docker with the Compose plugin."
+      }
       groupId={groupId}
       fields={
         <>
@@ -417,12 +429,39 @@ function InstallOverSSH({
             onChange={onNameChange}
             groupName={groups.length === 1 ? groups[0].name : null}
           />
+          {hasSetupScript ? (
+            <Field orientation="horizontal">
+              <Checkbox
+                id="run-setup-script"
+                checked={runsSetup}
+                onCheckedChange={(checked) => setRunsSetup(checked === true)}
+              />
+              <FieldContent>
+                <FieldLabel
+                  htmlFor="run-setup-script"
+                  className="font-normal tracking-normal normal-case"
+                >
+                  Run the setup script first
+                </FieldLabel>
+                <FieldDescription>
+                  It runs as root before the agent is installed, such as to
+                  upgrade packages and install Docker. It can take several
+                  minutes.
+                </FieldDescription>
+              </FieldContent>
+            </Field>
+          ) : null}
         </>
       }
       fieldsProblem={fieldsProblem}
       isRepair={false}
+      withSetup={runsSetup}
       runPath={`/groups/${groupId ?? ""}/ssh-install`}
-      runBody={(access) => ({ ...access, server_name: name.trim() })}
+      runBody={(access) => ({
+        ...access,
+        server_name: name.trim(),
+        run_setup_script: runsSetup,
+      })}
       runLabel="Install agent"
       finished={(result) => {
         const installed = result as SSHInstalled

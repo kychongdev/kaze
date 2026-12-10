@@ -14,6 +14,7 @@ import {
   type LucideIcon,
   ServerIcon,
   ShieldUserIcon,
+  FileCodeIcon,
   UsersIcon,
 } from "lucide-react"
 
@@ -59,6 +60,7 @@ type Area = {
     | "/groups"
     | "/users"
     | "/roles"
+    | "/setup-script"
   label: string
   icon: LucideIcon
 }
@@ -81,6 +83,7 @@ const ADMIN_AREAS: Area[] = [
   { to: "/groups", label: "Groups", icon: FolderIcon },
   { to: "/users", label: "Users", icon: UsersIcon },
   { to: "/roles", label: "Roles", icon: ShieldUserIcon },
+  { to: "/setup-script", label: "Setup script", icon: FileCodeIcon },
 ]
 
 /** Where the browser remembers whether the sidebar is narrow. */

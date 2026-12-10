@@ -96,7 +96,17 @@ This is not the "agentless SSH connections" that PLAN.md leaves out. SSH is used
 4. Kaze copies the agent binary for that CPU type (from `KAZE_AGENT_DIR`, as agent upgrades do) to `/usr/local/bin/kaze`, checks its SHA-256 on the server, makes an enrollment token for it, and runs `kaze agent enroll` and `kaze agent install`.
 5. Each step is shown as it happens. The server shows as online when the agent connects.
 
-Docker is not installed by Kaze. A server without it is refused with words that say how to install it. Recommendation: keep it that way at first; installing Docker differs per distribution.
+Docker is not installed by Kaze itself. A server without it is refused with words that say how to install it, unless the setup script installs it.
+
+### Setup script (added 2026-12-10)
+
+A superadmin can save one shell script on the "Setup script" page under Administration, such as to upgrade packages and install Docker. "Install over SSH" then offers "Run the setup script first", off by default.
+
+- The script is kept in the `app_state` table, key `setup_script`; no new table. Saving an empty script removes it.
+- It runs as root after the check (so a server that already has an agent is refused before it changes anything) and before the copy. It is copied to a private temporary file first and runs with no stdin, for 15 minutes at most. Its output streams to the dialog as `output` events.
+- Docker and the Compose plugin are looked for again after it.
+- Kaze never reboots the server. When `/var/run/reboot-required` exists afterwards, the step says so.
+- The audit log keeps the script's SHA-256, on save (`settings.setup_script`) and on each install that ran it, never its text.
 
 ### Repair and upgrade over SSH
 

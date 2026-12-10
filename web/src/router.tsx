@@ -42,6 +42,7 @@ import { ServerPage } from "@/pages/server"
 import { ServerMetricsPage } from "@/pages/server-metrics"
 import { ServerTerminalPage } from "@/pages/server-terminal"
 import { ServersPage } from "@/pages/servers"
+import { SetupScriptPage } from "@/pages/setup-script"
 import { UserPage } from "@/pages/user"
 import { UsersPage } from "@/pages/users"
 
@@ -364,6 +365,12 @@ const groupsRoute = createRoute({
   component: GroupsPage,
 })
 
+const setupScriptRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/setup-script",
+  component: SetupScriptPage,
+})
+
 const rolesRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/roles",
@@ -452,6 +459,7 @@ const routeTree = rootRoute.addChildren([
     groupsRoute,
     rolesRoute,
     newRoleRoute,
+    setupScriptRoute,
     roleRoute,
     usersRoute,
     userRoute,
