@@ -44,6 +44,9 @@ var credentialOperations = map[string]bool{
 	"CompleteSetup":  true,
 	"ChangePassword": true,
 	"EnrollAgent":    true,
+	// A hook's secret is as good as a password for deploying.
+	"CallDeployHook":       true,
+	"CallDeployHookBearer": true,
 }
 
 // trackRequest is the outermost middleware. It works out the caller's

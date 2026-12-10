@@ -120,7 +120,7 @@ func TestCompose_DeployChangeRollBackAndDelete(t *testing.T) {
 
 	done.decode(t, &first)
 	assert.Equal(t, 1, first.Version)
-	assert.Equal(t, openapi.Deploy, first.Source)
+	assert.Equal(t, openapi.ComposeVersionSourceDeploy, first.Source)
 	require.NotNil(t, first.ExitCode)
 	assert.Equal(t, 0, *first.ExitCode)
 	assert.NotEmpty(t, output)
@@ -173,7 +173,7 @@ func TestCompose_DeployChangeRollBackAndDelete(t *testing.T) {
 
 	events[len(events)-1].decode(t, &third)
 	assert.Equal(t, 3, third.Version)
-	assert.Equal(t, openapi.Rollback, third.Source)
+	assert.Equal(t, openapi.ComposeVersionSourceRollback, third.Source)
 	require.NotNil(t, third.RestoredFrom)
 	assert.Equal(t, 1, *third.RestoredFrom)
 	assert.Equal(t, "one", h.appContainer(project).Config.Labels["kaze.test.tag"])
@@ -312,7 +312,7 @@ func TestCompose_HandStartedProjectIsReadOnlyUntilImported(t *testing.T) {
 
 	admin.post(route+"/import", map[string]any{"compose": composeFile("x")}).expect(http.StatusCreated).decode(&imported)
 	assert.Equal(t, 1, imported.Version)
-	assert.Equal(t, openapi.Import, imported.Source)
+	assert.Equal(t, openapi.ComposeVersionSourceImport, imported.Source)
 	assert.Nil(t, imported.DeployedAt)
 
 	admin.get(route).expect(http.StatusOK).decode(&detail)

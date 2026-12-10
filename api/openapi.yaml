@@ -2348,6 +2348,209 @@ paths:
         default:
           $ref: "#/components/responses/Problem"
 
+  /servers/{id}/compose/{name}/hooks:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - $ref: "#/components/parameters/ProjectName"
+    get:
+      tags: [compose]
+      operationId: listComposeHooks
+      summary: The deploy hooks of a managed project, by name. Their secrets are never shown again.
+      x-kaze-access: permission:compose.view
+      responses:
+        "200":
+          description: The hooks.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ComposeHook"
+        default:
+          $ref: "#/components/responses/Problem"
+    post:
+      tags: [compose]
+      operationId: createComposeHook
+      summary: Add a deploy hook. The answer holds its secret URL, once.
+      description: |
+        Calling the URL pulls the images the project's Compose file names and
+        deploys the project's current version, as Pull and Deploy do. Kaze keeps
+        only a hash of the secret.
+      x-kaze-access: permission:compose.deploy
+      x-kaze-audit: compose.hook_create
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateComposeHookRequest"
+      responses:
+        "201":
+          description: The hook and its URL.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ComposeHookWithURL"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /servers/{id}/compose/{name}/hooks/{hookId}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - $ref: "#/components/parameters/ProjectName"
+      - $ref: "#/components/parameters/HookId"
+    patch:
+      tags: [compose]
+      operationId: updateComposeHook
+      summary: Rename a hook, turn it on or off, or change its channels. What is left out keeps its value.
+      x-kaze-access: permission:compose.deploy
+      x-kaze-audit: compose.hook_update
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateComposeHookRequest"
+      responses:
+        "200":
+          description: Updated.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ComposeHook"
+        default:
+          $ref: "#/components/responses/Problem"
+    delete:
+      tags: [compose]
+      operationId: deleteComposeHook
+      summary: Remove a hook. Its URL stops working; its runs stay.
+      x-kaze-access: permission:compose.deploy
+      x-kaze-audit: compose.hook_delete
+      responses:
+        "204":
+          description: Removed.
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /servers/{id}/compose/{name}/hooks/{hookId}/rotate:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - $ref: "#/components/parameters/ProjectName"
+      - $ref: "#/components/parameters/HookId"
+    post:
+      tags: [compose]
+      operationId: rotateComposeHook
+      summary: Give a hook a new secret URL. The old one stops working at once.
+      x-kaze-access: permission:compose.deploy
+      x-kaze-audit: compose.hook_rotate
+      responses:
+        "200":
+          description: The hook and its new URL.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ComposeHookWithURL"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /servers/{id}/compose/{name}/runs:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - $ref: "#/components/parameters/ProjectName"
+    get:
+      tags: [compose]
+      operationId: listComposeRuns
+      summary: The newest 50 runs of a managed project, newest first, without their output.
+      description: |
+        A run is one Deploy, Rollback, Pull, Restart or Down from the dashboard,
+        or one deploy started by a hook. Runs are kept for 90 days.
+      x-kaze-access: permission:compose.view
+      responses:
+        "200":
+          description: The runs.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ComposeRun"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /servers/{id}/compose/{name}/runs/{runId}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - $ref: "#/components/parameters/ProjectName"
+      - $ref: "#/components/parameters/RunId"
+    get:
+      tags: [compose]
+      operationId: getComposeRun
+      summary: One run and what it printed.
+      x-kaze-access: permission:compose.view
+      responses:
+        "200":
+          description: The run and its output.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ComposeRunOutput"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /hooks/{secret}:
+    parameters:
+      - $ref: "#/components/parameters/HookSecret"
+    post:
+      tags: [compose]
+      operationId: callDeployHook
+      summary: Called by CI. Pull the images of a project and deploy it.
+      description: |
+        Needs no login: the secret in the URL is the proof. Kaze answers at once;
+        the deploy runs in the background, after any action that runs for the
+        project. While a deploy waits, further calls add no other one and get
+        its run.
+
+        The hook takes no input: a body the caller sends is not read. It deploys
+        the project's current version with the images its Compose file names.
+        A secret that is unknown, or whose hook is turned off, is answered 404.
+      x-kaze-access: public
+      x-kaze-audit: compose.hook_deploy
+      responses:
+        "202":
+          description: The deploy is on its way.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HookCallAccepted"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /hooks:
+    post:
+      tags: [compose]
+      operationId: callDeployHookBearer
+      summary: "As `callDeployHook`, with the secret in `Authorization: Bearer <secret>`."
+      description: For callers that can set a header, so the secret stays out of URLs.
+      x-kaze-access: public
+      x-kaze-audit: compose.hook_deploy
+      parameters:
+        - name: Authorization
+          in: header
+          required: true
+          description: "`Bearer` and the hook's secret."
+          schema:
+            type: string
+            maxLength: 200
+      responses:
+        "202":
+          description: The deploy is on its way.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HookCallAccepted"
+        default:
+          $ref: "#/components/responses/Problem"
+
   /alert-channels:
     get:
       tags: [alerts]
@@ -2610,6 +2813,29 @@ components:
         type: integer
         minimum: 1
         maximum: 1440
+    HookId:
+      name: hookId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    RunId:
+      name: runId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    HookSecret:
+      name: secret
+      in: path
+      required: true
+      description: The secret of a deploy hook.
+      schema:
+        type: string
+        minLength: 20
+        maxLength: 100
     TerminalId:
       name: tid
       in: path
@@ -2736,6 +2962,152 @@ components:
         env:
           type: string
           description: Empty when the version has no `.env` file.
+
+    ComposeHook:
+      type: object
+      required: [id, name, enabled, channels, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        enabled:
+          type: boolean
+          description: A hook that is off answers 404 to calls.
+        channels:
+          type: array
+          description: The alert channels told when a deploy of this hook fails, by name.
+          items:
+            $ref: "#/components/schemas/ComposeHookChannel"
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    ComposeHookChannel:
+      type: object
+      required: [id, name]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+
+    ComposeHookWithURL:
+      type: object
+      required: [hook, url]
+      properties:
+        hook:
+          $ref: "#/components/schemas/ComposeHook"
+        url:
+          type: string
+          description: The secret URL to POST to. Shown only in this answer.
+
+    CreateComposeHookRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 64
+        enabled:
+          type: boolean
+          default: true
+        channel_ids:
+          type: array
+          maxItems: 20
+          items:
+            type: string
+            format: uuid
+
+    UpdateComposeHookRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 64
+        enabled:
+          type: boolean
+        channel_ids:
+          type: array
+          description: Replaces the hook's channels.
+          maxItems: 20
+          items:
+            type: string
+            format: uuid
+
+    ComposeRun:
+      type: object
+      required: [id, action, requested_at, truncated]
+      properties:
+        id:
+          type: string
+          format: uuid
+        action:
+          type: string
+          enum: [deploy, rollback, pull, restart, down, hook_deploy]
+          description: "`hook_deploy` is a pull and then a deploy, started by a hook."
+        hook_id:
+          type: string
+          format: uuid
+          description: The hook that started it, while the hook exists.
+        hook_name:
+          type: string
+          description: The name of the hook that started it, kept after the hook is removed.
+        user_id:
+          type: string
+          format: uuid
+        user_email:
+          type: string
+          description: Who started it from the dashboard.
+        version:
+          type: integer
+          description: The version it deployed or ran with, while that version is kept.
+        requested_at:
+          type: string
+          format: date-time
+        started_at:
+          type: string
+          format: date-time
+          description: Missing while the run waits for another action on the project to end.
+        ended_at:
+          type: string
+          format: date-time
+          description: Missing while it waits or runs.
+        exit_code:
+          type: integer
+          description: The exit code of its last Compose command; 0 is success.
+        error:
+          type: string
+          description: Why the run could not finish, when no command ended.
+        truncated:
+          type: boolean
+          description: The output was longer than 1 MiB, and its start was dropped.
+
+    ComposeRunOutput:
+      type: object
+      required: [run, output]
+      properties:
+        run:
+          $ref: "#/components/schemas/ComposeRun"
+        output:
+          type: string
+          description: What its Compose commands printed, standard output and error together.
+
+    HookCallAccepted:
+      type: object
+      required: [run_id]
+      properties:
+        run_id:
+          type: string
+          format: uuid
+          description: The run that deploys for the call.
 
     ComposeProject:
       type: object

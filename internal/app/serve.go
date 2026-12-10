@@ -72,7 +72,6 @@ func (a *App) Serve(ctx context.Context, version string) error {
 
 	previews := preview.New(a.pool, agents, a.cfg.PreviewDomain, a.logger)
 	dockerService := docker.New(agents)
-	projects := compose.New(a.pool, a.sealer, agents, dockerService, a.fleet, a.logger)
 
 	mailer, err := a.mailer()
 	if err != nil {
@@ -81,6 +80,11 @@ func (a *App) Serve(ctx context.Context, version string) error {
 
 	upgrades := upgrade.New(version, a.cfg.AgentDir, agents, a.logger)
 	watcher := alerts.New(a.pool, a.sealer, a.fleet, agents, hostMetrics, mailer, a.cfg.PublicURL, a.logger)
+	projects := compose.New(a.pool, a.sealer, agents, dockerService, a.fleet, a.logger, compose.WithNotifier(watcher))
+
+	if err := a.endInterruptedRuns(ctx, projects); err != nil {
+		return err
+	}
 
 	handler, err := api.New(
 		ctx,
@@ -135,7 +139,22 @@ func (a *App) Serve(ctx context.Context, version string) error {
 		ErrorLog:          slog.NewLogLogger(a.logger.Handler(), slog.LevelWarn),
 	}
 
-	return a.run(ctx, server, listener, agents, hostMetrics.Run, watcher.Run, shells.Run)
+	return a.run(ctx, server, listener, agents, hostMetrics.Run, watcher.Run, shells.Run, projects.Run)
+}
+
+// endInterruptedRuns ends the Compose runs that were running when Kaze
+// stopped, before any action can start a new one.
+func (a *App) endInterruptedRuns(ctx context.Context, projects *compose.Service) error {
+	ended, err := projects.EndInterrupted(ctx)
+	if err != nil {
+		return err
+	}
+
+	if ended > 0 {
+		a.logger.InfoContext(ctx, "ended compose runs that Kaze stopped during", slog.Int64("runs", ended))
+	}
+
+	return nil
 }
 
 // endLostShells ends the records of terminals that cannot have outlived the

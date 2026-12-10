@@ -127,7 +127,7 @@ func (s *Server) PullComposeProject(
 	auditObject(ctx, auditKindProject, request.Name)
 
 	return s.streamToEnd(ctx, func(send sendFunc) error {
-		if err := s.compose.Pull(ctx, s.composeTarget(ctx), request.Name, outputTo(send)); err != nil {
+		if err := s.compose.Pull(ctx, s.composeTarget(ctx), request.Name, currentUserID(ctx), outputTo(send)); err != nil {
 			return err
 		}
 
@@ -143,7 +143,7 @@ func (s *Server) RestartComposeProject(
 	auditObject(ctx, auditKindProject, request.Name)
 
 	return s.streamToEnd(ctx, func(send sendFunc) error {
-		if err := s.compose.Restart(ctx, s.composeTarget(ctx), request.Name, outputTo(send)); err != nil {
+		if err := s.compose.Restart(ctx, s.composeTarget(ctx), request.Name, currentUserID(ctx), outputTo(send)); err != nil {
 			return err
 		}
 
@@ -169,7 +169,7 @@ func (s *Server) DownComposeProject(
 	}
 
 	return s.streamToEnd(ctx, func(send sendFunc) error {
-		if err := s.compose.Down(ctx, s.composeTarget(ctx), request.Name, removeVolumes, outputTo(send)); err != nil {
+		if err := s.compose.Down(ctx, s.composeTarget(ctx), request.Name, removeVolumes, currentUserID(ctx), outputTo(send)); err != nil {
 			return err
 		}
 

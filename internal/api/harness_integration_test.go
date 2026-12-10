@@ -261,13 +261,13 @@ func newHarness(t *testing.T, options ...harnessOption) *harness {
 	require.NoError(t, err)
 
 	previews := preview.New(pool, agents, previewDomain, logger)
-	projects := compose.New(pool, sealer, agents, dockerService, fleetService, logger)
 	// Agent binaries are what a test puts here; the test binary itself is
 	// not handed out.
 	agentDir := t.TempDir()
 
 	// The alert checks do not run: the alerts package tests them.
 	watcher := alerts.New(pool, sealer, fleetService, agents, hostMetrics, nil, publicURL, logger)
+	projects := compose.New(pool, sealer, agents, dockerService, fleetService, logger, compose.WithNotifier(watcher))
 
 	// The check of open terminals runs, as in the real server, so a lost
 	// permission ends them.
@@ -330,6 +330,8 @@ func newHarness(t *testing.T, options ...harnessOption) *harness {
 	var sweeping sync.WaitGroup
 
 	sweeping.Go(func() { terminals.Run(sweepCtx) })
+	// Deploys for hook calls run as in the real server.
+	sweeping.Go(func() { projects.Run(sweepCtx) })
 	t.Cleanup(func() {
 		stopSweep()
 		sweeping.Wait()

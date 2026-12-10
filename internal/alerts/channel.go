@@ -199,6 +199,7 @@ type webhookPayload struct {
 	Event      string        `json:"event"`
 	Rule       *webhookRule  `json:"rule,omitempty"`
 	Server     *webhookThing `json:"server,omitempty"`
+	Deploy     *webhookHook  `json:"deploy,omitempty"`
 	Message    string        `json:"message"`
 	Text       string        `json:"text"`
 	StartedAt  string        `json:"started_at,omitempty"`
@@ -217,12 +218,27 @@ type webhookThing struct {
 	Name string `json:"name"`
 }
 
+// webhookHook names the project and the hook of a failed deploy.
+type webhookHook struct {
+	Project string `json:"project"`
+	Hook    string `json:"hook"`
+}
+
 func webhookBody(note Notification) webhookPayload {
 	payload := webhookPayload{
 		Event:   "alert." + note.State,
 		Message: note.Message,
 		Text:    note.Text(),
 		URL:     note.URL,
+	}
+
+	if note.State == StateDeployFailed {
+		payload.Event = "deploy.failed"
+		payload.Server = &webhookThing{ID: note.ServerID.String(), Name: note.ServerName}
+		payload.Deploy = &webhookHook{Project: note.Project, Hook: note.Hook}
+		payload.StartedAt = note.StartedAt.UTC().Format(timeFormat)
+
+		return payload
 	}
 
 	if note.State != StateTest {

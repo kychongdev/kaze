@@ -1,6 +1,6 @@
 # Kaze: plan for the next features
 
-Status: proposed, 2026-12-08. Nothing here is built yet. Each "Open questions" item has a recommendation; it becomes a decision when the phase starts.
+Status: proposed, 2026-12-08. Phase 10 is built (2026-12-10); the others are not. Each "Open questions" item has a recommendation; it becomes a decision when the phase starts.
 
 This plan follows [PLAN.md](PLAN.md), whose phases 1 to 8 are built. Phase 9 (Swarm) stays in PLAN.md and is not scheduled; the phases below can come before or after it. The rules of PLAN.md hold here too: every operation declares its access and audit, schema changes go in a new migration and need a human review, secrets are never logged, and tests never touch the developer's own Docker.
 
@@ -15,6 +15,8 @@ This plan follows [PLAN.md](PLAN.md), whose phases 1 to 8 are built. Phase 9 (Sw
 7. [Git deploy, and why it is not here](#git-deploy-and-why-it-is-not-here)
 
 ## Phase 10: deploy hooks
+
+Status: built, 2026-12-10. The project page has a "Deploy hooks" section and a "Runs" list with each run's output.
 
 A URL that, when called, pulls the newest images of a Compose project and deploys it. CI calls it after it pushed an image:
 
@@ -31,7 +33,7 @@ build image → push to registry → curl -X POST https://kaze.example.com/api/v
 - What a run printed is kept (see "Deploy output" below), and the project page lists the runs: when, which hook, how it ended.
 - A failed run notifies the alert channels the hook names.
 - The secret is in the URL, because many senders (Docker Hub, some registries and CI tools) cannot set headers. `Authorization: Bearer <secret>` against `/api/v1/hooks` works too, for those that can.
-- The hook URL is never logged: the request log writes `/api/v1/hooks/…`. The Caddyfile of the reference deployment drops the path from its access log for that route.
+- The hook URL is never logged: the request log writes `/api/v1/hooks/…`. The reference deployment's Caddyfile keeps no access log; a note in it says how to keep the hook path out of one that is added.
 - Calls are rate limited per source address and per hook. An unknown secret answers 404 and is not written to the audit log, like a wrong enrollment token.
 
 ### Deploy output

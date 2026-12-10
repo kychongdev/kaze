@@ -70,7 +70,7 @@ func (s *Service) Deploy(
 		return Version{}, err
 	}
 
-	return s.deployVersion(ctx, target, name, row, files, output)
+	return s.recordedDeploy(ctx, target, name, row, files, ActionDeploy, userID, output)
 }
 
 // Rollback deploys an earlier version again, as a new version that copies
@@ -117,7 +117,33 @@ func (s *Service) Rollback(
 		return Version{}, err
 	}
 
-	return s.deployVersion(ctx, target, name, row, files, output)
+	return s.recordedDeploy(ctx, target, name, row, files, ActionRollback, userID, output)
+}
+
+// recordedDeploy deploys a saved version as a run of the project.
+func (s *Service) recordedDeploy(
+	ctx context.Context,
+	target Target,
+	name string,
+	row store.ProjectVersion,
+	files Files,
+	action string,
+	userID *uuid.UUID,
+	output OutputFunc,
+) (Version, error) {
+	version := toVersion(row)
+
+	params := runParams{projectID: row.ProjectID, action: action, userID: userID, versionID: &row.ID}
+
+	err := s.recorded(ctx, params, output, func(output OutputFunc) error {
+		var err error
+
+		version, err = s.deployVersion(ctx, target, name, row, files, output)
+
+		return err
+	})
+
+	return version, err
 }
 
 // Import gives Kaze the files of a project that was started by hand, which
@@ -161,33 +187,45 @@ func (s *Service) Import(ctx context.Context, serverID uuid.UUID, name string, f
 
 // Pull downloads the images of a project's current version. It returns a
 // *CommandError when Compose failed.
-func (s *Service) Pull(ctx context.Context, target Target, name string, output OutputFunc) error {
-	return s.runOnCurrent(ctx, target, name, tunnel.CommandComposePull, output)
+func (s *Service) Pull(ctx context.Context, target Target, name string, userID *uuid.UUID, output OutputFunc) error {
+	return s.runOnCurrent(ctx, target, name, tunnel.CommandComposePull, userID, output)
 }
 
 // Restart restarts the containers of a project. It returns a
 // *CommandError when Compose failed.
-func (s *Service) Restart(ctx context.Context, target Target, name string, output OutputFunc) error {
-	return s.runOnCurrent(ctx, target, name, tunnel.CommandComposeRestart, output)
+func (s *Service) Restart(ctx context.Context, target Target, name string, userID *uuid.UUID, output OutputFunc) error {
+	return s.runOnCurrent(ctx, target, name, tunnel.CommandComposeRestart, userID, output)
 }
 
 // Down stops and removes the containers and networks of a project, and its
 // volumes too when removeVolumes is set. Kaze keeps the project: deploying
 // it brings it back. It returns a *CommandError when Compose failed.
-func (s *Service) Down(ctx context.Context, target Target, name string, removeVolumes bool, output OutputFunc) error {
+func (s *Service) Down(
+	ctx context.Context,
+	target Target,
+	name string,
+	removeVolumes bool,
+	userID *uuid.UUID,
+	output OutputFunc,
+) error {
 	unlock, err := s.lock(target.ServerID, name)
 	if err != nil {
 		return err
 	}
 	defer unlock()
 
-	if _, err := s.stored(ctx, target.ServerID, name); err != nil {
+	project, err := s.stored(ctx, target.ServerID, name)
+	if err != nil {
 		return err
 	}
 
-	return s.run(ctx, target, tunnel.CommandHeader{
-		Name: tunnel.CommandComposeDown, Project: name, RemoveVolumes: removeVolumes,
-	}, Files{}, output, nil)
+	params := runParams{projectID: project.ID, action: ActionDown, userID: userID}
+
+	return s.recorded(ctx, params, output, func(output OutputFunc) error {
+		return s.run(ctx, target, tunnel.CommandHeader{
+			Name: tunnel.CommandComposeDown, Project: name, RemoveVolumes: removeVolumes,
+		}, Files{}, output, nil)
+	})
 }
 
 // DeleteParams says how to delete a project.
@@ -252,8 +290,16 @@ func (s *Service) refuseHandStarted(ctx context.Context, serverID uuid.UUID, nam
 	}
 }
 
-// runOnCurrent runs a command that needs the files of the current version.
-func (s *Service) runOnCurrent(ctx context.Context, target Target, name string, command tunnel.CommandName, output OutputFunc) error {
+// runOnCurrent runs a command that needs the files of the current version,
+// as a run of the project.
+func (s *Service) runOnCurrent(
+	ctx context.Context,
+	target Target,
+	name string,
+	command tunnel.CommandName,
+	userID *uuid.UUID,
+	output OutputFunc,
+) error {
 	unlock, err := s.lock(target.ServerID, name)
 	if err != nil {
 		return err
@@ -275,7 +321,16 @@ func (s *Service) runOnCurrent(ctx context.Context, target Target, name string, 
 		return err
 	}
 
-	return s.run(ctx, target, tunnel.CommandHeader{Name: command, Project: name}, files, output, nil)
+	action := ActionPull
+	if command == tunnel.CommandComposeRestart {
+		action = ActionRestart
+	}
+
+	params := runParams{projectID: project.ID, action: action, userID: userID, versionID: &row.ID}
+
+	return s.recorded(ctx, params, output, func(output OutputFunc) error {
+		return s.run(ctx, target, tunnel.CommandHeader{Name: command, Project: name}, files, output, nil)
+	})
 }
 
 // newVersion is what a new version is made of, besides its files.

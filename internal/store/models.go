@@ -86,6 +86,39 @@ type AuditLog struct {
 	Result    string
 }
 
+type ComposeHook struct {
+	ID         uuid.UUID
+	ProjectID  uuid.UUID
+	Name       string
+	SecretHash []byte
+	IsEnabled  bool
+	CreatedBy  *uuid.UUID
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
+}
+
+type ComposeHookChannel struct {
+	HookID    uuid.UUID
+	ChannelID uuid.UUID
+}
+
+type ComposeRun struct {
+	ID          uuid.UUID
+	ProjectID   uuid.UUID
+	Action      string
+	HookID      *uuid.UUID
+	HookName    *string
+	UserID      *uuid.UUID
+	VersionID   *uuid.UUID
+	RequestedAt time.Time
+	StartedAt   *time.Time
+	EndedAt     *time.Time
+	ExitCode    *int32
+	Error       *string
+	Output      []byte
+	IsTruncated bool
+}
+
 type EnrollmentToken struct {
 	ID         uuid.UUID
 	TokenHash  []byte

@@ -42,9 +42,15 @@ func TestLoadSpec(t *testing.T) {
 	// CheckPreviewHost is asked by the web server in front of Kaze, which
 	// has no login. It answers only "this hostname is an open preview" or
 	// not, which anyone can find out by opening the hostname.
+	//
+	// CallDeployHook and CallDeployHookBearer are called by CI: the hook's
+	// secret is the proof, and they can only deploy what is there already.
 	assert.ElementsMatch(
 		t,
-		[]string{"Login", "LoginTotp", "Logout", "GetSetup", "CompleteSetup", "EnrollAgent", "CheckPreviewHost"},
+		[]string{
+			"Login", "LoginTotp", "Logout", "GetSetup", "CompleteSetup", "EnrollAgent", "CheckPreviewHost",
+			"CallDeployHook", "CallDeployHookBearer",
+		},
 		public,
 	)
 

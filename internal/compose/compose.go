@@ -197,11 +197,29 @@ type Service struct {
 	runner     Runner
 	containers ContainerLister
 	logins     LoginSource
+	notifier   Notifier
 	logger     *slog.Logger
 
+	// wake carries the projects a hook was called for to Run.
+	wake chan uuid.UUID
+	// calls counts the calls of each hook, for its limit.
+	calls callCounter
+
 	mu sync.Mutex
-	// busy holds the projects an action runs for, by server and name.
-	busy map[projectKey]bool
+	// busy holds the projects an action runs for, by server and name. The
+	// channel is closed when the action ends.
+	busy map[projectKey]chan struct{}
+}
+
+// Option changes how a Service behaves.
+type Option func(*Service)
+
+// WithNotifier sets what tells alert channels that a hook's run failed.
+// Without one, nobody is told.
+func WithNotifier(notifier Notifier) Option {
+	return func(s *Service) {
+		s.notifier = notifier
+	}
 }
 
 type projectKey struct {
@@ -217,8 +235,9 @@ func New(
 	containers ContainerLister,
 	logins LoginSource,
 	logger *slog.Logger,
+	opts ...Option,
 ) *Service {
-	return &Service{
+	s := &Service{
 		pool:       pool,
 		queries:    store.New(pool),
 		sealer:     sealer,
@@ -226,8 +245,16 @@ func New(
 		containers: containers,
 		logins:     logins,
 		logger:     logger,
-		busy:       map[projectKey]bool{},
+		wake:       make(chan uuid.UUID, wakeQueue),
+		calls:      callCounter{counts: map[uuid.UUID]callWindow{}},
+		busy:       map[projectKey]chan struct{}{},
 	}
+
+	for _, opt := range opts {
+		opt(s)
+	}
+
+	return s
 }
 
 // List returns the projects of a server: the ones Kaze manages and the
@@ -467,17 +494,46 @@ func (s *Service) lock(serverID uuid.UUID, name string) (unlock func(), err erro
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if s.busy[key] {
+	if _, isBusy := s.busy[key]; isBusy {
 		return nil, ErrBusy
 	}
 
-	s.busy[key] = true
+	released := make(chan struct{})
+	s.busy[key] = released
 
 	return func() {
 		s.mu.Lock()
 		delete(s.busy, key)
 		s.mu.Unlock()
+		close(released)
 	}, nil
+}
+
+// waitLock marks a project busy as lock does, waiting for an action that
+// runs for it to end first. It returns ctx's error when ctx ends first.
+func (s *Service) waitLock(ctx context.Context, serverID uuid.UUID, name string) (unlock func(), err error) {
+	key := projectKey{serverID: serverID, name: name}
+
+	for {
+		unlock, err := s.lock(serverID, name)
+		if err == nil {
+			return unlock, nil
+		}
+
+		s.mu.Lock()
+		released, isBusy := s.busy[key]
+		s.mu.Unlock()
+
+		if !isBusy {
+			continue
+		}
+
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-released:
+		}
+	}
 }
 
 func managedProject(row store.ListProjectsRow) *Project {

@@ -516,7 +516,7 @@ func TestHandStartedProjects(t *testing.T) {
 	// Actions need the file first.
 	_, err = f.service.Deploy(t.Context(), f.target, "legacy", Files{Compose: shopV1}, &f.user, ignore)
 	require.ErrorIs(t, err, ErrNotManaged)
-	require.ErrorIs(t, f.service.Restart(t.Context(), f.target, "legacy", ignore), ErrNotManaged)
+	require.ErrorIs(t, f.service.Restart(t.Context(), f.target, "legacy", nil, ignore), ErrNotManaged)
 
 	_, err = f.service.Versions(t.Context(), f.target.ServerID, "legacy")
 	require.ErrorIs(t, err, ErrNotManaged)
@@ -540,7 +540,7 @@ func TestHandStartedProjects(t *testing.T) {
 	_, err = f.service.Import(t.Context(), f.target.ServerID, "ghost", Files{Compose: shopV1}, &f.user)
 	require.ErrorIs(t, err, ErrNotFound)
 
-	require.NoError(t, f.service.Restart(t.Context(), f.target, "legacy", ignore))
+	require.NoError(t, f.service.Restart(t.Context(), f.target, "legacy", nil, ignore))
 }
 
 func TestList_WhileTheServerIsOffline(t *testing.T) {
@@ -568,9 +568,9 @@ func TestPullRestartAndDown(t *testing.T) {
 	_, err := f.service.Deploy(t.Context(), f.target, "shop", Files{Compose: shopV1}, &f.user, ignore)
 	require.NoError(t, err)
 
-	require.NoError(t, f.service.Pull(t.Context(), f.target, "shop", ignore))
-	require.NoError(t, f.service.Restart(t.Context(), f.target, "shop", ignore))
-	require.NoError(t, f.service.Down(t.Context(), f.target, "shop", true, ignore))
+	require.NoError(t, f.service.Pull(t.Context(), f.target, "shop", nil, ignore))
+	require.NoError(t, f.service.Restart(t.Context(), f.target, "shop", nil, ignore))
+	require.NoError(t, f.service.Down(t.Context(), f.target, "shop", true, nil, ignore))
 
 	commands := f.agent.received()
 	require.Len(t, commands, 4)
@@ -591,12 +591,12 @@ func TestPullRestartAndDown(t *testing.T) {
 
 	f.agent.codes[tunnel.CommandComposePull] = 1
 
-	err = f.service.Pull(t.Context(), f.target, "shop", ignore)
+	err = f.service.Pull(t.Context(), f.target, "shop", nil, ignore)
 	failed, isFailed := err.(*CommandError) //nolint:errorlint // returned unwrapped
 	require.True(t, isFailed, "got %v", err)
 	assert.Equal(t, tunnel.CommandComposePull, failed.Command)
 
-	require.ErrorIs(t, f.service.Pull(t.Context(), f.target, "nope", ignore), ErrNotFound)
+	require.ErrorIs(t, f.service.Pull(t.Context(), f.target, "nope", nil, ignore), ErrNotFound)
 }
 
 func TestDelete(t *testing.T) {
@@ -659,7 +659,7 @@ func TestOneActionAtATimePerProject(t *testing.T) {
 
 	done := make(chan error, 1)
 
-	go func() { done <- f.service.Pull(context.WithoutCancel(t.Context()), f.target, "shop", ignore) }()
+	go func() { done <- f.service.Pull(context.WithoutCancel(t.Context()), f.target, "shop", nil, ignore) }()
 
 	select {
 	case <-hang:

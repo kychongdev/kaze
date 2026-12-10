@@ -44,6 +44,8 @@ const (
 	StateFiring   = "firing"
 	StateResolved = "resolved"
 	StateTest     = "test"
+	// StateDeployFailed says that a deploy hook's run failed.
+	StateDeployFailed = "deploy_failed"
 )
 
 // Notification is what a channel is told.
@@ -58,8 +60,13 @@ type Notification struct {
 	Message    string
 	StartedAt  time.Time
 	ResolvedAt *time.Time
-	// URL is the server's page in the dashboard.
+	// URL is the server's page in the dashboard, or the project's page
+	// for a failed deploy.
 	URL string
+	// Project and Hook name the Compose project and its deploy hook, for
+	// a failed deploy.
+	Project string
+	Hook    string
 }
 
 // Subject is a one-line summary, for the subject of an email.
@@ -69,6 +76,8 @@ func (n Notification) Subject() string {
 		return fmt.Sprintf("[Kaze] %s: %s", n.ServerName, n.RuleName)
 	case StateResolved:
 		return fmt.Sprintf("[Kaze] Recovered: %s: %s", n.ServerName, n.RuleName)
+	case StateDeployFailed:
+		return fmt.Sprintf("[Kaze] %s: deploy of %s failed", n.ServerName, n.Project)
 	default:
 		return "[Kaze] Test notification"
 	}
@@ -83,6 +92,8 @@ func (n Notification) Text() string {
 		fmt.Fprintf(&text, "Alert on %s: %s.\nRule: %s.", n.ServerName, n.Message, n.RuleName)
 	case StateResolved:
 		fmt.Fprintf(&text, "Recovered on %s: %s.\nRule: %s.", n.ServerName, n.Message, n.RuleName)
+	case StateDeployFailed:
+		fmt.Fprintf(&text, "The deploy of %s on %s failed: %s\nHook: %s.", n.Project, n.ServerName, n.Message, n.Hook)
 	default:
 		text.WriteString(n.Message)
 	}
