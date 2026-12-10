@@ -1,6 +1,6 @@
-import { useState, type FormEvent } from "react"
-import { useMutation, useQuery } from "@tanstack/react-query"
-import { Link } from "@tanstack/react-router"
+import { useState, type FormEvent, type ReactNode } from "react"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { Link, useNavigate } from "@tanstack/react-router"
 import { PlusIcon } from "lucide-react"
 
 import {
@@ -10,8 +10,9 @@ import {
   unwrap,
   type EnrollmentToken,
   type Me,
+  type Schemas,
 } from "@/api/client"
-import { groupsQuery } from "@/api/queries"
+import { groupsQuery, serversQuery } from "@/api/queries"
 import { CopyButton } from "@/components/copy-button"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
@@ -40,9 +41,16 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Spinner } from "@/components/ui/spinner"
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { SSHRunDialog } from "@/features/ssh-access"
 import { dateTime } from "@/lib/format"
 
+type SSHInstalled = Schemas["SSHInstalled"]
+
 const PERMISSION = "server.enroll"
+const SSH_PERMISSION = "server.install_ssh"
+
+type Method = "commands" | "ssh"
 
 /**
  * The button and dialog that add a server. A server joins by itself: the
@@ -73,9 +81,14 @@ function AddServerDialog({ me, onDone }: { me: Me; onDone: () => void }) {
   const groups = useQuery(groupsQuery)
   const [groupId, setGroupId] = useState<string | null>(null)
   const [name, setName] = useState("")
+  const [method, setMethod] = useState<Method>("commands")
 
   const allowed = (groups.data ?? []).filter((group) =>
     can(me, PERMISSION, group.id)
+  )
+  // Installing over SSH also needs its own permission, in the same group.
+  const sshAllowed = allowed.filter((group) =>
+    can(me, SSH_PERMISSION, group.id)
   )
   // With a single group there is nothing to choose.
   const chosenGroup = groupId ?? (allowed.length === 1 ? allowed[0].id : null)
@@ -100,6 +113,31 @@ function AddServerDialog({ me, onDone }: { me: Me; onDone: () => void }) {
 
   if (create.isSuccess) {
     return <TokenResult token={create.data} onDone={onDone} />
+  }
+
+  const methodTabs =
+    sshAllowed.length > 0 ? (
+      <MethodTabs method={method} onChange={setMethod} />
+    ) : null
+
+  if (method === "ssh") {
+    const sshGroup =
+      groupId ?? (sshAllowed.length === 1 ? sshAllowed[0].id : null)
+    const sshGroupId = sshAllowed.some((group) => group.id === sshGroup)
+      ? sshGroup
+      : null
+
+    return (
+      <InstallOverSSH
+        groups={sshAllowed}
+        groupId={sshGroupId}
+        onGroupChange={setGroupId}
+        name={name}
+        onNameChange={setName}
+        methodTabs={methodTabs}
+        onDone={onDone}
+      />
+    )
   }
 
   return (
@@ -145,6 +183,7 @@ function AddServerDialog({ me, onDone }: { me: Me; onDone: () => void }) {
       ) : (
         <form id="add-server" onSubmit={submit} noValidate>
           <FieldGroup className="gap-6">
+            {methodTabs}
             {create.isError ? (
               <Alert variant="destructive">
                 <AlertTitle>The token was not created</AlertTitle>
@@ -152,55 +191,16 @@ function AddServerDialog({ me, onDone }: { me: Me; onDone: () => void }) {
               </Alert>
             ) : null}
 
-            {allowed.length > 1 ? (
-              <Field>
-                <FieldLabel htmlFor="server-group">Group</FieldLabel>
-                <Select
-                  items={allowed.map((group) => ({
-                    value: group.id,
-                    label: group.name,
-                  }))}
-                  value={chosenGroup}
-                  onValueChange={(value) => setGroupId(value as string)}
-                >
-                  <SelectTrigger id="server-group" className="w-full">
-                    <SelectValue placeholder="Choose a group" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectGroup>
-                      {allowed.map((group) => (
-                        <SelectItem key={group.id} value={group.id}>
-                          {group.name}
-                        </SelectItem>
-                      ))}
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
-                <FieldDescription>
-                  Who may see and manage the server is set per group.
-                </FieldDescription>
-              </Field>
-            ) : null}
-
-            <Field>
-              <FieldLabel htmlFor="server-name">Server name</FieldLabel>
-              <Input
-                id="server-name"
-                autoFocus
-                maxLength={64}
-                autoComplete="off"
-                placeholder="web-1"
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-              />
-              <FieldDescription>
-                How the server is listed in Kaze
-                {allowed.length === 1
-                  ? `, in the group ${allowed[0].name}`
-                  : ""}
-                . It can be renamed later.
-              </FieldDescription>
-            </Field>
+            <GroupField
+              groups={allowed}
+              groupId={chosenGroup}
+              onChange={setGroupId}
+            />
+            <NameField
+              name={name}
+              onChange={setName}
+              groupName={allowed.length === 1 ? allowed[0].name : null}
+            />
           </FieldGroup>
         </form>
       )}
@@ -274,5 +274,186 @@ function Command({ step, command }: { step: string; command: string }) {
         {command}
       </code>
     </li>
+  )
+}
+
+function MethodTabs({
+  method,
+  onChange,
+}: {
+  method: Method
+  onChange: (method: Method) => void
+}) {
+  return (
+    <Tabs value={method} onValueChange={(value) => onChange(value as Method)}>
+      <TabsList variant="line" aria-label="How to add the server">
+        <TabsTrigger value="commands">Run commands</TabsTrigger>
+        <TabsTrigger value="ssh">Install over SSH</TabsTrigger>
+      </TabsList>
+    </Tabs>
+  )
+}
+
+type GroupChoice = { id: string; name: string }
+
+function GroupField({
+  groups,
+  groupId,
+  onChange,
+}: {
+  groups: GroupChoice[]
+  groupId: string | null
+  onChange: (groupId: string) => void
+}) {
+  if (groups.length < 2) {
+    return null
+  }
+
+  return (
+    <Field>
+      <FieldLabel htmlFor="server-group">Group</FieldLabel>
+      <Select
+        items={groups.map((group) => ({ value: group.id, label: group.name }))}
+        value={groupId}
+        onValueChange={(value) => onChange(value as string)}
+      >
+        <SelectTrigger id="server-group" className="w-full">
+          <SelectValue placeholder="Choose a group" />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectGroup>
+            {groups.map((group) => (
+              <SelectItem key={group.id} value={group.id}>
+                {group.name}
+              </SelectItem>
+            ))}
+          </SelectGroup>
+        </SelectContent>
+      </Select>
+      <FieldDescription>
+        Who may see and manage the server is set per group.
+      </FieldDescription>
+    </Field>
+  )
+}
+
+function NameField({
+  name,
+  onChange,
+  groupName,
+}: {
+  name: string
+  onChange: (name: string) => void
+  /** The group the server goes to when there is only one. */
+  groupName: string | null
+}) {
+  return (
+    <Field>
+      <FieldLabel htmlFor="server-name">Server name</FieldLabel>
+      <Input
+        id="server-name"
+        autoFocus
+        maxLength={64}
+        autoComplete="off"
+        placeholder="web-1"
+        value={name}
+        onChange={(event) => onChange(event.target.value)}
+      />
+      <FieldDescription>
+        How the server is listed in Kaze
+        {groupName === null ? "" : `, in the group ${groupName}`}. It can be
+        renamed later.
+      </FieldDescription>
+    </Field>
+  )
+}
+
+/**
+ * Kaze logs in to the server, copies the agent, enrolls it and starts it.
+ * The login is used for this one run and kept nowhere.
+ */
+function InstallOverSSH({
+  groups,
+  groupId,
+  onGroupChange,
+  name,
+  onNameChange,
+  methodTabs,
+  onDone,
+}: {
+  groups: GroupChoice[]
+  groupId: string | null
+  onGroupChange: (groupId: string) => void
+  name: string
+  onNameChange: (name: string) => void
+  methodTabs: ReactNode
+  onDone: () => void
+}) {
+  const queryClient = useQueryClient()
+  const navigate = useNavigate()
+
+  const fieldsProblem =
+    groupId === null
+      ? "Choose a group."
+      : name.trim() === ""
+        ? "Give the server a name."
+        : null
+
+  return (
+    <SSHRunDialog
+      title="Add a server"
+      description="Kaze logs in to the server over SSH, puts the agent on it and starts it. The server needs Linux, systemd and Docker with the Compose plugin."
+      groupId={groupId}
+      fields={
+        <>
+          {methodTabs}
+          <GroupField
+            groups={groups}
+            groupId={groupId}
+            onChange={onGroupChange}
+          />
+          <NameField
+            name={name}
+            onChange={onNameChange}
+            groupName={groups.length === 1 ? groups[0].name : null}
+          />
+        </>
+      }
+      fieldsProblem={fieldsProblem}
+      isRepair={false}
+      runPath={`/groups/${groupId ?? ""}/ssh-install`}
+      runBody={(access) => ({ ...access, server_name: name.trim() })}
+      runLabel="Install agent"
+      finished={(result) => {
+        const installed = result as SSHInstalled
+
+        return (
+          <Alert>
+            <AlertTitle>{`${installed.server_name} is connected`}</AlertTitle>
+            <AlertDescription>
+              <p>The agent runs as a service and starts with the server.</p>
+              <Button
+                variant="outline"
+                size="sm"
+                className="mt-2"
+                onClick={() => {
+                  onDone()
+                  void navigate({
+                    to: "/servers/$serverId",
+                    params: { serverId: installed.server_id },
+                  })
+                }}
+              >
+                Open the server
+              </Button>
+            </AlertDescription>
+          </Alert>
+        )
+      }}
+      onSucceeded={() =>
+        void queryClient.invalidateQueries({ queryKey: serversQuery.queryKey })
+      }
+      onClose={onDone}
+    />
   )
 }

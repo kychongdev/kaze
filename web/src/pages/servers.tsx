@@ -11,7 +11,7 @@ import {
 import { NotAllowed } from "@/components/not-allowed"
 import { PageHeader } from "@/components/page-header"
 import { LoadError, LoadingRows } from "@/components/states"
-import { ServerStatus } from "@/components/status"
+import { AgentVersion, ServerStatus } from "@/components/status"
 import {
   Empty,
   EmptyContent,
@@ -28,6 +28,7 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { AddServer } from "@/features/add-server"
+import { UpgradeAllAgents } from "@/features/upgrade-all-agents"
 import { dateTime, timeAgo } from "@/lib/format"
 import {
   formatBytes,
@@ -37,7 +38,7 @@ import {
 } from "@/lib/metrics"
 import { usePageTitle } from "@/lib/use-page-title"
 
-const COLUMNS = 6
+const COLUMNS = 7
 const METRICS_COLUMNS = 3
 
 /**
@@ -93,7 +94,14 @@ export function ServersPage() {
             : undefined
         }
         // With no servers the empty state below carries the button.
-        actions={list.length > 0 ? <AddServer me={me} /> : undefined}
+        actions={
+          list.length > 0 ? (
+            <>
+              <UpgradeAllAgents me={me} servers={list} />
+              <AddServer me={me} />
+            </>
+          ) : undefined
+        }
       />
 
       {servers.isError ? (
@@ -138,11 +146,16 @@ export function ServersPage() {
               <TableHead className="hidden @3xl/page:table-cell">
                 Group
               </TableHead>
-              <TableHead className="hidden @4xl/page:table-cell">
+              {/* The widest column goes first: the server's page shows the
+                  same facts. */}
+              <TableHead className="hidden @6xl/page:table-cell">
                 Machine
               </TableHead>
               <TableHead className="hidden @xl/page:table-cell">
                 Docker
+              </TableHead>
+              <TableHead className="hidden @4xl/page:table-cell">
+                Agent
               </TableHead>
               <TableHead className="hidden @xl/page:table-cell">
                 Last seen
@@ -163,6 +176,7 @@ export function ServersPage() {
                   groupName={groupNames.get(server.group_id) ?? ""}
                   showsMetrics={canSeeMetrics}
                   sample={samples.get(server.id)}
+                  kazeVersion={me.kaze_version}
                 />
               ))
             )}
@@ -178,11 +192,13 @@ function ServerRow({
   groupName,
   showsMetrics,
   sample,
+  kazeVersion,
 }: {
   server: Server
   groupName: string
   showsMetrics: boolean
   sample: MetricsSample | undefined
+  kazeVersion: string
 }) {
   const machine = [server.hostname, server.os, server.arch]
     .filter(Boolean)
@@ -206,11 +222,17 @@ function ServerRow({
       <TableCell className="hidden text-muted-foreground @3xl/page:table-cell">
         {groupName}
       </TableCell>
-      <TableCell className="hidden max-w-xs truncate text-muted-foreground @4xl/page:table-cell">
+      <TableCell className="hidden max-w-xs truncate text-muted-foreground @6xl/page:table-cell">
         {machine}
       </TableCell>
       <TableCell className="hidden text-muted-foreground @xl/page:table-cell">
         {server.docker_version}
+      </TableCell>
+      <TableCell className="hidden @4xl/page:table-cell">
+        <AgentVersion
+          version={server.agent_version}
+          kazeVersion={kazeVersion}
+        />
       </TableCell>
       <TableCell className="hidden text-muted-foreground @xl/page:table-cell">
         {server.status === "online" ? (

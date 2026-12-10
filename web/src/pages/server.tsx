@@ -44,6 +44,7 @@ import {
 } from "@/components/ui/table"
 import { ContainerActions } from "@/features/container-actions"
 import { OpenTerminals } from "@/features/open-terminals"
+import { RepairOverSSH } from "@/features/repair-agent"
 import { UpgradeAgent } from "@/features/upgrade-agent"
 import { usePageTitle } from "@/lib/use-page-title"
 
@@ -169,7 +170,16 @@ export function ServerPage({ serverId }: { serverId: string }) {
       {server.data.status === "online" ? (
         <Containers server={server.data} />
       ) : (
-        <ServerUnreachable server={server.data} />
+        <ServerUnreachable
+          server={server.data}
+          repair={
+            // The development server has no agent to repair.
+            server.data.agent_version !== "" &&
+            can(me, "server.install_ssh", server.data.group_id) ? (
+              <RepairOverSSH server={server.data} />
+            ) : undefined
+          }
+        />
       )}
     </>
   )

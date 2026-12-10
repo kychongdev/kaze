@@ -1,5 +1,13 @@
-import type { AlertEvent, AuditEntry, ComposeRun, Server } from "@/api/client"
+import type {
+  AlertEvent,
+  AuditEntry,
+  ComposeRun,
+  Schemas,
+  Server,
+} from "@/api/client"
 import { cn } from "@/lib/utils"
+
+type AgentUpgradeProgress = Schemas["AgentUpgradeProgress"]
 
 type Tone = "good" | "bad" | "warn" | "idle"
 
@@ -41,6 +49,50 @@ export function ServerStatus({ status }: { status: Server["status"] }) {
       return <Status tone="warn">Agent needs upgrade</Status>
     default:
       return <Status tone="idle">Offline</Status>
+  }
+}
+
+/**
+ * The version of a server's agent. One that is not Kaze's own says so in
+ * words: Kaze cannot tell which of two builds is newer.
+ */
+export function AgentVersion({
+  version,
+  kazeVersion,
+}: {
+  version: string
+  kazeVersion: string
+}) {
+  if (version === "" || version === kazeVersion) {
+    return <span className="text-sm text-muted-foreground">{version}</span>
+  }
+
+  // The column is narrow, so the words are for the pointer and for screen
+  // readers; the square amber mark sets it apart from a current version,
+  // which has none.
+  return (
+    <span title={`Not Kaze's version, ${kazeVersion}`}>
+      <Status tone="warn">{version}</Status>
+      <span className="sr-only">, not Kaze&apos;s version</span>
+    </span>
+  )
+}
+
+/** Where "Upgrade agents" is with one server. */
+export function AgentProgress({
+  status,
+}: {
+  status: AgentUpgradeProgress["status"]
+}) {
+  switch (status) {
+    case "upgrading":
+      return <Status tone="idle">Upgrading</Status>
+    case "upgraded":
+      return <Status tone="good">Upgraded</Status>
+    case "failed":
+      return <Status tone="bad">Failed</Status>
+    case "unreachable":
+      return <Status tone="warn">Not connected</Status>
   }
 }
 
