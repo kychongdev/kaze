@@ -68,42 +68,22 @@ type rig struct {
 func newRig(t *testing.T, options machineOptions, sshOptions ...func(*sshtest.Options)) *rig {
 	t.Helper()
 
-	root := t.TempDir()
-	stubs := filepath.Join(root, "stubs")
-	logPath := filepath.Join(root, "log")
-	tmp := filepath.Join(root, "tmp")
+	machine := sshtest.NewLinux(t, sshtest.Linux{
+		User:                testUser,
+		Password:            testPassword,
+		SudoPassword:        options.sudoPassword,
+		SudoWithoutPassword: options.sudoNoPass,
+		UID:                 options.uid,
+		Arch:                options.arch,
+		Hostname:            options.hostname,
+		HasDocker:           options.hasDocker,
+		NoCompose:           options.noCompose,
+	})
+	root := machine.Root
+	logPath := machine.Log
 
-	for _, dir := range []string{stubs, tmp, filepath.Join(root, "bin"), filepath.Join(root, "etc")} {
-		require.NoError(t, os.MkdirAll(dir, 0o750))
-	}
-
-	writeScript(t, stubs, "uname", `case "$1" in
--s) echo Linux ;;
--m) echo "$FAKE_ARCH" ;;
--n) echo "$FAKE_HOST" ;;
-esac`)
-	writeScript(t, stubs, "id", `echo "$FAKE_UID"`)
-	writeScript(t, stubs, "sudo", `echo "sudo $*" >> "$FAKE_LOG"
-if [ "$1" = "-S" ]; then
-  shift 3
-  IFS= read -r password
-  [ -n "$FAKE_SUDO_PASSWORD" ] && [ "$password" = "$FAKE_SUDO_PASSWORD" ] || { echo "Sorry, try again." >&2; exit 1; }
-elif [ "$1" = "-n" ]; then
-  shift
-  [ -n "$FAKE_SUDO_NOPASS" ] || { echo "sudo: a password is required" >&2; exit 1; }
-fi
-[ "$1" = "--" ] && shift
-exec "$@"`)
-	writeScript(t, stubs, "systemctl", `echo "systemctl $*" >> "$FAKE_LOG"`)
-
-	if options.hasDocker {
-		writeScript(t, stubs, "docker", `[ "$1" = compose ] && [ -n "$FAKE_NO_COMPOSE" ] && exit 1
-exit 0`)
-	}
-
-	if !hasCommand("sha256sum") {
-		writeScript(t, stubs, "sha256sum", `exec shasum -a 256 "$@"`)
-	}
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "bin"), 0o750))
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "etc"), 0o750))
 
 	layout := Layout{
 		BinaryPath: filepath.Join(root, "bin", "kaze"),
@@ -117,27 +97,9 @@ exit 0`)
 
 	// The agent binary Kaze hands out: it writes down how it was run.
 	source := filepath.Join(root, "kaze-linux-amd64")
-	require.NoError(t, os.WriteFile(source, []byte(`#!/bin/sh
-echo "kaze $* token=$KAZE_ENROLL_TOKEN" >> "$FAKE_LOG"
-`), 0o700)) // #nosec G306 -- it must run
+	sshtest.WriteScript(t, source, sshtest.FakeKaze)
 
-	sshOpts := sshtest.Options{
-		User:     testUser,
-		Password: testPassword,
-		Dir:      root,
-		Env: []string{
-			"PATH=" + stubs + ":/usr/bin:/bin",
-			"HOME=" + root,
-			"TMPDIR=" + tmp,
-			"FAKE_LOG=" + logPath,
-			"FAKE_UID=" + options.uid,
-			"FAKE_ARCH=" + options.arch,
-			"FAKE_HOST=" + options.hostname,
-			"FAKE_SUDO_PASSWORD=" + options.sudoPassword,
-			"FAKE_SUDO_NOPASS=" + map[bool]string{true: "1"}[options.sudoNoPass],
-			"FAKE_NO_COMPOSE=" + map[bool]string{true: "1"}[options.noCompose],
-		},
-	}
+	sshOpts := machine.Options
 	for _, change := range sshOptions {
 		change(&sshOpts)
 	}
@@ -189,21 +151,6 @@ func (r *rig) log(t *testing.T) string {
 	require.NoError(t, err)
 
 	return string(data)
-}
-
-func writeScript(t *testing.T, dir, name, body string) {
-	t.Helper()
-	require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+body+"\n"), 0o700)) // #nosec G306 -- it must run
-}
-
-func hasCommand(name string) bool {
-	for _, dir := range []string{"/usr/bin", "/bin"} {
-		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
-			return true
-		}
-	}
-
-	return false
 }
 
 func fileSHA256(t *testing.T, path string) string {

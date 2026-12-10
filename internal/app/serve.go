@@ -19,6 +19,7 @@ import (
 	"github.com/kychongdev/kaze/internal/mail"
 	"github.com/kychongdev/kaze/internal/metrics"
 	"github.com/kychongdev/kaze/internal/preview"
+	"github.com/kychongdev/kaze/internal/sshinstall"
 	"github.com/kychongdev/kaze/internal/store"
 	"github.com/kychongdev/kaze/internal/terminal"
 	"github.com/kychongdev/kaze/internal/upgrade"
@@ -79,6 +80,7 @@ func (a *App) Serve(ctx context.Context, version string) error {
 	}
 
 	upgrades := upgrade.New(version, a.cfg.AgentDir, agents, a.logger)
+	installer := sshinstall.New(a.cfg.PublicURL.String(), upgrades, a.fleet, agents, a.logger)
 	watcher := alerts.New(a.pool, a.sealer, a.fleet, agents, hostMetrics, mailer, a.cfg.PublicURL, a.logger)
 	projects := compose.New(a.pool, a.sealer, agents, dockerService, a.fleet, a.logger, compose.WithNotifier(watcher))
 
@@ -109,6 +111,7 @@ func (a *App) Serve(ctx context.Context, version string) error {
 			Compose:  projects,
 			Alerts:   watcher,
 			Upgrades: upgrades,
+			SSH:      installer,
 			Metrics:  hostMetrics,
 			UI:       a.dashboard(ctx),
 			Logger:   a.logger,

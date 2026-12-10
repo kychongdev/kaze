@@ -490,6 +490,37 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/servers/{id}/ssh-repair": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Replace the server's agent over SSH (server-sent events).
+         * @description For an agent that cannot be upgraded through its own connection: one
+         *     from before agent upgrades, one too old to connect, or one that is
+         *     stopped. Kaze logs in, checks that the host name is the one the agent
+         *     last reported, puts this Kaze's agent binary in place and restarts the
+         *     service. The agent's config file and credential stay.
+         *
+         *     Each `step` message carries an `SSHStep`. The stream ends with a
+         *     `done` message, or an `error` message carrying a `Problem`. The login
+         *     is used for this run only and is never stored or written to the audit
+         *     log.
+         */
+        post: operations["repairAgentOverSSH"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/servers/{id}/upgrade-agent": {
         parameters: {
             query?: never;
@@ -532,6 +563,61 @@ export interface paths {
          * @description The token works once and for one hour. It is shown only here.
          */
         post: operations["createEnrollmentToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/groups/{id}/ssh-host-key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Connect to a server over SSH without logging in, and answer its host key.
+         * @description The user compares the fingerprint with the server's own before
+         *     installing an agent on it. Nothing is sent but the SSH greeting.
+         */
+        post: operations["readSSHHostKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/groups/{id}/ssh-install": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Install an agent over SSH and add the server to the group (server-sent events).
+         * @description Kaze logs in with a host key the user confirmed, checks the server
+         *     (Linux, Docker with the Compose plugin, systemd, a login that can
+         *     become root, no agent yet), copies the agent binary, checks its
+         *     SHA-256 on the server, enrolls the agent as a new server of the group
+         *     and starts it.
+         *
+         *     Each `step` message carries an `SSHStep`. The stream ends with a
+         *     `done` message carrying an `SSHInstalled`, or an `error` message
+         *     carrying a `Problem`. The login is used for this run only and is
+         *     never stored or written to the audit log. The run goes on when the
+         *     client leaves.
+         */
+        post: operations["installAgentOverSSH"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2536,6 +2622,54 @@ export interface components {
             /** Format: date-time */
             expires_at: string;
         };
+        SSHTarget: {
+            /** @description The server's address, a host name or an IP address. */
+            host: string;
+            /** @default 22 */
+            port: number;
+        };
+        SSHHostKey: {
+            /** @description The key's type, such as ssh-ed25519. */
+            algorithm: string;
+            /** @description The SHA-256 fingerprint as `ssh-keygen -l` shows it, "SHA256:…". */
+            fingerprint: string;
+        };
+        /**
+         * @description Where to log in and how. Give a password or a private key. Every
+         *     secret here is used for one run and never stored.
+         */
+        SSHAccess: {
+            host: string;
+            /** @default 22 */
+            port: number;
+            user: string;
+            password?: string;
+            /** @description A private key in OpenSSH or PEM form. */
+            private_key?: string;
+            /** @description Unlocks the private key when it is encrypted. */
+            passphrase?: string;
+            /** @description Given to sudo when the user is not root. Left out, sudo must work without one. */
+            sudo_password?: string;
+            /** @description The host key fingerprint the user confirmed. Any other host key is refused. */
+            fingerprint: string;
+        };
+        SSHInstallRequest: components["schemas"]["SSHAccess"] & {
+            /** @description The name the new server gets. */
+            server_name: string;
+        };
+        SSHStep: {
+            /** @enum {string} */
+            step: "connect" | "check" | "copy" | "enroll" | "start" | "wait";
+            /** @description False when the step starts, true when it ended well. */
+            done: boolean;
+            /** @description What was found or done, such as the server's platform. */
+            detail?: string;
+        };
+        SSHInstalled: {
+            /** Format: uuid */
+            server_id: string;
+            server_name: string;
+        };
         EnrollAgentRequest: {
             token: string;
             hostname?: string;
@@ -4048,6 +4182,25 @@ export interface operations {
             default: components["responses"]["Problem"];
         };
     };
+    repairAgentOverSSH: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SSHAccess"];
+            };
+        };
+        responses: {
+            200: components["responses"]["EventStream"];
+            default: components["responses"]["Problem"];
+        };
+    };
     upgradeAgent: {
         parameters: {
             query?: never;
@@ -4095,6 +4248,52 @@ export interface operations {
                     "application/json": components["schemas"]["EnrollmentToken"];
                 };
             };
+            default: components["responses"]["Problem"];
+        };
+    };
+    readSSHHostKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SSHTarget"];
+            };
+        };
+        responses: {
+            /** @description The server's host key. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SSHHostKey"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    installAgentOverSSH: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SSHInstallRequest"];
+            };
+        };
+        responses: {
+            200: components["responses"]["EventStream"];
             default: components["responses"]["Problem"];
         };
     };

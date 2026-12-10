@@ -96,6 +96,16 @@ func (r streamResponse) VisitPullImageResponse(w http.ResponseWriter) error {
 	return r.serve(w)
 }
 
+// VisitInstallAgentOverSSHResponse implements the generated response type.
+func (r streamResponse) VisitInstallAgentOverSSHResponse(w http.ResponseWriter) error {
+	return r.serve(w)
+}
+
+// VisitRepairAgentOverSSHResponse implements the generated response type.
+func (r streamResponse) VisitRepairAgentOverSSHResponse(w http.ResponseWriter) error {
+	return r.serve(w)
+}
+
 // stream returns the response for an event stream. run produces the
 // messages and returns when the stream is over.
 //

@@ -16,6 +16,7 @@ import (
 	"github.com/kychongdev/kaze/internal/identity"
 	"github.com/kychongdev/kaze/internal/metrics"
 	"github.com/kychongdev/kaze/internal/preview"
+	"github.com/kychongdev/kaze/internal/sshinstall"
 	"github.com/kychongdev/kaze/internal/terminal"
 	"github.com/kychongdev/kaze/internal/tunnel"
 	"github.com/kychongdev/kaze/internal/upgrade"
@@ -46,6 +47,16 @@ const detailBadAgentCredential = "The agent credential is not valid. Enroll the 
 
 func newProblem(status int, detail string) *problemError {
 	return &problemError{status: status, detail: detail}
+}
+
+// sshStatus is the status of each kind of SSH install failure. A refused
+// login is not 401: that would read as the user's own session ending.
+var sshStatus = map[sshinstall.Kind]int{
+	sshinstall.KindUnreachable: http.StatusBadGateway,
+	sshinstall.KindHostKey:     http.StatusConflict,
+	sshinstall.KindLogin:       http.StatusUnprocessableEntity,
+	sshinstall.KindMachine:     http.StatusConflict,
+	sshinstall.KindFailed:      http.StatusBadGateway,
 }
 
 // knownProblems maps the errors of the feature packages to what the user is
@@ -152,6 +163,10 @@ func problemFor(err error) (status int, detail string, isKnown bool) {
 
 	if failed, ok := errors.AsType[*compose.CommandError](err); ok {
 		return http.StatusBadGateway, fmt.Sprintf("docker compose failed with exit code %d. Its output says why.", failed.ExitCode), true
+	}
+
+	if sshErr, ok := errors.AsType[*sshinstall.Error](err); ok {
+		return sshStatus[sshErr.Kind], sshErr.Message, true
 	}
 
 	if failed, ok := errors.AsType[*upgrade.FailedError](err); ok {

@@ -22,6 +22,7 @@ const (
 	ServerEdit         Permission = "server.edit"
 	ServerRemove       Permission = "server.remove"
 	ServerUpgradeAgent Permission = "server.upgrade_agent"
+	ServerInstallSSH   Permission = "server.install_ssh"
 	TerminalOpen       Permission = "terminal.open"
 	MetricsView        Permission = "metrics.view"
 
@@ -102,6 +103,7 @@ var catalog = []Info{
 	{Name: ServerEdit, Area: areaServers, Description: "Rename a server"},
 	{Name: ServerRemove, Area: areaServers, Description: "Remove a server and revoke its agent"},
 	{Name: ServerUpgradeAgent, Area: areaServers, Description: "Trigger an agent upgrade"},
+	{Name: ServerInstallSSH, Area: areaServers, Description: "Install and repair agents over SSH; Kaze connects to the address typed in"},
 	{Name: TerminalOpen, Area: areaServers, Description: "Open a host terminal"},
 	{Name: MetricsView, Area: areaServers, Description: "See live and historical metrics"},
 

@@ -234,6 +234,7 @@ One function, `can(user, permission, server)`, is the only place this is decided
 | | `server.edit` | Rename a server |
 | | `server.remove` | Remove a server and revoke its agent |
 | | `server.upgrade_agent` | Trigger an agent upgrade |
+| | `server.install_ssh` | Install and repair agents over SSH; Kaze connects to the address typed in (PLAN-2 phase 11) |
 | | `terminal.open` | Open a host terminal |
 | | `metrics.view` | See live and historical metrics |
 | Containers | `container.view` | List and inspect containers; live stats |

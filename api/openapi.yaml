@@ -783,6 +783,38 @@ paths:
         default:
           $ref: "#/components/responses/Problem"
 
+  /servers/{id}/ssh-repair:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [servers]
+      operationId: repairAgentOverSSH
+      summary: Replace the server's agent over SSH (server-sent events).
+      description: |
+        For an agent that cannot be upgraded through its own connection: one
+        from before agent upgrades, one too old to connect, or one that is
+        stopped. Kaze logs in, checks that the host name is the one the agent
+        last reported, puts this Kaze's agent binary in place and restarts the
+        service. The agent's config file and credential stay.
+
+        Each `step` message carries an `SSHStep`. The stream ends with a
+        `done` message, or an `error` message carrying a `Problem`. The login
+        is used for this run only and is never stored or written to the audit
+        log.
+      x-kaze-access: permission:server.install_ssh
+      x-kaze-audit: server.ssh_repair
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SSHAccess"
+      responses:
+        "200":
+          $ref: "#/components/responses/EventStream"
+        default:
+          $ref: "#/components/responses/Problem"
+
   /servers/{id}/upgrade-agent:
     parameters:
       - $ref: "#/components/parameters/Id"
@@ -831,6 +863,67 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/EnrollmentToken"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /groups/{id}/ssh-host-key:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [servers]
+      operationId: readSSHHostKey
+      summary: Connect to a server over SSH without logging in, and answer its host key.
+      description: |
+        The user compares the fingerprint with the server's own before
+        installing an agent on it. Nothing is sent but the SSH greeting.
+      x-kaze-access: permission:server.install_ssh
+      x-kaze-audit: server.ssh_host_key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SSHTarget"
+      responses:
+        "200":
+          description: The server's host key.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SSHHostKey"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /groups/{id}/ssh-install:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [servers]
+      operationId: installAgentOverSSH
+      summary: Install an agent over SSH and add the server to the group (server-sent events).
+      description: |
+        Kaze logs in with a host key the user confirmed, checks the server
+        (Linux, Docker with the Compose plugin, systemd, a login that can
+        become root, no agent yet), copies the agent binary, checks its
+        SHA-256 on the server, enrolls the agent as a new server of the group
+        and starts it.
+
+        Each `step` message carries an `SSHStep`. The stream ends with a
+        `done` message carrying an `SSHInstalled`, or an `error` message
+        carrying a `Problem`. The login is used for this run only and is
+        never stored or written to the audit log. The run goes on when the
+        client leaves.
+      x-kaze-access: permission:server.install_ssh
+      x-kaze-audit: server.ssh_install
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SSHInstallRequest"
+      responses:
+        "200":
+          $ref: "#/components/responses/EventStream"
         default:
           $ref: "#/components/responses/Problem"
 
@@ -3747,6 +3840,111 @@ components:
         expires_at:
           type: string
           format: date-time
+
+    SSHTarget:
+      type: object
+      required: [host]
+      properties:
+        host:
+          type: string
+          description: The server's address, a host name or an IP address.
+          minLength: 1
+          maxLength: 253
+          pattern: "^[A-Za-z0-9.:_\\[\\]-]+$"
+        port:
+          type: integer
+          minimum: 1
+          maximum: 65535
+          default: 22
+
+    SSHHostKey:
+      type: object
+      required: [algorithm, fingerprint]
+      properties:
+        algorithm:
+          type: string
+          description: The key's type, such as ssh-ed25519.
+        fingerprint:
+          type: string
+          description: The SHA-256 fingerprint as `ssh-keygen -l` shows it, "SHA256:…".
+
+    SSHAccess:
+      type: object
+      description: |
+        Where to log in and how. Give a password or a private key. Every
+        secret here is used for one run and never stored.
+      required: [host, user, fingerprint]
+      properties:
+        host:
+          type: string
+          minLength: 1
+          maxLength: 253
+          pattern: "^[A-Za-z0-9.:_\\[\\]-]+$"
+        port:
+          type: integer
+          minimum: 1
+          maximum: 65535
+          default: 22
+        user:
+          type: string
+          minLength: 1
+          maxLength: 64
+        password:
+          type: string
+          maxLength: 1024
+        private_key:
+          type: string
+          description: A private key in OpenSSH or PEM form.
+          maxLength: 32768
+        passphrase:
+          type: string
+          description: Unlocks the private key when it is encrypted.
+          maxLength: 1024
+        sudo_password:
+          type: string
+          description: Given to sudo when the user is not root. Left out, sudo must work without one.
+          maxLength: 1024
+        fingerprint:
+          type: string
+          description: The host key fingerprint the user confirmed. Any other host key is refused.
+          minLength: 1
+          maxLength: 128
+
+    SSHInstallRequest:
+      allOf:
+        - $ref: "#/components/schemas/SSHAccess"
+        - type: object
+          required: [server_name]
+          properties:
+            server_name:
+              type: string
+              minLength: 1
+              maxLength: 64
+              description: The name the new server gets.
+
+    SSHStep:
+      type: object
+      required: [step, done]
+      properties:
+        step:
+          type: string
+          enum: [connect, check, copy, enroll, start, wait]
+        done:
+          type: boolean
+          description: False when the step starts, true when it ended well.
+        detail:
+          type: string
+          description: What was found or done, such as the server's platform.
+
+    SSHInstalled:
+      type: object
+      required: [server_id, server_name]
+      properties:
+        server_id:
+          type: string
+          format: uuid
+        server_name:
+          type: string
 
     EnrollAgentRequest:
       type: object

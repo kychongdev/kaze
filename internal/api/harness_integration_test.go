@@ -41,6 +41,7 @@ import (
 	"github.com/kychongdev/kaze/internal/metrics"
 	"github.com/kychongdev/kaze/internal/preview"
 	"github.com/kychongdev/kaze/internal/secret"
+	"github.com/kychongdev/kaze/internal/sshinstall"
 	"github.com/kychongdev/kaze/internal/terminal"
 	"github.com/kychongdev/kaze/internal/testdb"
 	"github.com/kychongdev/kaze/internal/testdocker"
@@ -179,6 +180,9 @@ type harness struct {
 	server   fleet.Server
 	// agentDir is where a test puts agent binaries to hand out.
 	agentDir string
+	// sshLayout is where installs over SSH put the agent: a folder of the
+	// test, as the SSH server of a test runs on this machine.
+	sshLayout sshinstall.Layout
 	// agentConfig is the config file content of the local server's agent.
 	agentConfig agent.Config
 	// stopAgent stops the local server's agent and waits until it is gone.
@@ -264,6 +268,16 @@ func newHarness(t *testing.T, options ...harnessOption) *harness {
 	// Agent binaries are what a test puts here; the test binary itself is
 	// not handed out.
 	agentDir := t.TempDir()
+	upgrades := upgrade.New(harnessVersion, agentDir, agents, logger, upgrade.WithSelf(""))
+
+	sshRoot := t.TempDir()
+	sshLayout := sshinstall.Layout{
+		BinaryPath: path.Join(sshRoot, "kaze"),
+		ConfigPath: path.Join(sshRoot, "agent.json"),
+		Service:    "kaze-agent",
+	}
+	installer := sshinstall.New(publicURL.String(), upgrades, fleetService, agents, logger,
+		sshinstall.WithLayout(sshLayout), sshinstall.WithWait(waitFor, waitCheck))
 
 	// The alert checks do not run: the alerts package tests them.
 	watcher := alerts.New(pool, sealer, fleetService, agents, hostMetrics, nil, publicURL, logger)
@@ -292,7 +306,8 @@ func newHarness(t *testing.T, options ...harnessOption) *harness {
 			Metrics:  hostMetrics,
 			Compose:  projects,
 			Alerts:   watcher,
-			Upgrades: upgrade.New(harnessVersion, agentDir, agents, logger, upgrade.WithSelf("")),
+			Upgrades: upgrades,
+			SSH:      installer,
 			Logger:   logger,
 		},
 		WithClock(clock.Now),
@@ -351,6 +366,7 @@ func newHarness(t *testing.T, options ...harnessOption) *harness {
 		publicURL: publicURL,
 		baseURL:   httpServer.URL,
 		agentDir:  agentDir,
+		sshLayout: sshLayout,
 		timedURL:  timedURL,
 		agentURL:  agentURL,
 		group:     group,
