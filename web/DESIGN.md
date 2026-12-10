@@ -70,8 +70,9 @@ Dial: ENERGY 1 / RHYTHM 2 / MOTION 1
 
 - Every date is picked with the `DatePicker` or `DateRangePicker` of
   `src/components/date-picker.tsx`: a calendar in a popover, the same in every
-  browser. Never a browser date input. A time of day beside a date is a time
-  field to the second.
+  browser. Never a browser date input. A time of day beside a date is shadcn's
+  time picker: an `Input type="time"` to the second, without the browser's
+  clock button, with small "Date" and "Time" words over the two parts.
 
 ## Words
 

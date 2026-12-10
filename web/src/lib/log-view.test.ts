@@ -15,13 +15,13 @@ describe("logViewOf", () => {
         lines: "1000",
         since: "2026-12-08T14:00:00.000Z",
         until: "2026-12-08T14:10:00.000Z",
-        stamps: "true",
+        stamps: "false",
       })
     ).toEqual({
       lines: 1000,
       since: "2026-12-08T14:00:00.000Z",
       until: "2026-12-08T14:10:00.000Z",
-      stamps: true,
+      stamps: false,
     })
   })
 

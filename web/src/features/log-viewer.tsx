@@ -115,9 +115,9 @@ export function LogViewer({
         containerId={containerId}
         lineCount={lineCount}
         range={range}
-        isShowingStamps={view.stamps === true}
+        isShowingStamps={view.stamps !== false}
         onStampsChange={(stamps) =>
-          onViewChange({ ...view, stamps: stamps || undefined })
+          onViewChange({ ...view, stamps: stamps ? undefined : false })
         }
         onReconnect={() => setAttempt((count) => count + 1)}
       />
@@ -275,21 +275,35 @@ function MomentField({
   return (
     <Field className="w-auto gap-1">
       <FieldLabel htmlFor={id}>{label}</FieldLabel>
-      <div className="flex gap-1">
-        <DatePicker
-          id={id}
-          className="w-36"
-          value={value.day}
-          onChange={(day) => onChange({ ...value, day: day ?? "" })}
-        />
-        <Input
-          type="time"
-          step={1}
-          aria-label={`${label}, time of day`}
-          className="w-36"
-          value={value.time}
-          onChange={(event) => onChange({ ...value, time: event.target.value })}
-        />
+      <div className="flex flex-wrap gap-x-3 gap-y-1">
+        <div className="flex flex-col gap-0.5">
+          <span aria-hidden className="text-xs text-muted-foreground">
+            Date
+          </span>
+          <DatePicker
+            id={id}
+            className="w-36"
+            value={value.day}
+            onChange={(day) => onChange({ ...value, day: day ?? "" })}
+          />
+        </div>
+        <div className="flex flex-col gap-0.5">
+          <span aria-hidden className="text-xs text-muted-foreground">
+            Time
+          </span>
+          {/* shadcn's time picker: typed to the second, without the
+              browser's clock button. */}
+          <Input
+            type="time"
+            step={1}
+            aria-label={`${label}, time of day`}
+            className="w-32 appearance-none bg-background [&::-webkit-calendar-picker-indicator]:hidden [&::-webkit-calendar-picker-indicator]:appearance-none"
+            value={value.time}
+            onChange={(event) =>
+              onChange({ ...value, time: event.target.value })
+            }
+          />
+        </div>
       </div>
     </Field>
   )

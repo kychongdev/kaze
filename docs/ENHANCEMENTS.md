@@ -1,6 +1,6 @@
 # Kaze: dashboard enhancements
 
-Status: agreed, 2026-12-10. Nothing here is built yet. The earlier list of
+Status: agreed, 2026-12-10. Both items are built (2026-12-10). The earlier list of
 enhancements was all built and is in git history (before this file was
 rewritten). These are smaller changes than the phases in [PLAN-2.md](PLAN-2.md);
 each item can be built and shipped on its own. Each says what is there today,

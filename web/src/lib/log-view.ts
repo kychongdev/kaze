@@ -34,8 +34,9 @@ export function logViewOf(search: Record<string, unknown>): LogView {
       : undefined,
     since: hasRange ? since : undefined,
     until: hasRange ? until : undefined,
+    // Times are shown unless the address says not to.
     stamps:
-      search.stamps === true || search.stamps === "true" ? true : undefined,
+      search.stamps === false || search.stamps === "false" ? false : undefined,
   }
 }
 
