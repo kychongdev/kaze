@@ -2,11 +2,8 @@ package sshinstall
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/pem"
 	"errors"
 	"io"
 	"log/slog"
@@ -29,28 +26,26 @@ import (
 )
 
 const (
-	testUser     = "deploy"
-	testPassword = "login-password"
-	testSudo     = "sudo-password"
-	testToken    = "enroll-token-secret"
-	testVersion  = "1.2.3"
-	testKazeURL  = "https://kaze.test"
+	testUser    = "deploy"
+	testToken   = "enroll-token-secret"
+	testVersion = "1.2.3"
+	testKazeURL = "https://kaze.test"
 )
 
 // machineOptions says what the pretend server is like.
 type machineOptions struct {
-	uid          string
-	arch         string
-	hostname     string
-	hasDocker    bool
-	noCompose    bool
-	sudoPassword string
-	sudoNoPass   bool
-	hasAgent     bool
+	uid       string
+	arch      string
+	hostname  string
+	hasDocker bool
+	noCompose bool
+	// noSudo makes sudo ask for a password, which Kaze never gives.
+	noSudo   bool
+	hasAgent bool
 }
 
 func linuxServer() machineOptions {
-	return machineOptions{uid: "1000", arch: "x86_64", hostname: "web-1", hasDocker: true, sudoPassword: testSudo}
+	return machineOptions{uid: "1000", arch: "x86_64", hostname: "web-1", hasDocker: true}
 }
 
 // rig is a pretend server behind the test SSH server, and a Service that
@@ -62,17 +57,20 @@ type rig struct {
 	source  string
 	fleet   *fakeFleet
 	service *Service
-	steps   []Progress
+	// key is the private key that may log in.
+	key   []byte
+	steps []Progress
 }
 
 func newRig(t *testing.T, options machineOptions, sshOptions ...func(*sshtest.Options)) *rig {
 	t.Helper()
 
+	key, public := sshtest.NewKey(t, "")
+
 	machine := sshtest.NewLinux(t, sshtest.Linux{
 		User:                testUser,
-		Password:            testPassword,
-		SudoPassword:        options.sudoPassword,
-		SudoWithoutPassword: options.sudoNoPass,
+		AuthorizedKey:       public,
+		SudoWithoutPassword: !options.noSudo,
 		UID:                 options.uid,
 		Arch:                options.arch,
 		Hostname:            options.hostname,
@@ -110,6 +108,7 @@ func newRig(t *testing.T, options machineOptions, sshOptions ...func(*sshtest.Op
 	binaries := fakeBinaries{path: source, sha256: fileSHA256(t, source)}
 
 	return &rig{
+		key:     key,
 		server:  server,
 		layout:  layout,
 		logPath: logPath,
@@ -123,7 +122,7 @@ func newRig(t *testing.T, options machineOptions, sshOptions ...func(*sshtest.Op
 func (r *rig) access() Access {
 	return Access{
 		Target:      Target{Host: r.server.Host, Port: r.server.Port},
-		Login:       Login{User: testUser, Password: testPassword, SudoPassword: testSudo},
+		Login:       Login{User: testUser, PrivateKey: r.key},
 		Fingerprint: r.server.Fingerprint,
 	}
 }
@@ -279,13 +278,11 @@ func TestInstall_WithSudo(t *testing.T) {
 	log := r.log(t)
 	assert.Contains(t, log, "kaze agent enroll --server "+testKazeURL+" --config "+r.layout.ConfigPath+" token="+testToken)
 	assert.Contains(t, log, "kaze agent install --config "+r.layout.ConfigPath+" token=\n")
-	assert.Contains(t, log, "sudo -S -p  -- sh -c")
+	assert.Contains(t, log, "sudo -n -- sh -c")
 
-	// Secrets go over stdin, never on a command line.
+	// The token goes over stdin, never on a command line.
 	for _, command := range r.server.Commands() {
 		assert.NotContains(t, command, testToken)
-		assert.NotContains(t, command, testSudo)
-		assert.NotContains(t, command, testPassword)
 	}
 
 	var started []Step
@@ -300,30 +297,20 @@ func TestInstall_WithSudo(t *testing.T) {
 	assert.Len(t, r.fleet.tokens, 1)
 }
 
-func TestInstall_AsRootWithKey(t *testing.T) {
+func TestInstall_AsRootWithEncryptedKey(t *testing.T) {
 	t.Parallel()
 
-	public, private, err := ed25519.GenerateKey(rand.Reader)
-	require.NoError(t, err)
-
-	sshPublic, err := ssh.NewPublicKey(public)
-	require.NoError(t, err)
-
-	block, err := ssh.MarshalPrivateKeyWithPassphrase(private, "", []byte("phrase"))
-	require.NoError(t, err)
+	key, public := sshtest.NewKey(t, "phrase")
 
 	options := linuxServer()
 	options.uid = "0"
 
-	r := newRig(t, options, func(o *sshtest.Options) {
-		o.Password = ""
-		o.AuthorizedKey = sshPublic
-	})
+	r := newRig(t, options, func(o *sshtest.Options) { o.AuthorizedKey = public })
 
 	access := r.access()
-	access.Login = Login{User: testUser, PrivateKey: pem.EncodeToMemory(block), Passphrase: []byte("phrase")}
+	access.Login = Login{User: testUser, PrivateKey: key, Passphrase: []byte("phrase")}
 
-	_, err = r.install(t, access)
+	_, err := r.install(t, access)
 	require.NoError(t, err)
 	assert.NotContains(t, r.log(t), "sudo", "root needs no sudo")
 
@@ -331,6 +318,19 @@ func TestInstall_AsRootWithKey(t *testing.T) {
 	access.Login.Passphrase = nil
 	_, err = r.install(t, access)
 	assert.Equal(t, KindLogin, kindOf(err))
+	assert.Contains(t, err.Error(), "Give its passphrase")
+}
+
+// A passphrase given for a key that has none is not in the way.
+func TestInstall_PassphraseForAPlainKey(t *testing.T) {
+	t.Parallel()
+
+	r := newRig(t, linuxServer())
+	access := r.access()
+	access.Login.Passphrase = []byte("not-needed")
+
+	_, err := r.install(t, access)
+	require.NoError(t, err)
 }
 
 func TestInstall_Refused(t *testing.T) {
@@ -350,16 +350,22 @@ func TestInstall_Refused(t *testing.T) {
 			message: "not the one that was confirmed",
 		},
 		{
-			name:    "wrong password",
-			access:  func(a Access) Access { a.Login.Password = "nope"; return a },
+			name:    "another key",
+			access:  func(a Access) Access { a.Login.PrivateKey, _ = sshtest.NewKey(t, ""); return a },
 			kind:    KindLogin,
-			message: "refused the login",
+			message: "refused the login. Check the user name and the key.",
 		},
 		{
-			name:    "no sudo",
-			options: func(o *machineOptions) { o.sudoPassword = "" },
+			name:    "no key",
+			access:  func(a Access) Access { a.Login.PrivateKey = nil; return a },
+			kind:    KindLogin,
+			message: "A private key is needed.",
+		},
+		{
+			name:    "sudo asks for a password",
+			options: func(o *machineOptions) { o.noSudo = true },
 			kind:    KindMachine,
-			message: "cannot become root",
+			message: "let the user use sudo without a password",
 		},
 		{
 			name:    "no Docker",
@@ -413,22 +419,6 @@ func TestInstall_Refused(t *testing.T) {
 			assert.Empty(t, r.fleet.tokens, "no token was made")
 		})
 	}
-}
-
-func TestInstall_SudoWithoutPassword(t *testing.T) {
-	t.Parallel()
-
-	options := linuxServer()
-	options.sudoPassword = ""
-	options.sudoNoPass = true
-
-	r := newRig(t, options)
-	access := r.access()
-	access.Login.SudoPassword = ""
-
-	_, err := r.install(t, access)
-	require.NoError(t, err)
-	assert.Contains(t, r.log(t), "sudo -n -- sh -c")
 }
 
 func TestInstall_DamagedBinaryIsNotPutInPlace(t *testing.T) {
@@ -603,7 +593,7 @@ func TestInstall_SetupScript(t *testing.T) {
 	assert.Equal(t, []Step{StepConnect, StepCheck, StepSetup, StepCopy, StepEnroll, StepStart, StepWait}, r.doneSteps())
 	assert.Contains(t, r.output(), "updating packages, it's slow\n")
 	assert.Contains(t, r.output(), "a warning\n")
-	assert.Contains(t, r.log(t), "sudo -S", "the script ran through sudo")
+	assert.Contains(t, r.log(t), "sudo -n -- sh -c sh \"$1\"", "the script ran through sudo")
 	assert.FileExists(t, r.layout.BinaryPath)
 
 	// The script went over stdin to a file, never on a command line, and

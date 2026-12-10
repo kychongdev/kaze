@@ -82,27 +82,24 @@ export function stepViews(
   })
 }
 
-/** What the login form holds. The port is text, as typed. */
+/**
+ * What the login form holds. The port is text, as typed. Kaze logs in
+ * with a key only, and never sends a password to the server.
+ */
 export type SSHLogin = {
   host: string
   port: string
   user: string
-  method: "password" | "key"
-  password: string
   privateKey: string
   passphrase: string
-  sudoPassword: string
 }
 
 export const EMPTY_LOGIN: SSHLogin = {
   host: "",
   port: "22",
   user: "root",
-  method: "password",
-  password: "",
   privateKey: "",
   passphrase: "",
-  sudoPassword: "",
 }
 
 /** The port as a number, or null when it is not one. */
@@ -145,40 +142,41 @@ export function loginProblem(login: SSHLogin): string | null {
     return "Give the user to log in as."
   }
 
-  if (login.method === "password" && login.password === "") {
-    return "Give the user's password."
-  }
-
-  if (login.method === "key" && login.privateKey.trim() === "") {
+  if (login.privateKey.trim() === "") {
     return "Paste the private key."
   }
 
   return null
 }
 
+/** Where the host key was read: the address it belongs to. */
+export type SSHTarget = { host: string; port: number }
+
+/** The address the form names now. */
+export function targetOf(login: SSHLogin): SSHTarget {
+  return { host: login.host.trim(), port: portOf(login) ?? 22 }
+}
+
 /**
- * The body of a request that logs in. Only the chosen method's secret is
- * sent, and fields left empty are left out.
+ * The body of a request that logs in. The address is the one the host key
+ * was read from, not what the form says now: the form could have changed
+ * while the key was being read. An empty passphrase is left out.
  */
-export function accessBody(login: SSHLogin, fingerprint: string): SSHAccess {
+export function accessBody(
+  login: SSHLogin,
+  target: SSHTarget,
+  fingerprint: string
+): SSHAccess {
   const body: SSHAccess = {
-    host: login.host.trim(),
-    port: portOf(login) ?? 22,
+    host: target.host,
+    port: target.port,
     user: login.user.trim(),
+    private_key: login.privateKey,
     fingerprint,
   }
 
-  if (login.method === "password") {
-    body.password = login.password
-  } else {
-    body.private_key = login.privateKey
-    if (login.passphrase !== "") {
-      body.passphrase = login.passphrase
-    }
-  }
-
-  if (login.sudoPassword !== "") {
-    body.sudo_password = login.sudoPassword
+  if (login.passphrase !== "") {
+    body.passphrase = login.passphrase
   }
 
   return body

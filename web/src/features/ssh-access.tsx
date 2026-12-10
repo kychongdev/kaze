@@ -20,7 +20,6 @@ import {
 } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
 import { readEventStream } from "@/lib/event-stream"
 import {
@@ -32,12 +31,13 @@ import {
   outputLines,
   hostKeyFile,
   loginProblem,
-  portOf,
   stepLabel,
   stepViews,
   type SSHAccess,
+  targetOf,
   type SSHLogin,
   type SSHStep,
+  type SSHTarget,
   type StepView,
 } from "@/lib/ssh"
 import { useMountEffect } from "@/lib/use-mount-effect"
@@ -53,20 +53,24 @@ type RunState =
   // not known here.
   | { status: "lost" }
 
-/** Where the dialog is: filling in the login, comparing the key, running. */
+/**
+ * Where the dialog is: filling in the login, comparing the key, running.
+ * The address the key was read from goes along with the key, so the run
+ * logs in where the key came from.
+ */
 type Stage =
   | { name: "login" }
-  | { name: "confirm"; hostKey: HostKey }
-  | { name: "run"; hostKey: HostKey }
+  | { name: "confirm"; hostKey: HostKey; target: SSHTarget }
+  | { name: "run"; hostKey: HostKey; target: SSHTarget }
 
 /**
  * The whole of a dialog that logs in to a server over SSH and runs an
  * install or a repair: the login, the host key to compare, and the steps
  * as they happen.
  *
- * The login stays in this component's state only. It is sent once for the
- * host key's group check and once for the run, and is gone when the dialog
- * closes.
+ * The login stays in this component's state only. Only the address goes
+ * with the host key check; the key goes once, with the run, and is
+ * forgotten when the run ends well or the dialog closes.
  */
 export function SSHRunDialog({
   title,
@@ -112,14 +116,15 @@ export function SSHRunDialog({
   const problem = fieldsProblem ?? loginProblem(login)
 
   const readKey = useMutation({
-    mutationFn: () =>
+    mutationFn: (target: SSHTarget) =>
       unwrap(
         api.POST("/groups/{id}/ssh-host-key", {
           params: { path: { id: groupId ?? "" } },
-          body: { host: login.host.trim(), port: portOf(login) ?? 22 },
+          body: target,
         })
       ),
-    onSuccess: (hostKey) => setStage({ name: "confirm", hostKey }),
+    onSuccess: (hostKey, target) =>
+      setStage({ name: "confirm", hostKey, target }),
   })
 
   function checkKey(event: FormEvent) {
@@ -127,15 +132,24 @@ export function SSHRunDialog({
     setHasTried(true)
 
     if (problem === null && groupId !== null) {
-      readKey.mutate()
+      readKey.mutate(targetOf(login))
     }
   }
 
-  function start(hostKey: HostKey) {
-    setStage({ name: "run", hostKey })
+  function start(hostKey: HostKey, target: SSHTarget) {
+    setStage({ name: "run", hostKey, target })
     void run
-      .start(runPath, runBody(accessBody(login, hostKey.fingerprint)))
+      .start(runPath, runBody(accessBody(login, target, hostKey.fingerprint)))
       .then((ended) => {
+        // A failed run keeps the key, to try again with "Change the login".
+        if (ended.status !== "failed") {
+          setLogin((current) => ({
+            ...current,
+            privateKey: "",
+            passphrase: "",
+          }))
+        }
+
         if (ended.status === "done") {
           onSucceeded?.()
         }
@@ -166,7 +180,12 @@ export function SSHRunDialog({
               </Alert>
             ) : null}
             {fields}
-            <LoginFields login={login} onChange={setLogin} />
+            {/* The address cannot change while its key is read. */}
+            <LoginFields
+              login={login}
+              disabled={readKey.isPending}
+              onChange={setLogin}
+            />
             {hasTried && problem !== null ? (
               <p className="text-sm text-destructive" role="alert">
                 {problem}
@@ -175,7 +194,7 @@ export function SSHRunDialog({
           </FieldGroup>
         </form>
       ) : stage.name === "confirm" ? (
-        <HostKeyCheck host={login.host.trim()} hostKey={stage.hostKey} />
+        <HostKeyCheck host={stage.target.host} hostKey={stage.hostKey} />
       ) : (
         <RunView
           steps={stepViews(order, run.steps, run.state.status === "failed")}
@@ -223,7 +242,7 @@ export function SSHRunDialog({
             <Button
               key="run"
               type="button"
-              onClick={() => start(stage.hostKey)}
+              onClick={() => start(stage.hostKey, stage.target)}
             >
               {runLabel}
             </Button>
@@ -259,9 +278,11 @@ export function SSHRunDialog({
 
 function LoginFields({
   login,
+  disabled,
   onChange,
 }: {
   login: SSHLogin
+  disabled: boolean
   onChange: (login: SSHLogin) => void
 }) {
   const set = (change: Partial<SSHLogin>) => onChange({ ...login, ...change })
@@ -276,6 +297,7 @@ function LoginFields({
             autoComplete="off"
             spellCheck={false}
             placeholder="203.0.113.10"
+            disabled={disabled}
             value={login.host}
             onChange={(event) => set({ host: event.target.value })}
           />
@@ -286,6 +308,7 @@ function LoginFields({
             id="ssh-port"
             inputMode="numeric"
             autoComplete="off"
+            disabled={disabled}
             value={login.port}
             onChange={(event) => set({ port: event.target.value })}
           />
@@ -298,75 +321,45 @@ function LoginFields({
           id="ssh-user"
           autoComplete="off"
           spellCheck={false}
+          disabled={disabled}
           value={login.user}
           onChange={(event) => set({ user: event.target.value })}
         />
-        <FieldDescription>Root, or a user that may use sudo.</FieldDescription>
+        <FieldDescription>
+          Root, or a user that may use sudo without a password.
+        </FieldDescription>
       </Field>
 
-      <Tabs
-        value={login.method}
-        onValueChange={(value) => set({ method: value as SSHLogin["method"] })}
-      >
-        <TabsList variant="line" aria-label="How to log in">
-          <TabsTrigger value="password">Password</TabsTrigger>
-          <TabsTrigger value="key">Private key</TabsTrigger>
-        </TabsList>
-      </Tabs>
-
-      {login.method === "password" ? (
-        <Field>
-          <FieldLabel htmlFor="ssh-password">Password</FieldLabel>
-          <Input
-            id="ssh-password"
-            type="password"
-            autoComplete="off"
-            value={login.password}
-            onChange={(event) => set({ password: event.target.value })}
-          />
-        </Field>
-      ) : (
-        <>
-          <Field>
-            <FieldLabel htmlFor="ssh-key">Private key</FieldLabel>
-            <Textarea
-              id="ssh-key"
-              autoComplete="off"
-              spellCheck={false}
-              rows={4}
-              className="max-h-40 font-mono text-xs"
-              placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"
-              value={login.privateKey}
-              onChange={(event) => set({ privateKey: event.target.value })}
-            />
-          </Field>
-          <Field>
-            <FieldLabel htmlFor="ssh-passphrase">Passphrase</FieldLabel>
-            <Input
-              id="ssh-passphrase"
-              type="password"
-              autoComplete="off"
-              value={login.passphrase}
-              onChange={(event) => set({ passphrase: event.target.value })}
-            />
-            <FieldDescription>Only for a key that has one.</FieldDescription>
-          </Field>
-        </>
-      )}
-
       <Field>
-        <FieldLabel htmlFor="ssh-sudo">Sudo password</FieldLabel>
-        <Input
-          id="ssh-sudo"
-          type="password"
-          autoComplete="off"
-          value={login.sudoPassword}
-          onChange={(event) => set({ sudoPassword: event.target.value })}
+        <FieldLabel htmlFor="ssh-key">Private key</FieldLabel>
+        {/* "new-password" keeps password managers from filling or saving
+            it. */}
+        <Textarea
+          id="ssh-key"
+          autoComplete="new-password"
+          spellCheck={false}
+          rows={4}
+          className="max-h-40 font-mono text-xs"
+          placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"
+          disabled={disabled}
+          value={login.privateKey}
+          onChange={(event) => set({ privateKey: event.target.value })}
         />
         <FieldDescription>
-          Leave it empty for root, or when sudo asks for no password. Kaze uses
-          the login once and keeps none of it.
+          Kaze uses it once and keeps none of it.
         </FieldDescription>
+      </Field>
+      <Field>
+        <FieldLabel htmlFor="ssh-passphrase">Passphrase</FieldLabel>
+        <Input
+          id="ssh-passphrase"
+          type="password"
+          autoComplete="new-password"
+          disabled={disabled}
+          value={login.passphrase}
+          onChange={(event) => set({ passphrase: event.target.value })}
+        />
+        <FieldDescription>Only for a key that has one.</FieldDescription>
       </Field>
     </>
   )

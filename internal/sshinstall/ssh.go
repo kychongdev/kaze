@@ -44,17 +44,15 @@ func (t Target) address() string {
 }
 
 // Login is how Kaze logs in. It holds secrets: never log it.
+//
+// Kaze logs in with a key only, and a user that is not root must be able
+// to use sudo without a password. No password ever goes to the server.
 type Login struct {
 	User string
-	// Password logs in with a password. Either it or PrivateKey is set.
-	Password string
 	// PrivateKey is a private key in PEM or OpenSSH form.
 	PrivateKey []byte
 	// Passphrase unlocks PrivateKey when it is encrypted.
 	Passphrase []byte
-	// SudoPassword is given to sudo when User is not root. Empty means
-	// sudo must work without one.
-	SudoPassword string
 }
 
 // HostKey is a server's host key, as the user compares it.
@@ -164,48 +162,26 @@ func authMethods(login Login) ([]ssh.AuthMethod, error) {
 		return nil, newError(KindLogin, "A user name is needed.")
 	}
 
-	if len(login.PrivateKey) > 0 {
-		var (
-			signer ssh.Signer
-			err    error
-		)
+	if len(login.PrivateKey) == 0 {
+		return nil, newError(KindLogin, "A private key is needed.")
+	}
 
-		if len(login.Passphrase) > 0 {
-			signer, err = ssh.ParsePrivateKeyWithPassphrase(login.PrivateKey, login.Passphrase)
-		} else {
-			signer, err = ssh.ParsePrivateKey(login.PrivateKey)
-		}
-
-		if _, isMissing := errors.AsType[*ssh.PassphraseMissingError](err); isMissing {
+	// A passphrase given for a key that has none is not needed, not wrong.
+	signer, err := ssh.ParsePrivateKey(login.PrivateKey)
+	if _, isEncrypted := errors.AsType[*ssh.PassphraseMissingError](err); isEncrypted {
+		if len(login.Passphrase) == 0 {
 			return nil, newError(KindLogin, "The private key is encrypted. Give its passphrase too.")
 		}
 
-		if err != nil {
-			// The parser's words can quote the key; they are not passed on.
-			return nil, newError(KindLogin, "The private key could not be read, or the passphrase is wrong.")
-		}
-
-		return []ssh.AuthMethod{ssh.PublicKeys(signer)}, nil
+		signer, err = ssh.ParsePrivateKeyWithPassphrase(login.PrivateKey, login.Passphrase)
 	}
 
-	if login.Password == "" {
-		return nil, newError(KindLogin, "A password or a private key is needed.")
+	if err != nil {
+		// The parser's words can quote the key; they are not passed on.
+		return nil, newError(KindLogin, "The private key could not be read, or the passphrase is wrong.")
 	}
 
-	password := login.Password
-
-	return []ssh.AuthMethod{
-		ssh.Password(password),
-		// Many servers ask for the password this way instead.
-		ssh.KeyboardInteractive(func(_, _ string, questions []string, _ []bool) ([]string, error) {
-			answers := make([]string, len(questions))
-			for i := range answers {
-				answers[i] = password
-			}
-
-			return answers, nil
-		}),
-	}, nil
+	return []ssh.AuthMethod{ssh.PublicKeys(signer)}, nil
 }
 
 // dial opens the TCP connection with ctx and runs the SSH handshake on it.
@@ -245,13 +221,8 @@ func handshakeError(err error) error {
 	switch {
 	case errors.Is(err, errHostKeyRead), errors.Is(err, errHostKeyMismatch):
 		return err
-	case strings.Contains(err.Error(), "unable to authenticate"),
-		// The server listed keyboard-interactive and refused it without a
-		// question, as OpenSSH without PAM does after a wrong password.
-		// x/crypto reports that as an unexpected SSH_MSG_USERAUTH_FAILURE
-		// (51) instead of as a refused login.
-		strings.Contains(err.Error(), "unexpected message type 51 "):
-		return newError(KindLogin, "The server refused the login. Check the user name, and the password or key.")
+	case strings.Contains(err.Error(), "unable to authenticate"):
+		return newError(KindLogin, "The server refused the login. Check the user name and the key.")
 	default:
 		return newError(KindUnreachable, "The SSH connection could not be set up: "+err.Error()+".")
 	}
@@ -323,44 +294,27 @@ func (c *Conn) runTo(ctx context.Context, command string, stdin io.Reader, out i
 	return stdout.String(), nil
 }
 
-// runAsRoot runs a shell script as root, through sudo when the login is
-// not root. args are the script's $1, $2 and so on; they are quoted, so a
-// value never becomes part of the script. input follows the sudo password
-// on stdin.
+// runAsRoot runs a shell script as root, through `sudo -n` when the login
+// is not root. args are the script's $1, $2 and so on; they are quoted, so
+// a value never becomes part of the script. input is the script's stdin.
 func (c *Conn) runAsRoot(ctx context.Context, script string, input io.Reader, args ...string) (string, error) {
-	command, stdin := c.rootCommand(script, input, args)
-
-	return c.run(ctx, command, stdin)
+	return c.run(ctx, c.rootCommand(script, args), input)
 }
 
-// rootCommand is the command line that runs script as root, and what goes
-// to its stdin.
-func (c *Conn) rootCommand(script string, input io.Reader, args []string) (string, io.Reader) {
+// rootCommand is the command line that runs script as root. sudo is never
+// given a password: one sent on stdin would reach the script instead
+// whenever sudo did not ask for it.
+func (c *Conn) rootCommand(script string, args []string) string {
 	words := []string{"sh", "-c", quote(script), "sh"}
 	for _, arg := range args {
 		words = append(words, quote(arg))
 	}
 
-	stdin := input
-
-	switch {
-	case c.isRoot:
-	case c.login.SudoPassword != "":
-		// sudo reads the password one byte at a time up to the line end,
-		// and leaves the rest of stdin to the command.
-		words = append([]string{"sudo", "-S", "-p", "''", "--"}, words...)
-		password := strings.NewReader(c.login.SudoPassword + "\n")
-
-		if input == nil {
-			stdin = password
-		} else {
-			stdin = io.MultiReader(password, input)
-		}
-	default:
+	if !c.isRoot {
 		words = append([]string{"sudo", "-n", "--"}, words...)
 	}
 
-	return strings.Join(words, " "), stdin
+	return strings.Join(words, " ")
 }
 
 // quote makes s one word for a POSIX shell.

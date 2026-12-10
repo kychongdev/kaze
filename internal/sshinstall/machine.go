@@ -94,7 +94,7 @@ func (c *Conn) Inspect(ctx context.Context, layout Layout) (Machine, error) {
 			}
 
 			return machine, newError(KindMachine,
-				"The user cannot become root with sudo. Log in as root, give the sudo password, or let the user use sudo.")
+				"The user cannot become root with sudo. Log in as root, or let the user use sudo without a password.")
 		}
 	}
 
@@ -138,8 +138,7 @@ func (m Machine) readiness() string {
 
 // PutBinary copies a kaze binary to the server and puts it in place once
 // its SHA-256 is the expected one. It goes to a private temporary file as
-// the login user first, so the copy needs no sudo password on stdin, and
-// is moved into place by root.
+// the login user first and is moved into place by root.
 func (c *Conn) PutBinary(ctx context.Context, layout Layout, binary io.Reader, sha256 string) error {
 	temporary, err := c.putTemporary(ctx, binary, "Copying the agent to the server")
 	if err != nil {
@@ -213,9 +212,7 @@ status=$?
 rm -f "$1"
 exit $status`
 
-	command, stdin := c.rootCommand(run, nil, []string{temporary})
-
-	if _, err := c.runTo(ctx, command, stdin, out); err != nil {
+	if _, err := c.runTo(ctx, c.rootCommand(run, []string{temporary}), nil, out); err != nil {
 		_, _ = c.run(context.WithoutCancel(ctx), "rm -f "+quote(temporary), nil)
 
 		if ctx.Err() != nil {

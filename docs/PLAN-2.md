@@ -90,7 +90,7 @@ This is not the "agentless SSH connections" that PLAN.md leaves out. SSH is used
 
 ### Install
 
-1. In "Add server", choose "Install over SSH". Enter the address, port (22), user, and either a password or a private key (pasted, with its passphrase if it has one). If the user is not root, a sudo password may be needed too.
+1. In "Add server", choose "Install over SSH". Enter the address, port (22), user, and a private key (pasted, with its passphrase if it has one). The user is root, or a user that may use sudo without a password.
 2. Kaze connects and shows the server's host key fingerprint. You compare it and confirm. You can also paste the expected fingerprint before connecting, and Kaze then refuses any other.
 3. Kaze checks the machine and says what it found: OS and CPU type (`uname -sm`), whether it can become root, whether Docker and the Compose plugin are installed, whether `/usr/local/bin/kaze` and a `kaze-agent` service already exist.
 4. Kaze copies the agent binary for that CPU type (from `KAZE_AGENT_DIR`, as agent upgrades do) to `/usr/local/bin/kaze`, checks its SHA-256 on the server, makes an enrollment token for it, and runs `kaze agent enroll` and `kaze agent install`.
@@ -141,6 +141,7 @@ The same connection also fixes an agent that cannot be reached through its tunne
 
 ### Decided (2026-12-10)
 
+- **A private key only, and no sudo password.** Kaze never sends a password to the server: the user is root, or may run `sudo -n`. A password typed into sudo could reach the command behind it, such as the enrollment token's read, when sudo turns out not to ask for one.
 - **No SSH login is kept**, for repairs either. A stored root key in Kaze is a large target; a repair asks for the login again.
 - **`golang.org/x/crypto/ssh` alone.** The binary goes over the session's stdin with `cat`, to a private temporary file, and is moved into place as root only after its SHA-256 matches. No SFTP library.
 - **The enrollment token goes over stdin too**, never on a command line, so it does not show in the server's process list.

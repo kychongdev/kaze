@@ -2704,21 +2704,19 @@ export interface components {
             fingerprint: string;
         };
         /**
-         * @description Where to log in and how. Give a password or a private key. Every
-         *     secret here is used for one run and never stored.
+         * @description Where to log in and with which key. Kaze logs in with a key only.
+         *     The user is root, or may use sudo without a password. The key is
+         *     used for one run and never stored.
          */
         SSHAccess: {
             host: string;
             /** @default 22 */
             port: number;
             user: string;
-            password?: string;
             /** @description A private key in OpenSSH or PEM form. */
-            private_key?: string;
+            private_key: string;
             /** @description Unlocks the private key when it is encrypted. */
             passphrase?: string;
-            /** @description Given to sudo when the user is not root. Left out, sudo must work without one. */
-            sudo_password?: string;
             /** @description The host key fingerprint the user confirmed. Any other host key is refused. */
             fingerprint: string;
         };

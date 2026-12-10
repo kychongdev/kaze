@@ -11,6 +11,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/binary"
+	"encoding/pem"
 	"errors"
 	"io"
 	"net"
@@ -23,9 +24,8 @@ import (
 
 // Options says who may log in and how commands run.
 type Options struct {
-	User     string
-	Password string
-	// AuthorizedKey may log in instead of the password.
+	User string
+	// AuthorizedKey is the one key that may log in. Passwords never can.
 	AuthorizedKey ssh.PublicKey
 	// Env is the whole environment of every command.
 	Env []string
@@ -50,6 +50,35 @@ type Server struct {
 	wait     sync.WaitGroup
 }
 
+// NewKey makes a login key: the private key in OpenSSH form, encrypted
+// when passphrase is not empty, and its public key.
+func NewKey(t *testing.T, passphrase string) (private []byte, public ssh.PublicKey) {
+	t.Helper()
+
+	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("making login key: %v", err)
+	}
+
+	public, err = ssh.NewPublicKey(publicKey)
+	if err != nil {
+		t.Fatalf("reading login key: %v", err)
+	}
+
+	var block *pem.Block
+	if passphrase == "" {
+		block, err = ssh.MarshalPrivateKey(privateKey, "")
+	} else {
+		block, err = ssh.MarshalPrivateKeyWithPassphrase(privateKey, "", []byte(passphrase))
+	}
+
+	if err != nil {
+		t.Fatalf("writing login key: %v", err)
+	}
+
+	return pem.EncodeToMemory(block), public
+}
+
 // Start starts a server on a free local port. It stops when the test ends.
 func Start(t *testing.T, options Options) *Server {
 	t.Helper()
@@ -67,18 +96,6 @@ func Start(t *testing.T, options Options) *Server {
 	server := &Server{options: options, Fingerprint: ssh.FingerprintSHA256(signer.PublicKey())}
 
 	server.config = &ssh.ServerConfig{
-		PasswordCallback: func(meta ssh.ConnMetadata, password []byte) (*ssh.Permissions, error) {
-			if meta.User() == options.User && options.Password != "" && string(password) == options.Password {
-				return &ssh.Permissions{}, nil
-			}
-
-			return nil, errors.New("refused")
-		},
-		// Offered and refused without a question, as OpenSSH does when it
-		// has keyboard-interactive on and no PAM behind it.
-		KeyboardInteractiveCallback: func(ssh.ConnMetadata, ssh.KeyboardInteractiveChallenge) (*ssh.Permissions, error) {
-			return nil, errors.New("refused")
-		},
 		PublicKeyCallback: func(meta ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
 			if meta.User() == options.User && options.AuthorizedKey != nil &&
 				bytes.Equal(key.Marshal(), options.AuthorizedKey.Marshal()) {

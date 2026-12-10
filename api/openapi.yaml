@@ -3969,9 +3969,10 @@ components:
     SSHAccess:
       type: object
       description: |
-        Where to log in and how. Give a password or a private key. Every
-        secret here is used for one run and never stored.
-      required: [host, user, fingerprint]
+        Where to log in and with which key. Kaze logs in with a key only.
+        The user is root, or may use sudo without a password. The key is
+        used for one run and never stored.
+      required: [host, user, private_key, fingerprint]
       properties:
         host:
           type: string
@@ -3987,20 +3988,14 @@ components:
           type: string
           minLength: 1
           maxLength: 64
-        password:
-          type: string
-          maxLength: 1024
         private_key:
           type: string
           description: A private key in OpenSSH or PEM form.
+          minLength: 1
           maxLength: 32768
         passphrase:
           type: string
           description: Unlocks the private key when it is encrypted.
-          maxLength: 1024
-        sudo_password:
-          type: string
-          description: Given to sudo when the user is not root. Left out, sudo must work without one.
           maxLength: 1024
         fingerprint:
           type: string

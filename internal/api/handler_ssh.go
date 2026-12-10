@@ -97,8 +97,7 @@ func (s *Server) InstallAgentOverSSH(
 	body := request.Body
 	access := sshAccess(openapi.SSHAccess{
 		Host: body.Host, Port: body.Port, User: body.User, Fingerprint: body.Fingerprint,
-		Password: body.Password, PrivateKey: body.PrivateKey, Passphrase: body.Passphrase,
-		SudoPassword: body.SudoPassword,
+		PrivateKey: body.PrivateKey, Passphrase: body.Passphrase,
 	})
 
 	// The login itself never goes into the audit log.
@@ -168,14 +167,9 @@ func (s *Server) RepairAgentOverSSH(
 
 func sshAccess(body openapi.SSHAccess) sshinstall.Access {
 	login := sshinstall.Login{
-		User:         body.User,
-		Password:     valueOr(body.Password, ""),
-		SudoPassword: valueOr(body.SudoPassword, ""),
-	}
-
-	if key := valueOr(body.PrivateKey, ""); key != "" {
-		login.PrivateKey = []byte(key)
-		login.Passphrase = []byte(valueOr(body.Passphrase, ""))
+		User:       body.User,
+		PrivateKey: []byte(body.PrivateKey),
+		Passphrase: []byte(valueOr(body.Passphrase, "")),
 	}
 
 	return sshinstall.Access{
@@ -185,17 +179,11 @@ func sshAccess(body openapi.SSHAccess) sshinstall.Access {
 	}
 }
 
-// auditSSHAccess writes where Kaze logged in and as whom, and how, but
-// never the password or the key.
+// auditSSHAccess writes where Kaze logged in and as whom, but never the
+// key or its passphrase.
 func auditSSHAccess(ctx context.Context, access sshinstall.Access) {
-	method := "password"
-	if len(access.Login.PrivateKey) > 0 {
-		method = "key"
-	}
-
 	auditDetail(ctx, "address", access.Target.Host+":"+strconv.Itoa(access.Target.Port))
 	auditDetail(ctx, "user", access.Login.User)
-	auditDetail(ctx, "login", method)
 	auditDetail(ctx, "fingerprint", access.Fingerprint)
 }
 

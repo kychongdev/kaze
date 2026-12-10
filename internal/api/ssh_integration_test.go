@@ -17,35 +17,41 @@ import (
 	"github.com/kychongdev/kaze/internal/sshinstall/sshtest"
 )
 
-const (
-	sshUser     = "deploy"
-	sshPassword = "ssh-login-password"
-	sshSudo     = "ssh-sudo-password"
-)
+const sshUser = "deploy"
 
-// sshServer starts a pretend Linux server behind a test SSH server, and
-// puts a fake agent binary in Kaze's folder of binaries.
-func (h *harness) sshServer(hasDocker bool) (*sshtest.Server, sshtest.Machine) {
+// sshMachine is a pretend Linux server behind a test SSH server, and the
+// private key that may log in to it.
+type sshMachine struct {
+	*sshtest.Server
+	sshtest.Machine
+
+	key []byte
+}
+
+// sshServer starts a pretend Linux server whose user may use sudo without
+// a password, and puts a fake agent binary in Kaze's folder of binaries.
+func (h *harness) sshServer(hasDocker bool) sshMachine {
 	h.t.Helper()
 
+	key, public := sshtest.NewKey(h.t, "")
+
 	machine := sshtest.NewLinux(h.t, sshtest.Linux{
-		User: sshUser, Password: sshPassword, SudoPassword: sshSudo,
+		User: sshUser, AuthorizedKey: public, SudoWithoutPassword: true,
 		UID: "1000", Arch: "x86_64", Hostname: "ssh-web", HasDocker: hasDocker,
 	})
 
 	sshtest.WriteScript(h.t, path.Join(h.agentDir, "kaze-linux-amd64"), sshtest.FakeKaze)
 
-	return sshtest.Start(h.t, machine.Options), machine
+	return sshMachine{Server: sshtest.Start(h.t, machine.Options), Machine: machine, key: key}
 }
 
-func sshBody(server *sshtest.Server, fingerprint string) map[string]any {
+func sshBody(machine sshMachine, fingerprint string) map[string]any {
 	return map[string]any{
-		"host":          server.Host,
-		"port":          server.Port,
-		"user":          sshUser,
-		"password":      sshPassword,
-		"sudo_password": sshSudo,
-		"fingerprint":   fingerprint,
+		"host":        machine.Host,
+		"port":        machine.Port,
+		"user":        sshUser,
+		"private_key": string(machine.key),
+		"fingerprint": fingerprint,
 	}
 }
 
@@ -60,7 +66,7 @@ func TestSSH_Install(t *testing.T) {
 
 	h := newHarness(t)
 	_, admin := h.superadmin()
-	server, machine := h.sshServer(true)
+	server := h.sshServer(true)
 
 	var key openapi.SSHHostKey
 
@@ -78,7 +84,7 @@ func TestSSH_Install(t *testing.T) {
 	var token string
 
 	require.Eventually(t, func() bool {
-		log, err := os.ReadFile(machine.Log)
+		log, err := os.ReadFile(server.Log)
 		if err != nil {
 			return false
 		}
@@ -129,12 +135,10 @@ func TestSSH_Install(t *testing.T) {
 	entry := h.awaitAudit(admin, "server.ssh_install", openapi.Ok)
 	assert.Equal(t, sshUser, entry.Detail["user"])
 	assert.Equal(t, key.Fingerprint, entry.Detail["fingerprint"])
-	assert.Equal(t, "password", entry.Detail["login"])
 	assert.Equal(t, installed.ServerId.String(), entry.Detail["server_id"])
 
 	for _, value := range entry.Detail {
-		assert.NotContains(t, value, sshPassword)
-		assert.NotContains(t, value, sshSudo)
+		assert.NotContains(t, value, "PRIVATE KEY")
 		assert.NotContains(t, value, token)
 	}
 }
@@ -144,7 +148,7 @@ func TestSSH_Refused(t *testing.T) {
 
 	h := newHarness(t)
 	_, adminBrowser := h.superadmin()
-	server, _ := h.sshServer(false)
+	server := h.sshServer(false)
 	groupRoute := "/groups/" + h.group.ID.String()
 
 	// Another fingerprint: nothing is sent, and the answer names the one
@@ -168,9 +172,10 @@ func TestSSH_Refused(t *testing.T) {
 	events = stream.until(eventError)
 	assert.Contains(t, events[len(events)-1].data, "Docker is not installed")
 
-	// A wrong password is not a 401: that would read as the user's own
-	// session ending.
-	body["password"] = "wrong"
+	// A key the server does not know is not a 401: that would read as the
+	// user's own session ending.
+	other := h.sshServer(false)
+	body["private_key"] = string(other.key)
 	stream, failed = adminBrowser.open(http.MethodPost, groupRoute+"/ssh-install", body)
 	require.Nil(t, failed)
 
@@ -180,7 +185,7 @@ func TestSSH_Refused(t *testing.T) {
 	h.awaitAudit(adminBrowser, "server.ssh_install", openapi.Error)
 
 	// A repair checks it reached the machine of the server.
-	body["password"] = sshPassword
+	body["private_key"] = string(server.key)
 	delete(body, "server_name")
 
 	stream, failed = adminBrowser.open(http.MethodPost, "/servers/"+h.server.ID.String()+"/ssh-repair", body)
@@ -205,7 +210,7 @@ func TestSSH_SetupScript(t *testing.T) {
 
 	h := newHarness(t)
 	_, admin := h.superadmin()
-	server, machine := h.sshServer(false)
+	server := h.sshServer(false)
 	installRoute := "/groups/" + h.group.ID.String() + "/ssh-install"
 
 	body := sshBody(server, server.Fingerprint)
@@ -222,7 +227,7 @@ func TestSSH_SetupScript(t *testing.T) {
 	assert.Empty(t, saved.Script)
 
 	// The script prints, but installs no Docker.
-	script := "echo 'upgrading packages'\necho 'one warning' >&2\ntouch '" + path.Join(machine.Root, "ran") + "'\n"
+	script := "echo 'upgrading packages'\necho 'one warning' >&2\ntouch '" + path.Join(server.Root, "ran") + "'\n"
 	admin.put("/settings/setup-script", map[string]any{"script": script}).expect(http.StatusOK).decode(&saved)
 	assert.Equal(t, script, saved.Script)
 
@@ -243,7 +248,7 @@ func TestSSH_SetupScript(t *testing.T) {
 
 	events := stream.until(eventError)
 	assert.Contains(t, events[len(events)-1].data, "After the setup script: Docker is not installed")
-	assert.FileExists(t, path.Join(machine.Root, "ran"))
+	assert.FileExists(t, path.Join(server.Root, "ran"))
 
 	var printed strings.Builder
 

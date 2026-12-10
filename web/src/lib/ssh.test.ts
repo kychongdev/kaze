@@ -13,10 +13,11 @@ import {
   loginProblem,
   portOf,
   stepViews,
+  targetOf,
   targetProblem,
 } from "./ssh"
 
-const login = { ...EMPTY_LOGIN, host: "10.0.0.5", password: "secret" }
+const login = { ...EMPTY_LOGIN, host: "10.0.0.5", privateKey: "KEY" }
 
 describe("stepViews", () => {
   it("shows every step waiting before anything happened", () => {
@@ -74,10 +75,7 @@ describe("the login form", () => {
   it("says what is missing", () => {
     expect(targetProblem(EMPTY_LOGIN)).toBe("Give the server's address.")
     expect(targetProblem(login)).toBeNull()
-    expect(loginProblem({ ...login, password: "" })).toBe(
-      "Give the user's password."
-    )
-    expect(loginProblem({ ...login, method: "key" })).toBe(
+    expect(loginProblem({ ...login, privateKey: " " })).toBe(
       "Paste the private key."
     )
     expect(loginProblem({ ...login, user: " " })).toBe(
@@ -88,16 +86,10 @@ describe("the login form", () => {
 })
 
 describe("accessBody", () => {
-  it("sends only the chosen method's secret", () => {
+  it("sends the address the host key was read from, and the key", () => {
     const body = accessBody(
-      {
-        ...login,
-        host: " web-1 ",
-        port: "2222",
-        user: "deploy",
-        privateKey: "left over",
-        sudoPassword: "sudo",
-      },
+      { ...login, host: "changed-later", user: " deploy " },
+      { host: "web-1", port: 2222 },
       "SHA256:abc"
     )
 
@@ -105,22 +97,19 @@ describe("accessBody", () => {
       host: "web-1",
       port: 2222,
       user: "deploy",
-      password: "secret",
-      sudo_password: "sudo",
+      private_key: "KEY",
       fingerprint: "SHA256:abc",
     })
   })
 
-  it("sends a key and leaves out an empty passphrase", () => {
-    const body = accessBody(
-      { ...login, method: "key", privateKey: "KEY" },
-      "SHA256:abc"
-    )
+  it("sends a passphrase only when there is one", () => {
+    const target = targetOf(login)
 
-    expect(body.private_key).toBe("KEY")
-    expect(body.password).toBeUndefined()
-    expect(body.passphrase).toBeUndefined()
-    expect(body.sudo_password).toBeUndefined()
+    expect(accessBody(login, target, "f").passphrase).toBeUndefined()
+    expect(
+      accessBody({ ...login, passphrase: "p" }, target, "f").passphrase
+    ).toBe("p")
+    expect(target).toEqual({ host: "10.0.0.5", port: 22 })
   })
 })
 

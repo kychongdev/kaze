@@ -4,14 +4,17 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"golang.org/x/crypto/ssh"
 )
 
 // Linux describes the pretend Linux server behind a test SSH server.
 type Linux struct {
-	User         string
-	Password     string
-	SudoPassword string
-	// SudoWithoutPassword lets sudo -n work.
+	User string
+	// AuthorizedKey is the key that may log in.
+	AuthorizedKey ssh.PublicKey
+	// SudoWithoutPassword lets sudo -n work. Without it, sudo says a
+	// password is required.
 	SudoWithoutPassword bool
 	// UID is what id -u says; "0" is root.
 	UID      string
@@ -57,15 +60,11 @@ func NewLinux(t *testing.T, linux Linux) Machine {
 -n) echo "$FAKE_HOST" ;;
 esac`,
 		"id": `echo "$FAKE_UID"`,
+		// Kaze only ever runs sudo -n; anything else fails the run.
 		"sudo": `echo "sudo $*" >> "$FAKE_LOG"
-if [ "$1" = "-S" ]; then
-  shift 3
-  IFS= read -r password
-  [ -n "$FAKE_SUDO_PASSWORD" ] && [ "$password" = "$FAKE_SUDO_PASSWORD" ] || { echo "Sorry, try again." >&2; exit 1; }
-elif [ "$1" = "-n" ]; then
-  shift
-  [ -n "$FAKE_SUDO_NOPASS" ] || { echo "sudo: a password is required" >&2; exit 1; }
-fi
+[ "$1" = "-n" ] || { echo "the test sudo takes -n only" >&2; exit 2; }
+shift
+[ -n "$FAKE_SUDO_NOPASS" ] || { echo "sudo: a password is required" >&2; exit 1; }
 [ "$1" = "--" ] && shift
 exec "$@"`,
 		"systemctl": `echo "systemctl $*" >> "$FAKE_LOG"`,
@@ -88,9 +87,9 @@ exit 0`
 		Root: root,
 		Log:  log,
 		Options: Options{
-			User:     linux.User,
-			Password: linux.Password,
-			Dir:      root,
+			User:          linux.User,
+			AuthorizedKey: linux.AuthorizedKey,
+			Dir:           root,
 			Env: []string{
 				"PATH=" + stubs + ":/usr/bin:/bin",
 				"HOME=" + root,
@@ -99,7 +98,6 @@ exit 0`
 				"FAKE_UID=" + linux.UID,
 				"FAKE_ARCH=" + linux.Arch,
 				"FAKE_HOST=" + linux.Hostname,
-				"FAKE_SUDO_PASSWORD=" + linux.SudoPassword,
 				"FAKE_SUDO_NOPASS=" + flag(linux.SudoWithoutPassword),
 				"FAKE_NO_COMPOSE=" + flag(linux.NoCompose),
 			},
