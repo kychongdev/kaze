@@ -74,7 +74,9 @@ of its `terminal_sessions` record. What the plan did not say:
 
 - **The agent does the timing.** Kaze sends the idle limit when it opens a
   shell; the agent warns the attached window and ends the shell, attached
-  or not. Typing and output both count as activity, as in step A.
+  or not. Typing and output both count as activity, as in step A. So a
+  program that keeps printing, such as `top`, keeps its terminal open,
+  until the 24 hours below are over. The line under the tabs says both.
 - **The owner picks the idle limit** beside the tabs: the minutes a new
   terminal may go without activity, from 1 to 1440 (`idle_minutes`). The
   field starts with Kaze's own limit (`KAZE_TERMINAL_IDLE`, 30 minutes),

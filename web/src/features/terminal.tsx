@@ -359,11 +359,16 @@ function TabRow({
         <EmptyHeader>
           <EmptyTitle>No terminal open</EmptyTitle>
           <EmptyDescription>
-            {hasClosed
-              ? "Every terminal on this page was closed, and its shell ended."
-              : isKept
-                ? "Pick how many minutes it may go without typing or output, then open one. It ends a day after it opens in any case."
-                : "Open one to start a shell."}
+            {hasClosed ? (
+              "Every terminal on this page was closed, and its shell ended."
+            ) : isKept ? (
+              <>
+                Pick how many minutes it may go without typing or output, then
+                open one. <KeptOpen /> After 24 hours it ends in any case.
+              </>
+            ) : (
+              "Open one to start a shell."
+            )}
           </EmptyDescription>
         </EmptyHeader>
         <EmptyContent>
@@ -1097,8 +1102,22 @@ function TerminalSession({
 }
 
 /**
- * When the open shell ends on its own: after its idle limit, and a day
- * after it opened in any case.
+ * What the idle limit does not end: output counts as activity, so a program
+ * that never stops printing holds its terminal open.
+ */
+function KeptOpen() {
+  return (
+    <>
+      A program that keeps printing, such as{" "}
+      <span className="font-mono">top</span>, keeps it open.
+    </>
+  )
+}
+
+/**
+ * When the open shell ends on its own: after its idle limit, which a
+ * program that keeps printing never reaches, and a day after it opened in
+ * any case.
  */
 function Limits({
   idleMinutes,
@@ -1113,14 +1132,12 @@ function Limits({
     return null
   }
 
-  if (idleMinutes === undefined) {
-    return <>It ends by {end} at the latest.</>
-  }
-
   return (
     <>
-      It ends after {minutesText(idleMinutes)} without typing or output, and by{" "}
-      {end} at the latest.
+      {idleMinutes === undefined
+        ? "It ends when nothing is typed or printed for as long as its idle limit."
+        : `It ends after ${minutesText(idleMinutes)} without typing or output.`}{" "}
+      <KeptOpen /> After 24 hours it ends in any case: {end}.
     </>
   )
 }
