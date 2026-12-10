@@ -1778,6 +1778,175 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/servers/{id}/compose/{name}/hooks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                /** @description A Compose project name. */
+                name: components["parameters"]["ProjectName"];
+            };
+            cookie?: never;
+        };
+        /** The deploy hooks of a managed project, by name. Their secrets are never shown again. */
+        get: operations["listComposeHooks"];
+        put?: never;
+        /**
+         * Add a deploy hook. The answer holds its secret URL, once.
+         * @description Calling the URL pulls the images the project's Compose file names and
+         *     deploys the project's current version, as Pull and Deploy do. Kaze keeps
+         *     only a hash of the secret.
+         */
+        post: operations["createComposeHook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/servers/{id}/compose/{name}/hooks/{hookId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                /** @description A Compose project name. */
+                name: components["parameters"]["ProjectName"];
+                hookId: components["parameters"]["HookId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove a hook. Its URL stops working; its runs stay. */
+        delete: operations["deleteComposeHook"];
+        options?: never;
+        head?: never;
+        /** Rename a hook, turn it on or off, or change its channels. What is left out keeps its value. */
+        patch: operations["updateComposeHook"];
+        trace?: never;
+    };
+    "/servers/{id}/compose/{name}/hooks/{hookId}/rotate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                /** @description A Compose project name. */
+                name: components["parameters"]["ProjectName"];
+                hookId: components["parameters"]["HookId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Give a hook a new secret URL. The old one stops working at once. */
+        post: operations["rotateComposeHook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/servers/{id}/compose/{name}/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                /** @description A Compose project name. */
+                name: components["parameters"]["ProjectName"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The newest 50 runs of a managed project, newest first, without their output.
+         * @description A run is one Deploy, Rollback, Pull, Restart or Down from the dashboard,
+         *     or one deploy started by a hook. Runs are kept for 90 days.
+         */
+        get: operations["listComposeRuns"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/servers/{id}/compose/{name}/runs/{runId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                /** @description A Compose project name. */
+                name: components["parameters"]["ProjectName"];
+                runId: components["parameters"]["RunId"];
+            };
+            cookie?: never;
+        };
+        /** One run and what it printed. */
+        get: operations["getComposeRun"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/hooks/{secret}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The secret of a deploy hook. */
+                secret: components["parameters"]["HookSecret"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Called by CI. Pull the images of a project and deploy it.
+         * @description Needs no login: the secret in the URL is the proof. Kaze answers at once;
+         *     the deploy runs in the background, after any action that runs for the
+         *     project. While a deploy waits, further calls add no other one and get
+         *     its run.
+         *
+         *     The hook takes no input: a body the caller sends is not read. It deploys
+         *     the project's current version with the images its Compose file names.
+         *     A secret that is unknown, or whose hook is turned off, is answered 404.
+         */
+        post: operations["callDeployHook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/hooks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * As `callDeployHook`, with the secret in `Authorization: Bearer <secret>`.
+         * @description For callers that can set a header, so the secret stays out of URLs.
+         */
+        post: operations["callDeployHookBearer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/alert-channels": {
         parameters: {
             query?: never;
@@ -1934,6 +2103,93 @@ export interface components {
             compose: string;
             /** @description Empty when the version has no `.env` file. */
             env: string;
+        };
+        ComposeHook: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @description A hook that is off answers 404 to calls. */
+            enabled: boolean;
+            /** @description The alert channels told when a deploy of this hook fails, by name. */
+            channels: components["schemas"]["ComposeHookChannel"][];
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        ComposeHookChannel: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+        };
+        ComposeHookWithURL: {
+            hook: components["schemas"]["ComposeHook"];
+            /** @description The secret URL to POST to. Shown only in this answer. */
+            url: string;
+        };
+        CreateComposeHookRequest: {
+            name: string;
+            /** @default true */
+            enabled: boolean;
+            channel_ids?: string[];
+        };
+        UpdateComposeHookRequest: {
+            name?: string;
+            enabled?: boolean;
+            /** @description Replaces the hook's channels. */
+            channel_ids?: string[];
+        };
+        ComposeRun: {
+            /** Format: uuid */
+            id: string;
+            /**
+             * @description `hook_deploy` is a pull and then a deploy, started by a hook.
+             * @enum {string}
+             */
+            action: "deploy" | "rollback" | "pull" | "restart" | "down" | "hook_deploy";
+            /**
+             * Format: uuid
+             * @description The hook that started it, while the hook exists.
+             */
+            hook_id?: string;
+            /** @description The name of the hook that started it, kept after the hook is removed. */
+            hook_name?: string;
+            /** Format: uuid */
+            user_id?: string;
+            /** @description Who started it from the dashboard. */
+            user_email?: string;
+            /** @description The version it deployed or ran with, while that version is kept. */
+            version?: number;
+            /** Format: date-time */
+            requested_at: string;
+            /**
+             * Format: date-time
+             * @description Missing while the run waits for another action on the project to end.
+             */
+            started_at?: string;
+            /**
+             * Format: date-time
+             * @description Missing while it waits or runs.
+             */
+            ended_at?: string;
+            /** @description The exit code of its last Compose command; 0 is success. */
+            exit_code?: number;
+            /** @description Why the run could not finish, when no command ended. */
+            error?: string;
+            /** @description The output was longer than 1 MiB, and its start was dropped. */
+            truncated: boolean;
+        };
+        ComposeRunOutput: {
+            run: components["schemas"]["ComposeRun"];
+            /** @description What its Compose commands printed, standard output and error together. */
+            output: string;
+        };
+        HookCallAccepted: {
+            /**
+             * Format: uuid
+             * @description The run that deploys for the call.
+             */
+            run_id: string;
         };
         ComposeProject: {
             name: string;
@@ -2875,6 +3131,10 @@ export interface components {
          *     terminals always get the default.
          */
         IdleMinutes: number;
+        HookId: string;
+        RunId: string;
+        /** @description The secret of a deploy hook. */
+        HookSecret: string;
         /** @description The ID of an open terminal. */
         TerminalId: string;
         /** @description A container ID or name. */
@@ -5352,6 +5612,239 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ComposeVersion"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listComposeHooks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                /** @description A Compose project name. */
+                name: components["parameters"]["ProjectName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The hooks. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComposeHook"][];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    createComposeHook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                /** @description A Compose project name. */
+                name: components["parameters"]["ProjectName"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateComposeHookRequest"];
+            };
+        };
+        responses: {
+            /** @description The hook and its URL. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComposeHookWithURL"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    deleteComposeHook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                /** @description A Compose project name. */
+                name: components["parameters"]["ProjectName"];
+                hookId: components["parameters"]["HookId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    updateComposeHook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                /** @description A Compose project name. */
+                name: components["parameters"]["ProjectName"];
+                hookId: components["parameters"]["HookId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateComposeHookRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComposeHook"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    rotateComposeHook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                /** @description A Compose project name. */
+                name: components["parameters"]["ProjectName"];
+                hookId: components["parameters"]["HookId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The hook and its new URL. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComposeHookWithURL"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listComposeRuns: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                /** @description A Compose project name. */
+                name: components["parameters"]["ProjectName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The runs. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComposeRun"][];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getComposeRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                /** @description A Compose project name. */
+                name: components["parameters"]["ProjectName"];
+                runId: components["parameters"]["RunId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The run and its output. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComposeRunOutput"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    callDeployHook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The secret of a deploy hook. */
+                secret: components["parameters"]["HookSecret"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The deploy is on its way. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HookCallAccepted"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    callDeployHookBearer: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description `Bearer` and the hook's secret. */
+                Authorization: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The deploy is on its way. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HookCallAccepted"];
                 };
             };
             default: components["responses"]["Problem"];

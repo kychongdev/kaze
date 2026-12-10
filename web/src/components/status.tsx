@@ -1,4 +1,4 @@
-import type { AlertEvent, AuditEntry, Server } from "@/api/client"
+import type { AlertEvent, AuditEntry, ComposeRun, Server } from "@/api/client"
 import { cn } from "@/lib/utils"
 
 type Tone = "good" | "bad" | "warn" | "idle"
@@ -125,6 +125,29 @@ export function DeployResult({
     <Status tone="good">Deployed</Status>
   ) : (
     <Status tone="bad">{`Failed (exit ${exitCode})`}</Status>
+  )
+}
+
+/** Where a run of a Compose project is: waiting, running, or how it ended. */
+export function RunResult({ run }: { run: ComposeRun }) {
+  if (!run.started_at) {
+    return <Status tone="idle">Waiting</Status>
+  }
+
+  if (!run.ended_at) {
+    return <Status tone="warn">Running</Status>
+  }
+
+  if (run.exit_code === 0) {
+    return <Status tone="good">Succeeded</Status>
+  }
+
+  return (
+    <Status tone="bad">
+      {run.exit_code === undefined
+        ? "Failed"
+        : `Failed (exit ${run.exit_code})`}
+    </Status>
   )
 }
 

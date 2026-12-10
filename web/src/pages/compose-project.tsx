@@ -80,6 +80,7 @@ import {
 } from "@/components/ui/table"
 import { ComposeBreadcrumb } from "@/features/compose-breadcrumb"
 import { ComposeEditor, type ComposeFiles } from "@/features/compose-editor"
+import { DeployHooks, ProjectRuns } from "@/features/compose-hooks"
 import { ComposeOutput, useComposeRun } from "@/features/compose-run"
 import { lineCount } from "@/lib/environment"
 import { dateTime, timeAgo } from "@/lib/format"
@@ -276,6 +277,19 @@ function Project({
             run={run}
             canDeploy={canDeploy && isOnline}
             canViewFiles={canViewFiles}
+          />
+        ) : null}
+
+        {project.managed ? (
+          <ProjectRuns serverId={server.id} name={project.name} />
+        ) : null}
+
+        {project.managed ? (
+          <DeployHooks
+            serverId={server.id}
+            name={project.name}
+            canManage={canDeploy}
+            canSeeChannels={can(me, "alert.view")}
           />
         ) : null}
       </div>

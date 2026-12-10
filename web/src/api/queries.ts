@@ -265,3 +265,49 @@ export type ContainerDetails = {
     Networks?: Record<string, { IPAddress?: string }>
   }
 }
+
+export function composeHooksQuery(serverId: string, name: string) {
+  return queryOptions({
+    queryKey: ["servers", serverId, "compose", name, "hooks"],
+    queryFn: () =>
+      unwrap(
+        api.GET("/servers/{id}/compose/{name}/hooks", {
+          params: { path: { id: serverId, name } },
+        })
+      ),
+  })
+}
+
+/** The newest runs of a project, from the dashboard and from hooks. */
+export function composeRunsQuery(serverId: string, name: string) {
+  return queryOptions({
+    queryKey: ["servers", serverId, "compose", name, "runs"],
+    queryFn: () =>
+      unwrap(
+        api.GET("/servers/{id}/compose/{name}/runs", {
+          params: { path: { id: serverId, name } },
+        })
+      ),
+    // A hook can start a run at any time; one that runs is followed closely.
+    refetchInterval: (query) =>
+      query.state.data?.some((run) => !run.ended_at)
+        ? REFRESH_MS
+        : 2 * REFRESH_MS,
+  })
+}
+
+/** One run with its output. */
+export function composeRunQuery(serverId: string, name: string, runId: string) {
+  return queryOptions({
+    queryKey: ["servers", serverId, "compose", name, "runs", runId],
+    queryFn: () =>
+      unwrap(
+        api.GET("/servers/{id}/compose/{name}/runs/{runId}", {
+          params: { path: { id: serverId, name, runId } },
+        })
+      ),
+    // A run that has ended never changes again.
+    refetchInterval: (query) =>
+      query.state.data && !query.state.data.run.ended_at ? 2000 : false,
+  })
+}
