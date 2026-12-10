@@ -180,9 +180,15 @@ func (s *Server) me(ctx context.Context, user identity.User) (openapi.Me, error)
 		return openapi.Me{}, err
 	}
 
+	script, err := s.settings.SetupScript(ctx)
+	if err != nil {
+		return openapi.Me{}, err
+	}
+
 	return openapi.Me{
-		User:        toAPIUser(user),
-		Access:      toAPIEffective(effective),
-		KazeVersion: s.upgrades.Version(),
+		User:           toAPIUser(user),
+		Access:         toAPIEffective(effective),
+		KazeVersion:    s.upgrades.Version(),
+		HasSetupScript: script != "",
 	}, nil
 }

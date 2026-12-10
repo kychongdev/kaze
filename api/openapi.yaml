@@ -24,6 +24,7 @@ tags:
   - name: groups
   - name: audit
   - name: servers
+  - name: settings
   - name: docker
   - name: containers
   - name: images
@@ -928,6 +929,11 @@ paths:
         SHA-256 on the server, enrolls the agent as a new server of the group
         and starts it.
 
+        With `run_setup_script`, the setup script a superadmin saved runs as
+        root after the check and before the copy, and Docker is looked for
+        after it. Each `output` message carries an `SSHOutput`: a piece of
+        what the script printed.
+
         Each `step` message carries an `SSHStep`. The stream ends with a
         `done` message carrying an `SSHInstalled`, or an `error` message
         carrying a `Problem`. The login is used for this run only and is
@@ -944,6 +950,46 @@ paths:
       responses:
         "200":
           $ref: "#/components/responses/EventStream"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /settings/setup-script:
+    get:
+      tags: [settings]
+      operationId: getSetupScript
+      summary: The script "Install over SSH" can run before it installs the agent.
+      x-kaze-access: superadmin
+      responses:
+        "200":
+          description: The script; empty when none is saved.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SetupScript"
+        default:
+          $ref: "#/components/responses/Problem"
+    put:
+      tags: [settings]
+      operationId: setSetupScript
+      summary: Save the setup script. An empty script removes it.
+      description: |
+        The script runs as root on every server installed with it, so only
+        superadmins change it. The audit log keeps its SHA-256, not its text.
+      x-kaze-access: superadmin
+      x-kaze-audit: settings.setup_script
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetupScript"
+      responses:
+        "200":
+          description: Saved.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SetupScript"
         default:
           $ref: "#/components/responses/Problem"
 
@@ -3574,7 +3620,7 @@ components:
 
     Me:
       type: object
-      required: [user, access, kaze_version]
+      required: [user, access, kaze_version, has_setup_script]
       properties:
         user:
           $ref: "#/components/schemas/User"
@@ -3583,6 +3629,9 @@ components:
         kaze_version:
           type: string
           description: The version of Kaze, which is the version an agent is upgraded to.
+        has_setup_script:
+          type: boolean
+          description: Whether a superadmin saved a setup script, which "Install over SSH" can run.
 
     AgentUpgrade:
       type: object
@@ -3970,6 +4019,10 @@ components:
               minLength: 1
               maxLength: 64
               description: The name the new server gets.
+            run_setup_script:
+              type: boolean
+              default: false
+              description: Run the saved setup script as root before installing.
 
     SSHStep:
       type: object
@@ -3977,13 +4030,30 @@ components:
       properties:
         step:
           type: string
-          enum: [connect, check, copy, enroll, start, wait]
+          enum: [connect, check, setup, copy, enroll, start, wait]
         done:
           type: boolean
           description: False when the step starts, true when it ended well.
         detail:
           type: string
           description: What was found or done, such as the server's platform.
+
+    SSHOutput:
+      type: object
+      required: [text]
+      properties:
+        text:
+          type: string
+          description: A piece of what the setup script printed, stdout and stderr together. It can end mid-line.
+
+    SetupScript:
+      type: object
+      required: [script]
+      properties:
+        script:
+          type: string
+          maxLength: 65536
+          description: A shell script, run with sh as root. Empty when there is none.
 
     SSHInstalled:
       type: object

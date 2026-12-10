@@ -39,6 +39,7 @@ import (
 	"github.com/kychongdev/kaze/internal/identity"
 	"github.com/kychongdev/kaze/internal/metrics"
 	"github.com/kychongdev/kaze/internal/preview"
+	"github.com/kychongdev/kaze/internal/settings"
 	"github.com/kychongdev/kaze/internal/sshinstall"
 	"github.com/kychongdev/kaze/internal/terminal"
 	"github.com/kychongdev/kaze/internal/upgrade"
@@ -127,6 +128,9 @@ type Deps struct {
 	Upgrades *upgrade.Service
 	// SSH installs and repairs agents over SSH.
 	SSH *sshinstall.Service
+	// Settings keeps the settings superadmins change, such as the setup
+	// script.
+	Settings *settings.Service
 	// Previews stores the open previews. Their traffic does not come
 	// through this package: see preview.Service.ServeHTTP.
 	Previews *preview.Service
@@ -175,6 +179,7 @@ type Server struct {
 	alerts   *alerts.Service
 	upgrades *upgrade.Service
 	ssh      *sshinstall.Service
+	settings *settings.Service
 	// terminalIdle closes a terminal that saw no typing and no output for this long.
 	terminalIdle time.Duration
 	// authRateLimit is how many requests per minute one address may make
@@ -235,6 +240,7 @@ func New(ctx context.Context, cfg Config, deps Deps, opts ...Option) (*Server, e
 		alerts:         deps.Alerts,
 		upgrades:       deps.Upgrades,
 		ssh:            deps.SSH,
+		settings:       deps.Settings,
 		metrics:        deps.Metrics,
 		terminalIdle:   cmp.Or(cfg.TerminalIdle, defaultTerminalIdle),
 		authRateLimit:  cmp.Or(cfg.AuthRateLimit, defaultAuthRateLimit),

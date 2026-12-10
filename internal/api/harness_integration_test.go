@@ -41,6 +41,7 @@ import (
 	"github.com/kychongdev/kaze/internal/metrics"
 	"github.com/kychongdev/kaze/internal/preview"
 	"github.com/kychongdev/kaze/internal/secret"
+	"github.com/kychongdev/kaze/internal/settings"
 	"github.com/kychongdev/kaze/internal/sshinstall"
 	"github.com/kychongdev/kaze/internal/terminal"
 	"github.com/kychongdev/kaze/internal/testdb"
@@ -308,6 +309,7 @@ func newHarness(t *testing.T, options ...harnessOption) *harness {
 			Alerts:   watcher,
 			Upgrades: upgrades,
 			SSH:      installer,
+			Settings: settings.New(pool),
 			Logger:   logger,
 		},
 		WithClock(clock.Now),

@@ -23,6 +23,7 @@ function me(access: Partial<Me["access"]>): Me {
     },
     access: { superadmin: false, all_groups: [], groups: [], ...access },
     kaze_version: "1.0.0",
+    has_setup_script: false,
   }
 }
 

@@ -29,3 +29,38 @@ func (q *Queries) ClaimAppState(ctx context.Context, arg ClaimAppStateParams) (i
 	}
 	return result.RowsAffected(), nil
 }
+
+const deleteAppState = `-- name: DeleteAppState :exec
+DELETE FROM app_state WHERE key = $1
+`
+
+func (q *Queries) DeleteAppState(ctx context.Context, key string) error {
+	_, err := q.db.Exec(ctx, deleteAppState, key)
+	return err
+}
+
+const getAppState = `-- name: GetAppState :one
+SELECT value FROM app_state WHERE key = $1
+`
+
+func (q *Queries) GetAppState(ctx context.Context, key string) (string, error) {
+	row := q.db.QueryRow(ctx, getAppState, key)
+	var value string
+	err := row.Scan(&value)
+	return value, err
+}
+
+const setAppState = `-- name: SetAppState :exec
+INSERT INTO app_state (key, value) VALUES ($1, $2)
+ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value
+`
+
+type SetAppStateParams struct {
+	Key   string
+	Value string
+}
+
+func (q *Queries) SetAppState(ctx context.Context, arg SetAppStateParams) error {
+	_, err := q.db.Exec(ctx, setAppState, arg.Key, arg.Value)
+	return err
+}

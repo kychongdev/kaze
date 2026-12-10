@@ -636,6 +636,11 @@ export interface paths {
          *     SHA-256 on the server, enrolls the agent as a new server of the group
          *     and starts it.
          *
+         *     With `run_setup_script`, the setup script a superadmin saved runs as
+         *     root after the check and before the copy, and Docker is looked for
+         *     after it. Each `output` message carries an `SSHOutput`: a piece of
+         *     what the script printed.
+         *
          *     Each `step` message carries an `SSHStep`. The stream ends with a
          *     `done` message carrying an `SSHInstalled`, or an `error` message
          *     carrying a `Problem`. The login is used for this run only and is
@@ -643,6 +648,28 @@ export interface paths {
          *     client leaves.
          */
         post: operations["installAgentOverSSH"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/settings/setup-script": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The script "Install over SSH" can run before it installs the agent. */
+        get: operations["getSetupScript"];
+        /**
+         * Save the setup script. An empty script removes it.
+         * @description The script runs as root on every server installed with it, so only
+         *     superadmins change it. The audit log keeps its SHA-256, not its text.
+         */
+        put: operations["setSetupScript"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2476,6 +2503,8 @@ export interface components {
             access: components["schemas"]["EffectiveAccess"];
             /** @description The version of Kaze, which is the version an agent is upgraded to. */
             kaze_version: string;
+            /** @description Whether a superadmin saved a setup script, which "Install over SSH" can run. */
+            has_setup_script: boolean;
         };
         AgentUpgrade: {
             /** @description The version the agent ran. */
@@ -2696,14 +2725,27 @@ export interface components {
         SSHInstallRequest: components["schemas"]["SSHAccess"] & {
             /** @description The name the new server gets. */
             server_name: string;
+            /**
+             * @description Run the saved setup script as root before installing.
+             * @default false
+             */
+            run_setup_script: boolean;
         };
         SSHStep: {
             /** @enum {string} */
-            step: "connect" | "check" | "copy" | "enroll" | "start" | "wait";
+            step: "connect" | "check" | "setup" | "copy" | "enroll" | "start" | "wait";
             /** @description False when the step starts, true when it ended well. */
             done: boolean;
             /** @description What was found or done, such as the server's platform. */
             detail?: string;
+        };
+        SSHOutput: {
+            /** @description A piece of what the setup script printed, stdout and stderr together. It can end mid-line. */
+            text: string;
+        };
+        SetupScript: {
+            /** @description A shell script, run with sh as root. Empty when there is none. */
+            script: string;
         };
         SSHInstalled: {
             /** Format: uuid */
@@ -4347,6 +4389,52 @@ export interface operations {
         };
         responses: {
             200: components["responses"]["EventStream"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    getSetupScript: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The script; empty when none is saved. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SetupScript"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    setSetupScript: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetupScript"];
+            };
+        };
+        responses: {
+            /** @description Saved. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SetupScript"];
+                };
+            };
             default: components["responses"]["Problem"];
         };
     };

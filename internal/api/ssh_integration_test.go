@@ -7,6 +7,7 @@ import (
 	"os"
 	"path"
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -186,7 +187,7 @@ func TestSSH_Refused(t *testing.T) {
 	require.Nil(t, failed)
 
 	events = stream.until(eventError)
-	assert.Contains(t, events[len(events)-1].data, "Docker is not installed")
+	assert.Contains(t, events[len(events)-1].data, "This is ssh-web, not ")
 
 	// The permission is its own: everything else about servers is not
 	// enough.
@@ -197,4 +198,77 @@ func TestSSH_Refused(t *testing.T) {
 		problem(http.StatusForbidden)
 	member.post(groupRoute+"/ssh-install", body).problem(http.StatusForbidden)
 	member.post("/servers/"+h.server.ID.String()+"/ssh-repair", body).problem(http.StatusForbidden)
+}
+
+func TestSSH_SetupScript(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness(t)
+	_, admin := h.superadmin()
+	server, machine := h.sshServer(false)
+	installRoute := "/groups/" + h.group.ID.String() + "/ssh-install"
+
+	body := sshBody(server, server.Fingerprint)
+	body["server_name"] = "ssh-web"
+	body["run_setup_script"] = true
+
+	// Nothing is saved yet: asking for it is refused before any login.
+	admin.post(installRoute, body).problem(http.StatusConflict)
+	assert.Empty(t, server.Commands())
+
+	var saved openapi.SetupScript
+
+	admin.get("/settings/setup-script").expect(http.StatusOK).decode(&saved)
+	assert.Empty(t, saved.Script)
+
+	// The script prints, but installs no Docker.
+	script := "echo 'upgrading packages'\necho 'one warning' >&2\ntouch '" + path.Join(machine.Root, "ran") + "'\n"
+	admin.put("/settings/setup-script", map[string]any{"script": script}).expect(http.StatusOK).decode(&saved)
+	assert.Equal(t, script, saved.Script)
+
+	var me openapi.Me
+
+	admin.get("/auth/me").expect(http.StatusOK).decode(&me)
+	assert.True(t, me.HasSetupScript)
+
+	entry := h.awaitAudit(admin, "settings.setup_script", openapi.Ok)
+	assert.Len(t, entry.Detail["sha256"], 64)
+
+	for _, value := range entry.Detail {
+		assert.NotContains(t, value, "upgrading packages", "the audit log keeps the hash, not the text")
+	}
+
+	stream, failed := admin.open(http.MethodPost, installRoute, body)
+	require.Nil(t, failed)
+
+	events := stream.until(eventError)
+	assert.Contains(t, events[len(events)-1].data, "After the setup script: Docker is not installed")
+	assert.FileExists(t, path.Join(machine.Root, "ran"))
+
+	var printed strings.Builder
+
+	for _, event := range events {
+		if event.name == eventOutput {
+			var output openapi.SSHOutput
+
+			event.decode(t, &output)
+			printed.WriteString(output.Text)
+		}
+	}
+
+	assert.Contains(t, printed.String(), "upgrading packages\n")
+	assert.Contains(t, printed.String(), "one warning\n")
+
+	install := h.awaitAudit(admin, "server.ssh_install", openapi.Error)
+	assert.Equal(t, entry.Detail["sha256"], install.Detail["setup_script_sha256"])
+
+	// Spaces only remove it.
+	admin.put("/settings/setup-script", map[string]any{"script": "  \n"}).expect(http.StatusOK)
+	admin.get("/auth/me").expect(http.StatusOK).decode(&me)
+	assert.False(t, me.HasSetupScript)
+
+	// Only superadmins see or change it, even with every SSH permission.
+	_, member := h.member(admin, "ops@example.com", "server.view", "server.enroll", "server.install_ssh")
+	member.get("/settings/setup-script").problem(http.StatusForbidden)
+	member.put("/settings/setup-script", map[string]any{"script": "true"}).problem(http.StatusForbidden)
 }

@@ -3,7 +3,11 @@ package api
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/kychongdev/kaze/internal/api/openapi"
 	"github.com/kychongdev/kaze/internal/sshinstall"
@@ -16,6 +20,50 @@ const (
 	eventStep   = "step"
 	eventServer = "server"
 )
+
+// GetSetupScript answers the saved setup script, or an empty one.
+func (s *Server) GetSetupScript(
+	ctx context.Context,
+	_ openapi.GetSetupScriptRequestObject,
+) (openapi.GetSetupScriptResponseObject, error) {
+	script, err := s.settings.SetupScript(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	return openapi.GetSetupScript200JSONResponse{Script: script}, nil
+}
+
+// SetSetupScript saves the setup script, or removes it when it is empty.
+func (s *Server) SetSetupScript(
+	ctx context.Context,
+	request openapi.SetSetupScriptRequestObject,
+) (openapi.SetSetupScriptResponseObject, error) {
+	script := request.Body.Script
+
+	// A script of only spaces is no script.
+	if strings.TrimSpace(script) == "" {
+		script = ""
+	}
+
+	if script == "" {
+		auditDetail(ctx, "removed", true)
+	} else {
+		auditDetail(ctx, "sha256", scriptHash(script))
+	}
+
+	if err := s.settings.SetSetupScript(ctx, script); err != nil {
+		return nil, err
+	}
+
+	return openapi.SetSetupScript200JSONResponse{Script: script}, nil
+}
+
+func scriptHash(script string) string {
+	sum := sha256.Sum256([]byte(script))
+
+	return hex.EncodeToString(sum[:])
+}
 
 // ReadSSHHostKey connects to a server without logging in and answers its
 // host key, for the user to compare before installing.
@@ -58,12 +106,31 @@ func (s *Server) InstallAgentOverSSH(
 	auditDetail(ctx, "server_name", body.ServerName)
 	auditSSHAccess(ctx, access)
 
+	script := ""
+
+	if valueOr(body.RunSetupScript, false) {
+		saved, err := s.settings.SetupScript(ctx)
+		if err != nil {
+			return nil, err
+		}
+
+		if saved == "" {
+			return nil, newProblem(http.StatusConflict,
+				"No setup script is saved. A superadmin saves one on the Setup script page.")
+		}
+
+		script = saved
+		// Which script ran, without its text, which may hold anything.
+		auditDetail(ctx, "setup_script_sha256", scriptHash(script))
+	}
+
 	return s.streamToEnd(ctx, func(send sendFunc) error {
 		server, err := s.ssh.Install(context.WithoutCancel(ctx), sshinstall.InstallParams{
-			Access:     access,
-			GroupID:    request.Id,
-			ServerName: body.ServerName,
-			CreatedBy:  &user.ID,
+			Access:      access,
+			GroupID:     request.Id,
+			ServerName:  body.ServerName,
+			CreatedBy:   &user.ID,
+			SetupScript: script,
 		}, sendSSHStep(send))
 		if err != nil {
 			return err
@@ -136,6 +203,12 @@ func auditSSHAccess(ctx context.Context, access sshinstall.Access) {
 // left misses them; the run goes on.
 func sendSSHStep(send sendFunc) sshinstall.Report {
 	return func(progress sshinstall.Progress) {
+		if progress.Output != "" {
+			_ = send(eventOutput, openapi.SSHOutput{Text: progress.Output})
+
+			return
+		}
+
 		step := openapi.SSHStep{Step: openapi.SSHStepStep(progress.Step), Done: progress.IsDone}
 		if progress.Detail != "" {
 			step.Detail = &progress.Detail
