@@ -24,6 +24,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/kychongdev/kaze/internal/containerwatch"
 	"github.com/kychongdev/kaze/internal/fleet"
 	"github.com/kychongdev/kaze/internal/hub"
 	"github.com/kychongdev/kaze/internal/secret"
@@ -171,12 +172,14 @@ type fixture struct {
 	queries *store.Queries
 	service *Service
 	servers *fakeServers
-	mailer  *fakeMailer
-	hook    *hook
-	group   uuid.UUID
-	server  fleet.Server
-	user    uuid.UUID
-	start   time.Time
+	// containers is what the container rules see.
+	containers *fakeContainers
+	mailer     *fakeMailer
+	hook       *hook
+	group      uuid.UUID
+	server     fleet.Server
+	user       uuid.UUID
+	start      time.Time
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -197,14 +200,15 @@ func newFixture(t *testing.T) *fixture {
 	require.NoError(t, err)
 
 	f := &fixture{
-		pool:    pool,
-		queries: queries,
-		servers: &fakeServers{status: map[uuid.UUID]hub.Status{}, samples: map[uuid.UUID]tunnel.MetricsSample{}},
-		mailer:  &fakeMailer{},
-		hook:    newHook(t),
-		group:   group.ID,
-		user:    user.ID,
-		start:   time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC),
+		pool:       pool,
+		queries:    queries,
+		servers:    &fakeServers{status: map[uuid.UUID]hub.Status{}, samples: map[uuid.UUID]tunnel.MetricsSample{}},
+		containers: &fakeContainers{byServer: map[uuid.UUID][]containerwatch.Container{}},
+		mailer:     &fakeMailer{},
+		hook:       newHook(t),
+		group:      group.ID,
+		user:       user.ID,
+		start:      time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC),
 	}
 
 	f.server = f.addServer(t, group.ID, "web-1")
@@ -216,6 +220,7 @@ func newFixture(t *testing.T) *fixture {
 		slog.New(slog.DiscardHandler),
 		WithTelegramBase(f.hook.server.URL),
 		WithRetryDelays(time.Millisecond, time.Millisecond),
+		WithContainers(f.containers),
 	)
 
 	return f

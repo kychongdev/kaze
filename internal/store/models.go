@@ -48,6 +48,16 @@ type AlertEvent struct {
 	RecoveryNotifiedAt *time.Time
 	CheckID            *uuid.UUID
 	CheckName          *string
+	ContainerName      *string
+}
+
+type AlertExclusion struct {
+	ID            uuid.UUID
+	ServerID      uuid.UUID
+	ContainerName *string
+	Project       *string
+	CreatedBy     *uuid.UUID
+	CreatedAt     time.Time
 }
 
 type AlertRule struct {
@@ -64,6 +74,9 @@ type AlertRule struct {
 	UpdatedAt       time.Time
 	CheckID         *uuid.UUID
 	ThresholdDays   *int32
+	ContainerName   *string
+	Project         *string
+	ThresholdCount  *int32
 }
 
 type AlertRuleChannel struct {

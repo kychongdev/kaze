@@ -2228,6 +2228,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/servers/{id}/alert-exclusions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /** The containers and Compose projects of a server that container rules leave alone. Every other container is watched. */
+        get: operations["listAlertExclusions"];
+        /** Switch a container, or a Compose project, on or off for container rules. Switching off ends its open alerts without a notification. */
+        put: operations["setAlertWatch"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/alert-events": {
         parameters: {
             query?: never;
@@ -3260,6 +3280,8 @@ export interface components {
             };
             /** @description The Compose project the container belongs to; empty if none. */
             project: string;
+            /** @description Set when the container started again by itself at least 3 times in the last 10 minutes. */
+            is_restart_loop?: boolean;
         };
         ContainerSpec: {
             name?: string;
@@ -3610,10 +3632,15 @@ export interface components {
         };
         /**
          * @description disk looks at the fullest mounted disk. check_down and cert_expiring
-         *     watch uptime checks instead of servers.
+         *     watch uptime checks instead of servers. The container kinds watch the
+         *     containers of the servers: container_down fires for a container that
+         *     ended by itself with an error and has not run again for the duration,
+         *     container_restarting for one that restarted by itself
+         *     threshold_count times within the duration, and container_unhealthy
+         *     for one whose health check failed for the duration.
          * @enum {string}
          */
-        AlertRuleKind: "offline" | "cpu" | "memory" | "disk" | "check_down" | "cert_expiring";
+        AlertRuleKind: "offline" | "cpu" | "memory" | "disk" | "check_down" | "cert_expiring" | "container_down" | "container_restarting" | "container_unhealthy";
         AlertRule: {
             /** Format: uuid */
             id: string;
@@ -3626,6 +3653,12 @@ export interface components {
             threshold_pct?: number;
             /** @description For cert_expiring rules, how many days ahead the rule looks. */
             threshold_days?: number;
+            /** @description For container_restarting rules, how many restarts within the duration fire the rule. */
+            threshold_count?: number;
+            /** @description The one container of server_id a container rule covers. */
+            container_name?: string;
+            /** @description The Compose project of server_id whose containers a container rule covers. */
+            project?: string;
             /** @description How long the condition must last before the rule fires. */
             duration_seconds: number;
             /**
@@ -3658,6 +3691,11 @@ export interface components {
             /** Format: double */
             threshold_pct?: number;
             threshold_days?: number;
+            threshold_count?: number;
+            /** @description Needs server_id, and `container.view` for its group. */
+            container_name?: string;
+            /** @description Needs server_id, and `compose.view` for its group. */
+            project?: string;
             duration_seconds: number;
             /** Format: uuid */
             server_id?: string;
@@ -3692,6 +3730,8 @@ export interface components {
             check_id?: string;
             /** @description Set for an alert about an uptime check. */
             check_name?: string;
+            /** @description Set for an alert about a container of server_id. */
+            container_name?: string;
             /** @description What was seen when it fired, such as "CPU at 97%, above 90% for 5 minutes". */
             message: string;
             /** Format: date-time */
@@ -3708,6 +3748,20 @@ export interface components {
             resolution?: "recovered" | "rule_changed";
             /** @description The last channel that could not be reached for this alert, and why. */
             delivery_error?: string;
+        };
+        /** @description A container, or the containers of a Compose project, that container rules leave alone. Exactly one of container_name and project is set. */
+        AlertExclusion: {
+            container_name?: string;
+            project?: string;
+            /** Format: date-time */
+            created_at: string;
+        };
+        /** @description Name exactly one of container_name and project. */
+        AlertWatchRequest: {
+            container_name?: string;
+            project?: string;
+            /** @description false leaves it alone for container rules; true watches it again. */
+            is_watched: boolean;
         };
         /**
          * @description http calls an address; tcp opens a connection to a host and port.
@@ -7312,6 +7366,56 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listAlertExclusions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What is left alone. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertExclusion"][];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    setAlertWatch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AlertWatchRequest"];
+            };
+        };
+        responses: {
+            /** @description What is left alone now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertExclusion"][];
+                };
             };
             default: components["responses"]["Problem"];
         };

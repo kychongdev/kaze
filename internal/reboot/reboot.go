@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -52,11 +53,35 @@ type Agents interface {
 type Service struct {
 	agents Agents
 	logger *slog.Logger
+	now    func() time.Time
+
+	mu sync.Mutex
+	// rebootedAt is when each server was last rebooted from Kaze, so
+	// alerts can leave alone what the reboot itself does.
+	rebootedAt map[uuid.UUID]time.Time
 }
 
 // New returns a Service that reaches servers through agents.
 func New(agents Agents, logger *slog.Logger) *Service {
-	return &Service{agents: agents, logger: logger}
+	return &Service{agents: agents, logger: logger, now: time.Now, rebootedAt: map[uuid.UUID]time.Time{}}
+}
+
+// RebootedWithin reports whether Kaze rebooted the server within the last
+// span. Only reboots since Kaze started are known.
+func (s *Service) RebootedWithin(serverID uuid.UUID, span time.Duration) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	at, isKnown := s.rebootedAt[serverID]
+
+	return isKnown && s.now().Sub(at) < span
+}
+
+func (s *Service) markRebooted(serverID uuid.UUID) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.rebootedAt[serverID] = s.now()
 }
 
 // CanReboot reports whether the server's agent is connected and can
@@ -103,6 +128,7 @@ func (s *Service) Reboot(ctx context.Context, serverID uuid.UUID) error {
 		// server went down first, which is what a reboot does.
 		s.logger.InfoContext(ctx, "server rebooting; its agent left before answering",
 			slog.String("server_id", serverID.String()), slog.Any("error", err))
+		s.markRebooted(serverID)
 
 		return nil
 	case result.Error != "":
@@ -110,6 +136,7 @@ func (s *Service) Reboot(ctx context.Context, serverID uuid.UUID) error {
 	}
 
 	s.logger.InfoContext(ctx, "server rebooting", slog.String("server_id", serverID.String()))
+	s.markRebooted(serverID)
 
 	return nil
 }

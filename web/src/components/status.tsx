@@ -97,9 +97,27 @@ export function AgentProgress({
   }
 }
 
-/** Docker's state word for a container, such as running or exited. */
-export function ContainerState({ state }: { state: string }) {
+/**
+ * Docker's state word for a container, such as running or exited. A
+ * container that started again by itself 3 times in 10 minutes says so
+ * instead: between its restarts it looks as if it runs.
+ */
+export function ContainerState({
+  state,
+  isRestartLoop = false,
+}: {
+  state: string
+  isRestartLoop?: boolean
+}) {
   const label = state ? state[0].toUpperCase() + state.slice(1) : "Unknown"
+
+  if (isRestartLoop) {
+    return (
+      <span title="Started again by itself 3 times or more in 10 minutes">
+        <Status tone="bad">Restart loop</Status>
+      </span>
+    )
+  }
 
   switch (state) {
     case "running":

@@ -35,6 +35,7 @@ import (
 	"github.com/kychongdev/kaze/internal/backup"
 	"github.com/kychongdev/kaze/internal/cleanup"
 	"github.com/kychongdev/kaze/internal/compose"
+	"github.com/kychongdev/kaze/internal/containerwatch"
 	"github.com/kychongdev/kaze/internal/docker"
 	"github.com/kychongdev/kaze/internal/fleet"
 	"github.com/kychongdev/kaze/internal/hub"
@@ -128,6 +129,9 @@ type Deps struct {
 	Compose *compose.Service
 	// Alerts keeps the alert rules, channels and the alerts that fired.
 	Alerts *alerts.Service
+	// Containers follows the containers of the connected servers, for
+	// the restart-loop mark. It may be nil.
+	Containers *containerwatch.Watcher
 	// Cleanup keeps the cleanup plans and runs them.
 	Cleanup *cleanup.Service
 	// Uptime keeps the uptime checks and what they found.
@@ -189,6 +193,7 @@ type Server struct {
 	metrics  *metrics.Service
 	compose  *compose.Service
 	alerts   *alerts.Service
+	watcher  *containerwatch.Watcher
 	cleanup  *cleanup.Service
 	uptime   *uptime.Service
 	backups  *backup.Service
@@ -254,6 +259,7 @@ func New(ctx context.Context, cfg Config, deps Deps, opts ...Option) (*Server, e
 		previews:       deps.Previews,
 		compose:        deps.Compose,
 		alerts:         deps.Alerts,
+		watcher:        deps.Containers,
 		cleanup:        deps.Cleanup,
 		uptime:         deps.Uptime,
 		backups:        deps.Backups,

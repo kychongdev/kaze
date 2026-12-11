@@ -201,3 +201,71 @@ func TestAlerts_RulesFollowGroups(t *testing.T) {
 	ann.get("/alert-events?open=true").expect(http.StatusOK).decode(&events)
 	assert.Empty(t, events)
 }
+
+func TestAlerts_ContainerRulesAndWatch(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness(t)
+	_, admin := h.superadmin()
+
+	_, ann := h.member(admin, "ann@example.com", "alert.view", "alert.manage", "container.view")
+	_, bob := h.member(admin, "bob@example.com", "alert.view", "alert.manage")
+
+	rule := func(scope map[string]any) map[string]any {
+		body := map[string]any{
+			"name": "Crashed", "kind": "container_down", "duration_seconds": 60,
+			"is_enabled": true, "channel_ids": []any{}, "server_id": h.server.ID,
+		}
+		maps.Copy(body, scope)
+
+		return body
+	}
+
+	var created openapi.AlertRule
+
+	ann.post("/alert-rules", rule(map[string]any{"container_name": "web"})).expect(http.StatusCreated).decode(&created)
+	require.NotNil(t, created.ContainerName)
+	assert.Equal(t, "web", *created.ContainerName)
+
+	// Naming a container needs the right to see it; a project, the right
+	// to see Compose projects.
+	assert.Contains(t, bob.post("/alert-rules", rule(map[string]any{"container_name": "web"})).problem(http.StatusForbidden),
+		"containers")
+	assert.Contains(t, ann.post("/alert-rules", rule(map[string]any{"project": "shop"})).problem(http.StatusForbidden),
+		"Compose")
+	bob.post("/alert-rules", rule(nil)).expect(http.StatusCreated)
+
+	ann.post("/alert-rules", map[string]any{
+		"name": "Loop", "kind": "container_restarting", "threshold_count": 3, "duration_seconds": 600,
+		"is_enabled": true, "channel_ids": []any{}, "group_id": h.group.ID,
+	}).expect(http.StatusCreated)
+	ann.post("/alert-rules", rule(map[string]any{"container_name": "web", "server_id": nil, "group_id": h.group.ID})).
+		problem(http.StatusBadRequest)
+
+	// Every container is watched until someone switches it off.
+	base := "/servers/" + h.server.ID.String() + "/alert-exclusions"
+
+	var exclusions []openapi.AlertExclusion
+
+	ann.get(base).expect(http.StatusOK).decode(&exclusions)
+	assert.Empty(t, exclusions)
+
+	ann.put(base, map[string]any{"project": "shop", "is_watched": false}).expect(http.StatusOK).decode(&exclusions)
+	require.Len(t, exclusions, 1)
+	assert.Equal(t, "shop", *exclusions[0].Project)
+
+	ann.put(base, map[string]any{"container_name": "web", "project": "shop", "is_watched": false}).
+		problem(http.StatusBadRequest)
+
+	_, carl := h.member(admin, "carl@example.com", "alert.view")
+	carl.get(base).expect(http.StatusOK)
+	carl.put(base, map[string]any{"project": "shop", "is_watched": true}).problem(http.StatusForbidden)
+
+	ann.put(base, map[string]any{"project": "shop", "is_watched": true}).expect(http.StatusOK).decode(&exclusions)
+	assert.Empty(t, exclusions)
+
+	var entries []openapi.AuditEntry
+
+	admin.get("/audit?action=alert_watch.set").expect(http.StatusOK).decode(&entries)
+	assert.Len(t, entries, 4, "the refused one is in the log too")
+}

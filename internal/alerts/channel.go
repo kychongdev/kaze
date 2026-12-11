@@ -196,18 +196,21 @@ func (s *Service) deliver(ctx context.Context, kind string, config channelConfig
 // webhookPayload is what a generic webhook gets. Its fields are part of
 // Kaze's interface: add to them, never rename.
 type webhookPayload struct {
-	Event      string        `json:"event"`
-	Rule       *webhookRule  `json:"rule,omitempty"`
-	Server     *webhookThing `json:"server,omitempty"`
-	Check      *webhookThing `json:"check,omitempty"`
-	Deploy     *webhookHook  `json:"deploy,omitempty"`
-	Cleanup    *webhookPlan  `json:"cleanup,omitempty"`
-	Backup     *webhookPlan  `json:"backup,omitempty"`
-	Message    string        `json:"message"`
-	Text       string        `json:"text"`
-	StartedAt  string        `json:"started_at,omitempty"`
-	ResolvedAt string        `json:"resolved_at,omitempty"`
-	URL        string        `json:"url,omitempty"`
+	Event  string        `json:"event"`
+	Rule   *webhookRule  `json:"rule,omitempty"`
+	Server *webhookThing `json:"server,omitempty"`
+	Check  *webhookThing `json:"check,omitempty"`
+	// Container names the container of an alert about one. Containers are
+	// named, not identified: a redeploy gives a container a new ID.
+	Container  *webhookContainer `json:"container,omitempty"`
+	Deploy     *webhookHook      `json:"deploy,omitempty"`
+	Cleanup    *webhookPlan      `json:"cleanup,omitempty"`
+	Backup     *webhookPlan      `json:"backup,omitempty"`
+	Message    string            `json:"message"`
+	Text       string            `json:"text"`
+	StartedAt  string            `json:"started_at,omitempty"`
+	ResolvedAt string            `json:"resolved_at,omitempty"`
+	URL        string            `json:"url,omitempty"`
 }
 
 type webhookRule struct {
@@ -218,6 +221,10 @@ type webhookRule struct {
 
 type webhookThing struct {
 	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+type webhookContainer struct {
 	Name string `json:"name"`
 }
 
@@ -275,6 +282,10 @@ func webhookBody(note Notification) webhookPayload {
 			payload.Check = &webhookThing{ID: note.CheckID.String(), Name: note.CheckName}
 		} else {
 			payload.Server = &webhookThing{ID: note.ServerID.String(), Name: note.ServerName}
+		}
+
+		if note.ContainerName != "" {
+			payload.Container = &webhookContainer{Name: note.ContainerName}
 		}
 	}
 

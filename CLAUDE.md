@@ -18,7 +18,8 @@ Before any Go coding, review, debugging, troubleshooting, or setup task, load th
   their reverse proxy), `internal/alerts` (alert rules, channels and the checks),
   `internal/mail` (sending email over SMTP), `internal/upgrade` (agent binaries and upgrades),
   `internal/reboot` (rebooting servers through their agents), `internal/cleanup` (cleanup plans and their runs),
-  `internal/uptime` (uptime checks and what they found), `internal/backup` (backup plans,
+  `internal/uptime` (uptime checks and what they found), `internal/containerwatch` (following the
+  containers of connected servers through Docker's events, for alerts), `internal/backup` (backup plans,
   destinations, runs and restores), `internal/bucket` (S3 storage and the backup file format),
   `internal/schedule` (daily and weekly times, for cleanup and backups)
   — features, flat, one package each.

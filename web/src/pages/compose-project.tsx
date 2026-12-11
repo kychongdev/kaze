@@ -82,6 +82,7 @@ import { ComposeBreadcrumb } from "@/features/compose-breadcrumb"
 import { ComposeEditor, type ComposeFiles } from "@/features/compose-editor"
 import { DeployHooks, ProjectRuns } from "@/features/compose-hooks"
 import { ComposeOutput, useComposeRun } from "@/features/compose-run"
+import { ContainerWatch } from "@/features/container-watch"
 import { lineCount } from "@/lib/environment"
 import { dateTime, timeAgo } from "@/lib/format"
 import { usePageTitle } from "@/lib/use-page-title"
@@ -253,6 +254,15 @@ function Project({
         ) : null}
 
         <Containers serverId={server.id} project={project} />
+
+        <ContainerWatch
+          me={me}
+          target={{
+            serverId: server.id,
+            groupId: server.group_id,
+            project: project.name,
+          }}
+        />
 
         {/* Shown while the server is away too: what was typed stays, and
             only deploying has to wait. */}
@@ -560,7 +570,10 @@ function Containers({
                   </Link>
                 </TableCell>
                 <TableCell>
-                  <ContainerState state={container.state} />
+                  <ContainerState
+                    state={container.state}
+                    isRestartLoop={container.is_restart_loop}
+                  />
                 </TableCell>
                 <TableCell className="hidden max-w-64 truncate font-mono text-xs text-muted-foreground @3xl/page:table-cell">
                   {container.image}

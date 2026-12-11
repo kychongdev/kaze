@@ -33,7 +33,25 @@ func (s *Server) ListContainers(
 		response = append(response, toAPIContainer(container))
 	}
 
+	s.markRestartLoops(serverFrom(ctx).ID, response)
+
 	return response, nil
+}
+
+// markRestartLoops marks the containers that keep restarting by
+// themselves.
+func (s *Server) markRestartLoops(serverID uuid.UUID, containers []openapi.Container) {
+	if s.watcher == nil {
+		return
+	}
+
+	loops := s.watcher.RestartLoops(serverID)
+
+	for index := range containers {
+		if loops[containers[index].Name] {
+			containers[index].IsRestartLoop = new(true)
+		}
+	}
 }
 
 // CreateContainer creates a container and, unless asked not to, starts it.

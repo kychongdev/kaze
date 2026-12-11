@@ -53,6 +53,8 @@ func (s *Server) GetComposeProject(
 		containers = append(containers, toAPIContainer(container))
 	}
 
+	s.markRestartLoops(serverFrom(ctx).ID, containers)
+
 	return openapi.GetComposeProject200JSONResponse{
 		Name:            summary.Name,
 		Managed:         summary.Managed,

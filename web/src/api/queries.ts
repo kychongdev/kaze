@@ -76,6 +76,19 @@ export const alertRulesQuery = queryOptions({
   queryFn: () => unwrap(api.GET("/alert-rules")),
 })
 
+/** The containers and Compose projects of a server that container rules leave alone. */
+export function alertExclusionsQuery(serverId: string) {
+  return queryOptions({
+    queryKey: ["alerts", "exclusions", serverId],
+    queryFn: () =>
+      unwrap(
+        api.GET("/servers/{id}/alert-exclusions", {
+          params: { path: { id: serverId } },
+        })
+      ),
+  })
+}
+
 /** Every check the user may see, with how it did lately. */
 export const uptimeChecksQuery = queryOptions({
   queryKey: ["uptime", "checks"],

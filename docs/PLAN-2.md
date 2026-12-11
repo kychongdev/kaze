@@ -1,6 +1,6 @@
 # Kaze: plan for the next features
 
-Status: proposed, 2026-12-08. Phases 10 to 14 are built (2026-12-10); the others are not. Phases 15 to 18 were added on 2026-12-10; phase 15 was agreed on 2026-12-11. Each "Open questions" item has a recommendation; it becomes a decision when the phase starts.
+Status: proposed, 2026-12-08. Phases 10 to 14 are built (2026-12-10); the others are not. Phases 15 to 18 were added on 2026-12-10; phase 15 was agreed on 2026-12-11, and its first part is built. Each "Open questions" item has a recommendation; it becomes a decision when the phase starts.
 
 This plan follows [PLAN.md](PLAN.md), whose phases 1 to 8 are built. Phase 9 (Swarm) stays in PLAN.md and is not scheduled; the phases below can come before or after it. The rules of PLAN.md hold here too: every operation declares its access and audit, schema changes go in a new migration and need a human review, secrets are never logged, and tests never touch the developer's own Docker.
 
@@ -330,7 +330,9 @@ Done when: a Compose project with a PostgreSQL volume is backed up every night t
 
 ## Phase 15: container alerts
 
-Status: agreed, 2026-12-11. Built in two parts: crashes, restarts and health first, then CPU and memory. See "Decided" below, which wins where it differs from the text above it.
+Status: part 1 built, 2026-12-11: rules for a container that crashed, keeps restarting or is unhealthy, a "Restart loop" mark in the container lists, and a "Watch for container alerts" box on a container's Details tab and on a Compose project's page. Part 2, CPU and memory, is not built. See "Decided" below, which wins where it differs from the text above it.
+
+How part 1 is built: `internal/containerwatch` follows Docker's events of every connected server and keeps what it learns in memory. A rule names one container or one project by a text field, not a picker. The watch box is a checkbox, like the other on/off settings in the dashboard.
 
 Today alerts watch the server (offline, CPU, memory, disk) and uptime checks. Nothing says "this container stopped by itself" or "this container uses too much". This phase adds both, and keeps quiet about what Kaze itself did.
 

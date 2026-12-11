@@ -460,7 +460,10 @@ function ContainerRow({
         </Link>
       </TableCell>
       <TableCell>
-        <ContainerState state={container.state} />
+        <ContainerState
+          state={container.state}
+          isRestartLoop={container.is_restart_loop}
+        />
       </TableCell>
       <TableCell className="hidden max-w-64 truncate font-mono text-xs text-muted-foreground @3xl/page:table-cell">
         {container.image}

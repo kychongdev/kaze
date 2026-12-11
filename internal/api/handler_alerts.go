@@ -27,6 +27,8 @@ const (
 	detailChannelsNeedAll    = "A channel can be told about any server, so only someone who may manage alerts for every group can add, change or delete channels."
 	detailRuleForAllNeedsAll = "Only someone who may manage alerts for every group can make a rule for every server."
 	detailRuleNotYours       = "You may not manage alerts for that server or group."
+	detailNoContainerView    = "You may not see the containers of that server."
+	detailNoComposeView      = "You may not see the Compose projects of that server."
 )
 
 // alertScopes returns where the user may see alerts and where they may
@@ -435,15 +437,41 @@ func (s *Server) requireRuleReach(ctx context.Context, params alerts.RuleParams)
 		return err
 	}
 
-	if reach.within(manage) {
+	if !reach.within(manage) {
+		if reach.isAll {
+			return newProblem(http.StatusForbidden, detailRuleForAllNeedsAll)
+		}
+
+		return newProblem(http.StatusForbidden, detailRuleNotYours)
+	}
+
+	// A rule about one container or project names it, so it needs the
+	// right to see it too.
+	switch {
+	case params.ContainerName != nil:
+		return s.requireReachPermission(ctx, reach, access.ContainerView, detailNoContainerView)
+	case params.Project != nil:
+		return s.requireReachPermission(ctx, reach, access.ComposeView, detailNoComposeView)
+	default:
 		return nil
 	}
+}
 
-	if reach.isAll {
-		return newProblem(http.StatusForbidden, detailRuleForAllNeedsAll)
+// requireReachPermission checks that the user holds a permission
+// everywhere a rule reaches.
+func (s *Server) requireReachPermission(ctx context.Context, reach ruleReach, permission access.Permission, detail string) error {
+	user, _ := currentUser(ctx)
+
+	scope, err := s.access.ScopeOf(ctx, subjectOf(user), permission)
+	if err != nil {
+		return err
 	}
 
-	return newProblem(http.StatusForbidden, detailRuleNotYours)
+	if !reach.within(scope) {
+		return newProblem(http.StatusForbidden, detail)
+	}
+
+	return nil
 }
 
 // ListAlertEvents returns the alerts of the servers the user may see.
@@ -477,16 +505,19 @@ func (s *Server) ListAlertEvents(
 
 func ruleParamsFrom(body openapi.AlertRuleRequest) alerts.RuleParams {
 	return alerts.RuleParams{
-		Name:          body.Name,
-		Kind:          string(body.Kind),
-		ThresholdPct:  body.ThresholdPct,
-		ThresholdDays: body.ThresholdDays,
-		Duration:      time.Duration(body.DurationSeconds) * time.Second,
-		ServerID:      body.ServerId,
-		CheckID:       body.CheckId,
-		GroupID:       body.GroupId,
-		IsEnabled:     body.IsEnabled,
-		ChannelIDs:    body.ChannelIds,
+		Name:           body.Name,
+		Kind:           string(body.Kind),
+		ThresholdPct:   body.ThresholdPct,
+		ThresholdDays:  body.ThresholdDays,
+		ThresholdCount: body.ThresholdCount,
+		ContainerName:  body.ContainerName,
+		Project:        body.Project,
+		Duration:       time.Duration(body.DurationSeconds) * time.Second,
+		ServerID:       body.ServerId,
+		CheckID:        body.CheckId,
+		GroupID:        body.GroupId,
+		IsEnabled:      body.IsEnabled,
+		ChannelIDs:     body.ChannelIds,
 	}
 }
 
@@ -504,8 +535,20 @@ func auditRule(ctx context.Context, params alerts.RuleParams) {
 		auditDetail(ctx, "threshold_days", *params.ThresholdDays)
 	}
 
+	if params.ThresholdCount != nil {
+		auditDetail(ctx, "threshold_count", *params.ThresholdCount)
+	}
+
 	if params.ServerID != nil {
 		auditDetail(ctx, "server_id", params.ServerID.String())
+	}
+
+	if params.ContainerName != nil {
+		auditDetail(ctx, "container_name", *params.ContainerName)
+	}
+
+	if params.Project != nil {
+		auditDetail(ctx, "project", *params.Project)
 	}
 
 	if params.CheckID != nil {
@@ -535,6 +578,9 @@ func toAPIAlertRule(rule alerts.Rule, canManage bool) openapi.AlertRule {
 		Kind:            openapi.AlertRuleKind(rule.Kind),
 		ThresholdPct:    rule.ThresholdPct,
 		ThresholdDays:   rule.ThresholdDays,
+		ThresholdCount:  rule.ThresholdCount,
+		ContainerName:   rule.ContainerName,
+		Project:         rule.Project,
 		DurationSeconds: int(rule.Duration / time.Second),
 		ServerId:        rule.ServerID,
 		CheckId:         rule.CheckID,
@@ -557,6 +603,7 @@ func toAPIAlertEvent(event alerts.Event) openapi.AlertEvent {
 		ServerName:    event.ServerName,
 		CheckId:       event.CheckID,
 		CheckName:     event.CheckName,
+		ContainerName: event.ContainerName,
 		Message:       event.Message,
 		StartedAt:     event.StartedAt,
 		ResolvedAt:    event.ResolvedAt,

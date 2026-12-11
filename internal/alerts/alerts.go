@@ -1,5 +1,5 @@
-// Package alerts watches servers and uptime checks and says when something
-// is wrong.
+// Package alerts watches servers, their containers and uptime checks and
+// says when something is wrong.
 //
 // A rule says what is wrong: a server is offline, or its CPU, memory or
 // fullest disk is above a threshold, for at least a while; or an uptime
@@ -9,9 +9,14 @@
 // and notifies the rule's channels once. When the condition ends Kaze
 // notifies once more and closes the event.
 //
+// A container rule says a container crashed and stayed down, keeps
+// restarting, or is unhealthy. Containers that a person switched off on
+// their page are left alone.
+//
 // What is checked is what Kaze already holds: whether the server's agent is
-// connected, the newest sample of its metrics, and what the uptime checks
-// found last. Nothing is asked of a server for alerts.
+// connected, the newest sample of its metrics, what the uptime checks
+// found last, and what Docker's events said of the containers. Nothing is
+// asked of a server for alerts.
 package alerts
 
 import (
@@ -31,6 +36,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/kychongdev/kaze/internal/access"
+	"github.com/kychongdev/kaze/internal/containerwatch"
 	"github.com/kychongdev/kaze/internal/fleet"
 	"github.com/kychongdev/kaze/internal/hub"
 	"github.com/kychongdev/kaze/internal/secret"
@@ -54,6 +60,17 @@ const (
 	maxDuration = 24 * time.Hour
 	// maxThresholdDays is the most days ahead a certificate rule looks.
 	maxThresholdDays = 365
+	// minRestarts and maxRestarts bound how many restarts a restart rule
+	// waits for, and minRestartWindow how short its window may be.
+	minRestarts      = 2
+	maxRestarts      = 100
+	minRestartWindow = time.Minute
+	// maxContainerName is the longest container or project name a rule
+	// may name.
+	maxContainerName = 255
+	// rebootHold is how long after a reboot from the dashboard its offline
+	// rules wait.
+	rebootHold = 5 * time.Minute
 	// maxNameLength is the longest name of a rule or channel.
 	maxNameLength = 64
 	// defaultTelegramBase is where the Telegram bot API is.
@@ -73,7 +90,21 @@ const (
 	// RuleCertExpiring fires when the certificate of a check's address runs
 	// out within a number of days.
 	RuleCertExpiring = "cert_expiring"
+	// RuleContainerDown fires while a container that crashed has not run
+	// again for the rule's time.
+	RuleContainerDown = "container_down"
+	// RuleContainerRestarting fires when a container started again by
+	// itself a number of times within the rule's time.
+	RuleContainerRestarting = "container_restarting"
+	// RuleContainerUnhealthy fires while Docker's health check has called
+	// a container unhealthy for the rule's time.
+	RuleContainerUnhealthy = "container_unhealthy"
 )
+
+// isContainerKind reports whether rules of a kind watch containers.
+func isContainerKind(kind string) bool {
+	return kind == RuleContainerDown || kind == RuleContainerRestarting || kind == RuleContainerUnhealthy
+}
 
 // isCheckKind reports whether rules of a kind watch uptime checks rather
 // than servers.
@@ -118,6 +149,17 @@ type ServerLister interface {
 	ListServers(ctx context.Context, scope access.Scope) ([]fleet.Server, error)
 }
 
+// ContainerSource says what is known of the containers of a server. The
+// containerwatch Watcher is one.
+type ContainerSource interface {
+	Containers(serverID uuid.UUID) (containers []containerwatch.Container, isLive, isKnown bool)
+}
+
+// RebootSource says whether Kaze rebooted a server lately.
+type RebootSource interface {
+	RebootedWithin(serverID uuid.UUID, span time.Duration) bool
+}
+
 // StatusSource says whether a server's agent is connected.
 type StatusSource interface {
 	Status(serverID uuid.UUID) hub.Status
@@ -154,32 +196,42 @@ type Rule struct {
 	ThresholdPct *float64
 	// ThresholdDays is set for certificate rules.
 	ThresholdDays *int
-	Duration      time.Duration
+	// ThresholdCount is set for restart rules: how many restarts within
+	// Duration.
+	ThresholdCount *int
+	Duration       time.Duration
 	// ServerID or GroupID limit a server rule to one server or one group,
 	// and CheckID or GroupID a check rule to one check or the checks of
 	// one group. None means every server, or every check.
-	ServerID   *uuid.UUID
-	CheckID    *uuid.UUID
-	GroupID    *uuid.UUID
-	IsEnabled  bool
-	ChannelIDs []uuid.UUID
-	CreatedAt  time.Time
-	UpdatedAt  time.Time
+	ServerID *uuid.UUID
+	CheckID  *uuid.UUID
+	GroupID  *uuid.UUID
+	// ContainerName or Project limit a container rule on one server to one
+	// container, or to the containers of one Compose project.
+	ContainerName *string
+	Project       *string
+	IsEnabled     bool
+	ChannelIDs    []uuid.UUID
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
 }
 
 // RuleParams describes a rule to create, or what a rule becomes. The kind
 // of a rule cannot change.
 type RuleParams struct {
-	Name          string
-	Kind          string
-	ThresholdPct  *float64
-	ThresholdDays *int
-	Duration      time.Duration
-	ServerID      *uuid.UUID
-	CheckID       *uuid.UUID
-	GroupID       *uuid.UUID
-	IsEnabled     bool
-	ChannelIDs    []uuid.UUID
+	Name           string
+	Kind           string
+	ThresholdPct   *float64
+	ThresholdDays  *int
+	ThresholdCount *int
+	Duration       time.Duration
+	ServerID       *uuid.UUID
+	CheckID        *uuid.UUID
+	GroupID        *uuid.UUID
+	ContainerName  *string
+	Project        *string
+	IsEnabled      bool
+	ChannelIDs     []uuid.UUID
 }
 
 // Event is one time a rule fired for a server or an uptime check. Either
@@ -193,9 +245,12 @@ type Event struct {
 	ServerName *string
 	CheckID    *uuid.UUID
 	CheckName  *string
-	GroupID    *uuid.UUID
-	Message    string
-	StartedAt  time.Time
+	// ContainerName is set, with the server, for an alert about a
+	// container.
+	ContainerName *string
+	GroupID       *uuid.UUID
+	Message       string
+	StartedAt     time.Time
 	// ResolvedAt and Resolution are nil while the event is open.
 	ResolvedAt    *time.Time
 	Resolution    *string
@@ -221,7 +276,10 @@ type Service struct {
 	servers ServerLister
 	status  StatusSource
 	samples SampleSource
-	mailer  Mailer
+	// containers and reboots are nil when Kaze does not watch containers.
+	containers ContainerSource
+	reboots    RebootSource
+	mailer     Mailer
 	// publicURL is where the dashboard is, for links in notifications.
 	publicURL *url.URL
 	logger    *slog.Logger
@@ -262,6 +320,17 @@ func WithInterval(interval time.Duration) Option {
 // for tests.
 func WithRetryDelays(delays ...time.Duration) Option {
 	return func(s *Service) { s.retryDelays = delays }
+}
+
+// WithContainers lets container rules judge containers by what source
+// knows of them. Without it, container rules never fire.
+func WithContainers(source ContainerSource) Option {
+	return func(s *Service) { s.containers = source }
+}
+
+// WithReboots makes offline rules wait after a reboot from the dashboard.
+func WithReboots(source RebootSource) Option {
+	return func(s *Service) { s.reboots = source }
 }
 
 // WithTelegramBase changes where the Telegram bot API is, for tests.
@@ -553,10 +622,13 @@ func (s *Service) CreateRule(ctx context.Context, params RuleParams, createdBy *
 			Kind:            params.Kind,
 			ThresholdPct:    toFloat32(params.ThresholdPct),
 			ThresholdDays:   toInt32(params.ThresholdDays),
+			ThresholdCount:  toInt32(params.ThresholdCount),
 			DurationSeconds: int32(params.Duration / time.Second), // #nosec G115 -- checked to be at most a day
 			ServerID:        params.ServerID,
 			CheckID:         params.CheckID,
 			GroupID:         params.GroupID,
+			ContainerName:   params.ContainerName,
+			Project:         params.Project,
 			IsEnabled:       params.IsEnabled,
 			CreatedBy:       createdBy,
 		})
@@ -603,10 +675,13 @@ func (s *Service) UpdateRule(ctx context.Context, id uuid.UUID, params RuleParam
 			Name:            params.Name,
 			ThresholdPct:    toFloat32(params.ThresholdPct),
 			ThresholdDays:   toInt32(params.ThresholdDays),
+			ThresholdCount:  toInt32(params.ThresholdCount),
 			DurationSeconds: int32(params.Duration / time.Second), // #nosec G115 -- checked to be at most a day
 			ServerID:        params.ServerID,
 			CheckID:         params.CheckID,
 			GroupID:         params.GroupID,
+			ContainerName:   params.ContainerName,
+			Project:         params.Project,
 			IsEnabled:       params.IsEnabled,
 		})
 		if err != nil {
@@ -703,6 +778,8 @@ func checkRule(params RuleParams) (RuleParams, error) {
 	}
 
 	params.Name = name
+	params.ContainerName = trimmedOrNil(params.ContainerName)
+	params.Project = trimmedOrNil(params.Project)
 
 	if err := checkCondition(params); err != nil {
 		return params, err
@@ -729,13 +806,15 @@ func checkRule(params RuleParams) (RuleParams, error) {
 
 // checkCondition checks what a rule watches for, by its kind.
 func checkCondition(params RuleParams) error {
-	if params.ThresholdDays != nil && params.Kind != RuleCertExpiring {
-		return invalid("Only a certificate rule has a number of days.")
+	if err := checkCounts(params); err != nil {
+		return err
 	}
 
 	switch params.Kind {
 	case RuleCheckDown, RuleCertExpiring:
 		return checkCheckCondition(params)
+	case RuleContainerDown, RuleContainerRestarting, RuleContainerUnhealthy:
+		return checkContainerCondition(params)
 	case RuleOffline:
 		if params.ThresholdPct != nil {
 			return invalid("An offline rule has no threshold.")
@@ -749,7 +828,21 @@ func checkCondition(params RuleParams) error {
 			return invalid("The threshold is a percentage above 0 and at most 100.")
 		}
 	default:
-		return invalid("The kind of rule must be offline, cpu, memory, disk, check_down or cert_expiring.")
+		return invalid("The kind of rule must be offline, cpu, memory, disk, check_down, cert_expiring, " +
+			"container_down, container_restarting or container_unhealthy.")
+	}
+
+	return nil
+}
+
+// checkCounts refuses the numbers only other kinds of rules have.
+func checkCounts(params RuleParams) error {
+	if params.ThresholdDays != nil && params.Kind != RuleCertExpiring {
+		return invalid("Only a certificate rule has a number of days.")
+	}
+
+	if params.ThresholdCount != nil && params.Kind != RuleContainerRestarting {
+		return invalid("Only a restart rule has a number of restarts.")
 	}
 
 	return nil
@@ -776,9 +869,34 @@ func checkCheckCondition(params RuleParams) error {
 	return nil
 }
 
+// checkContainerCondition checks what a rule about containers watches for.
+func checkContainerCondition(params RuleParams) error {
+	if params.ThresholdPct != nil {
+		return invalid("A container rule of this kind has no percentage.")
+	}
+
+	if params.Kind != RuleContainerRestarting {
+		return nil
+	}
+
+	if params.ThresholdCount == nil || *params.ThresholdCount < minRestarts || *params.ThresholdCount > maxRestarts {
+		return invalid(fmt.Sprintf("A restart rule waits for %d to %d restarts.", minRestarts, maxRestarts))
+	}
+
+	if params.Duration < minRestartWindow {
+		return invalid("A restart rule counts the restarts of at least a minute.")
+	}
+
+	return nil
+}
+
 // checkScope checks what a rule covers: servers for a server rule, checks
-// for a check rule.
+// for a check rule, containers for a container rule.
 func checkScope(params RuleParams) error {
+	if err := checkContainerScope(params); err != nil {
+		return err
+	}
+
 	if isCheckKind(params.Kind) {
 		if params.ServerID != nil {
 			return invalid("A rule about uptime checks covers checks, not a server.")
@@ -800,6 +918,46 @@ func checkScope(params RuleParams) error {
 	}
 
 	return nil
+}
+
+// checkContainerScope checks the container or project a rule names, if
+// any.
+func checkContainerScope(params RuleParams) error {
+	if params.ContainerName == nil && params.Project == nil {
+		return nil
+	}
+
+	switch {
+	case !isContainerKind(params.Kind):
+		return invalid("Only a container rule names a container or a project.")
+	case params.ServerID == nil:
+		return invalid("A container or a project is named on one server: choose the server too.")
+	case params.ContainerName != nil && params.Project != nil:
+		return invalid("A rule is for one container or one project, not both.")
+	}
+
+	for _, name := range []*string{params.ContainerName, params.Project} {
+		if name != nil && len(*name) > maxContainerName {
+			return invalid(fmt.Sprintf("A container or project name has 1 to %d characters.", maxContainerName))
+		}
+	}
+
+	return nil
+}
+
+// trimmedOrNil drops the spaces around a name, and the name when nothing
+// is left.
+func trimmedOrNil(name *string) *string {
+	if name == nil {
+		return nil
+	}
+
+	trimmed := strings.TrimSpace(*name)
+	if trimmed == "" {
+		return nil
+	}
+
+	return &trimmed
 }
 
 func checkName(raw string) (string, error) {
@@ -908,17 +1066,19 @@ func toChannel(row store.AlertChannel) Channel {
 
 func toRule(row store.AlertRule, channelIDs []uuid.UUID) Rule {
 	rule := Rule{
-		ID:         row.ID,
-		Name:       row.Name,
-		Kind:       row.Kind,
-		Duration:   time.Duration(row.DurationSeconds) * time.Second,
-		ServerID:   row.ServerID,
-		CheckID:    row.CheckID,
-		GroupID:    row.GroupID,
-		IsEnabled:  row.IsEnabled,
-		ChannelIDs: channelIDs,
-		CreatedAt:  row.CreatedAt,
-		UpdatedAt:  row.UpdatedAt,
+		ID:            row.ID,
+		Name:          row.Name,
+		Kind:          row.Kind,
+		Duration:      time.Duration(row.DurationSeconds) * time.Second,
+		ServerID:      row.ServerID,
+		CheckID:       row.CheckID,
+		GroupID:       row.GroupID,
+		ContainerName: row.ContainerName,
+		Project:       row.Project,
+		IsEnabled:     row.IsEnabled,
+		ChannelIDs:    channelIDs,
+		CreatedAt:     row.CreatedAt,
+		UpdatedAt:     row.UpdatedAt,
 	}
 
 	if rule.ChannelIDs == nil {
@@ -934,6 +1094,10 @@ func toRule(row store.AlertRule, channelIDs []uuid.UUID) Rule {
 		rule.ThresholdDays = new(int(*row.ThresholdDays))
 	}
 
+	if row.ThresholdCount != nil {
+		rule.ThresholdCount = new(int(*row.ThresholdCount))
+	}
+
 	return rule
 }
 
@@ -947,6 +1111,7 @@ func toEvent(row store.AlertEvent) Event {
 		ServerName:    row.ServerName,
 		CheckID:       row.CheckID,
 		CheckName:     row.CheckName,
+		ContainerName: row.ContainerName,
 		GroupID:       row.GroupID,
 		Message:       row.Message,
 		StartedAt:     row.StartedAt,

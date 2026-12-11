@@ -52,6 +52,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { ContainerActions } from "@/features/container-actions"
+import { ContainerWatch } from "@/features/container-watch"
 import { LogViewer } from "@/features/log-viewer"
 import { OpenPreview } from "@/features/open-preview"
 import { composeProjectOf } from "@/lib/container-edit"
@@ -331,7 +332,13 @@ export function ContainerPage({
           )}
         </TabsContent>
 
-        <TabsContent value="details">
+        <TabsContent value="details" className="flex flex-col gap-6">
+          {groupId ? (
+            <ContainerWatch
+              me={me}
+              target={{ serverId, groupId, name, project }}
+            />
+          ) : null}
           <Details details={details} />
         </TabsContent>
       </Tabs>

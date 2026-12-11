@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -15,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/kychongdev/kaze/internal/access"
+	"github.com/kychongdev/kaze/internal/containerwatch"
 	"github.com/kychongdev/kaze/internal/fleet"
 	"github.com/kychongdev/kaze/internal/hub"
 	"github.com/kychongdev/kaze/internal/store"
@@ -65,6 +67,9 @@ type Notification struct {
 	// about an uptime check.
 	CheckID   uuid.UUID
 	CheckName string
+	// ContainerName is set, with the server, for an alert about a
+	// container.
+	ContainerName string
 	// Message says what was seen, such as "CPU at 97%".
 	Message    string
 	StartedAt  time.Time
@@ -80,13 +85,17 @@ type Notification struct {
 	Plan string
 }
 
-// about names what the notification is about: the check, or the server.
+// about names what the notification is about: the check, the container
+// and its server, or the server.
 func (n Notification) about() string {
-	if n.CheckName != "" {
+	switch {
+	case n.CheckName != "":
 		return n.CheckName
+	case n.ContainerName != "":
+		return n.ContainerName + " on " + n.ServerName
+	default:
+		return n.ServerName
 	}
-
-	return n.ServerName
 }
 
 // Subject is a one-line summary, for the subject of an email.
@@ -145,15 +154,22 @@ type watchKey struct {
 	ruleID uuid.UUID
 	// subjectID is the server's or the uptime check's.
 	subjectID uuid.UUID
+	// container is the container's name, for a container rule.
+	container string
 }
 
-// subject is what a rule watches: a server, or an uptime check.
+// subject is what a rule watches: a server, a container of a server, or
+// an uptime check.
 type subject struct {
 	id      uuid.UUID
 	name    string
 	groupID uuid.UUID
 	// check is set for an uptime check.
 	check *store.ListUptimeChecksForAlertsRow
+	// container is set for a container of the server; isLive says whether
+	// Kaze follows it now.
+	container *containerwatch.Container
+	isLive    bool
 }
 
 func serverSubject(server fleet.Server) subject {
@@ -166,11 +182,30 @@ func checkSubject(check store.ListUptimeChecksForAlertsRow) subject {
 
 // path is the subject's page in the dashboard.
 func (s subject) path() string {
-	if s.check != nil {
+	switch {
+	case s.check != nil:
 		return "/uptime/" + s.id.String()
+	case s.container != nil:
+		return containerPath(s.id, s.container.Name)
+	default:
+		return "/servers/" + s.id.String()
+	}
+}
+
+// containerPath is a container's page in the dashboard, by its name, which
+// outlives its ID.
+func containerPath(serverID uuid.UUID, name string) string {
+	return "/servers/" + serverID.String() + "/containers/" + url.PathEscape(name)
+}
+
+// key is the watch of a rule on the subject.
+func (s subject) key(ruleID uuid.UUID) watchKey {
+	key := watchKey{ruleID: ruleID, subjectID: s.id}
+	if s.container != nil {
+		key.container = s.container.Name
 	}
 
-	return "/servers/" + s.id.String()
+	return key
 }
 
 // note is a notification about the subject, with what it is about filled
@@ -180,6 +215,10 @@ func (s subject) note(note Notification) Notification {
 		note.CheckID, note.CheckName = s.id, s.name
 	} else {
 		note.ServerID, note.ServerName = s.id, s.name
+	}
+
+	if s.container != nil {
+		note.ContainerName = s.container.Name
 	}
 
 	return note
@@ -204,6 +243,9 @@ type reading struct {
 	// metrics from a server that is offline. Nothing changes then.
 	isKnown     bool
 	isBreaching bool
+	// since is when the condition began, when the reading knows; zero
+	// counts from the first check that sees it.
+	since time.Time
 	// message says what was seen, in words.
 	message string
 }
@@ -291,7 +333,7 @@ func (s *Service) loadOpen(ctx context.Context) error {
 			continue
 		}
 
-		s.watches[watchKey{ruleID: *row.RuleID, subjectID: *subjectID}] = &watch{
+		s.watches[watchKey{ruleID: *row.RuleID, subjectID: *subjectID, container: valueOf(row.ContainerName)}] = &watch{
 			since:     row.StartedAt,
 			eventID:   row.ID,
 			startedAt: row.StartedAt,
@@ -322,11 +364,12 @@ func (s *Service) queueUnnotified(ctx context.Context) error {
 		}
 
 		note := Notification{
-			RuleName:   row.RuleName,
-			Kind:       row.Kind,
-			ServerName: valueOf(row.ServerName),
-			CheckName:  valueOf(row.CheckName),
-			StartedAt:  row.StartedAt,
+			RuleName:      row.RuleName,
+			Kind:          row.Kind,
+			ServerName:    valueOf(row.ServerName),
+			CheckName:     valueOf(row.CheckName),
+			ContainerName: valueOf(row.ContainerName),
+			StartedAt:     row.StartedAt,
 		}
 
 		if row.RuleID != nil {
@@ -336,6 +379,10 @@ func (s *Service) queueUnnotified(ctx context.Context) error {
 		if row.ServerID != nil {
 			note.ServerID = *row.ServerID
 			note.URL = s.link("/servers/" + row.ServerID.String())
+
+			if row.ContainerName != nil {
+				note.URL = s.link(containerPath(*row.ServerID, *row.ContainerName))
+			}
 		}
 
 		if row.CheckID != nil {
@@ -375,14 +422,9 @@ func (s *Service) check(ctx context.Context, now time.Time) error {
 		return fmt.Errorf("listing alert rules: %w", err)
 	}
 
-	links, err := s.queries.ListAlertRuleChannels(ctx)
+	channelsOf, err := s.ruleChannels(ctx)
 	if err != nil {
-		return fmt.Errorf("listing alert rule channels: %w", err)
-	}
-
-	channelsOf := map[uuid.UUID][]uuid.UUID{}
-	for _, link := range links {
-		channelsOf[link.RuleID] = append(channelsOf[link.RuleID], link.ChannelID)
+		return err
 	}
 
 	servers, checks, err := s.subjects(ctx, rules)
@@ -392,6 +434,11 @@ func (s *Service) check(ctx context.Context, now time.Time) error {
 
 	covered := map[watchKey]bool{}
 
+	containers, unknown, err := s.containerSubjects(ctx, rules, servers)
+	if err != nil {
+		return err
+	}
+
 	for _, row := range rules {
 		if !row.IsEnabled {
 			continue
@@ -400,8 +447,14 @@ func (s *Service) check(ctx context.Context, now time.Time) error {
 		rule := toRule(row, channelsOf[row.ID])
 
 		candidates := servers
-		if isCheckKind(rule.Kind) {
+
+		switch {
+		case isCheckKind(rule.Kind):
 			candidates = checks
+		case isContainerKind(rule.Kind):
+			candidates = containers
+
+			s.keepUnknown(rule.ID, unknown, covered)
 		}
 
 		for _, candidate := range candidates {
@@ -409,15 +462,48 @@ func (s *Service) check(ctx context.Context, now time.Time) error {
 				continue
 			}
 
-			key := watchKey{ruleID: rule.ID, subjectID: candidate.id}
+			key := candidate.key(rule.ID)
 			covered[key] = true
 
 			s.step(ctx, now, key, rule, candidate)
 		}
 	}
 
-	// A rule that was turned off or deleted, or a server or check that left
-	// a rule's scope, ends its events without a notification.
+	s.endUncovered(ctx, covered)
+
+	return nil
+}
+
+// ruleChannels returns the channels of every rule.
+func (s *Service) ruleChannels(ctx context.Context) (map[uuid.UUID][]uuid.UUID, error) {
+	links, err := s.queries.ListAlertRuleChannels(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("listing alert rule channels: %w", err)
+	}
+
+	channelsOf := map[uuid.UUID][]uuid.UUID{}
+	for _, link := range links {
+		channelsOf[link.RuleID] = append(channelsOf[link.RuleID], link.ChannelID)
+	}
+
+	return channelsOf, nil
+}
+
+// keepUnknown keeps the watches of a container rule on the servers whose
+// containers Kaze has not listed yet: until it has, it knows nothing of
+// them, and the alerts it had stay as they are.
+func (s *Service) keepUnknown(ruleID uuid.UUID, unknown map[uuid.UUID]bool, covered map[watchKey]bool) {
+	for key := range s.watches {
+		if key.ruleID == ruleID && key.container != "" && unknown[key.subjectID] {
+			covered[key] = true
+		}
+	}
+}
+
+// endUncovered forgets the watches no rule covers now. A rule that was
+// turned off or deleted, or a server, check or container that left a
+// rule's scope, ends its events without a notification.
+func (s *Service) endUncovered(ctx context.Context, covered map[watchKey]bool) {
 	for key, current := range s.watches {
 		if covered[key] {
 			continue
@@ -429,8 +515,6 @@ func (s *Service) check(ctx context.Context, now time.Time) error {
 
 		delete(s.watches, key)
 	}
-
-	return nil
 }
 
 // subjects lists what the rules may watch: the servers whose agent has
@@ -464,8 +548,72 @@ func (s *Service) subjects(ctx context.Context, rules []store.AlertRule) (server
 	return servers, checks, nil
 }
 
+// containerSubjects lists the containers that container rules may watch,
+// leaving out those switched off on their page, and the servers whose
+// containers Kaze does not know yet.
+func (s *Service) containerSubjects(
+	ctx context.Context,
+	rules []store.AlertRule,
+	servers []subject,
+) (containers []subject, unknown map[uuid.UUID]bool, err error) {
+	unknown = map[uuid.UUID]bool{}
+
+	hasRule := slices.ContainsFunc(rules, func(rule store.AlertRule) bool { return rule.IsEnabled && isContainerKind(rule.Kind) })
+	if !hasRule || s.containers == nil {
+		return nil, unknown, nil
+	}
+
+	rows, err := s.queries.ListAlertExclusions(ctx)
+	if err != nil {
+		return nil, nil, fmt.Errorf("listing alert exclusions: %w", err)
+	}
+
+	type excluded struct {
+		serverID uuid.UUID
+		name     string
+		project  string
+	}
+
+	off := map[excluded]bool{}
+	for _, row := range rows {
+		off[excluded{serverID: row.ServerID, name: valueOf(row.ContainerName), project: valueOf(row.Project)}] = true
+	}
+
+	for _, server := range servers {
+		items, isLive, isKnown := s.containers.Containers(server.id)
+		if !isKnown {
+			unknown[server.id] = true
+
+			continue
+		}
+
+		for _, item := range items {
+			if off[excluded{serverID: server.id, name: item.Name}] ||
+				(item.Project != "" && off[excluded{serverID: server.id, project: item.Project}]) {
+				continue
+			}
+
+			candidate := server
+			candidate.container = &item
+			candidate.isLive = isLive
+			containers = append(containers, candidate)
+		}
+	}
+
+	return containers, unknown, nil
+}
+
 // covers reports whether a rule watches a subject of its kind.
 func covers(rule Rule, candidate subject) bool {
+	if candidate.container != nil {
+		switch {
+		case rule.ContainerName != nil && *rule.ContainerName != candidate.container.Name:
+			return false
+		case rule.Project != nil && *rule.Project != candidate.container.Project:
+			return false
+		}
+	}
+
 	switch {
 	case rule.ServerID != nil:
 		return *rule.ServerID == candidate.id
@@ -499,12 +647,12 @@ func (s *Service) step(ctx context.Context, now time.Time, key watchKey, rule Ru
 
 	current.ruleUpdatedAt = rule.UpdatedAt
 
-	found := s.read(rule, candidate, now)
+	isFiring := current.eventID != uuid.Nil
+
+	found := s.read(rule, candidate, now, isFiring)
 	if !found.isKnown {
 		return
 	}
-
-	isFiring := current.eventID != uuid.Nil
 
 	if !found.isBreaching {
 		current.since = time.Time{}
@@ -521,24 +669,49 @@ func (s *Service) step(ctx context.Context, now time.Time, key watchKey, rule Ru
 	// rule was made.
 	if current.since.IsZero() {
 		current.since = now
+		if !found.since.IsZero() {
+			current.since = found.since
+		}
 	}
 
-	if isFiring || now.Sub(current.since) < rule.Duration {
+	if isFiring || now.Sub(current.since) < waitOf(rule) {
 		return
 	}
 
 	s.fire(ctx, now, current, rule, candidate, found.message)
 }
 
+// waitOf is how long a condition must last before a rule fires. A restart
+// rule fires at once: its time is the window it counts restarts in.
+func waitOf(rule Rule) time.Duration {
+	if rule.Kind == RuleContainerRestarting {
+		return 0
+	}
+
+	return rule.Duration
+}
+
 // read checks the condition of a rule on a subject now.
-func (s *Service) read(rule Rule, candidate subject, now time.Time) reading {
-	if candidate.check != nil {
+func (s *Service) read(rule Rule, candidate subject, now time.Time, isFiring bool) reading {
+	switch {
+	case candidate.check != nil:
 		return readCheck(rule, *candidate.check, now)
+	case candidate.container != nil:
+		if !candidate.isLive {
+			return reading{}
+		}
+
+		return readContainer(rule, *candidate.container, now, isFiring)
 	}
 
 	status := s.status.Status(candidate.id)
 
 	if rule.Kind == RuleOffline {
+		// A reboot from the dashboard is not news while it lasts.
+		if status != hub.StatusOnline && s.reboots != nil && s.reboots.RebootedWithin(candidate.id, rebootHold) {
+			return reading{}
+		}
+
 		return readOffline(status)
 	}
 
@@ -614,7 +787,8 @@ func measure(kind string, sample tunnel.MetricsSample) (what string, value float
 }
 
 func (s *Service) fire(ctx context.Context, now time.Time, current *watch, rule Rule, candidate subject, message string) {
-	if rule.Duration > 0 {
+	// A container's reading says how long itself.
+	if rule.Duration > 0 && !isContainerKind(rule.Kind) {
 		message += " for " + spanWords(now.Sub(current.since))
 	}
 
@@ -659,6 +833,21 @@ func (s *Service) fire(ctx context.Context, now time.Time, current *watch, rule 
 
 // openEvent records that a rule fired for a subject.
 func (s *Service) openEvent(ctx context.Context, now time.Time, rule Rule, candidate subject, message string) (store.AlertEvent, error) {
+	if candidate.container != nil {
+		return s.queries.OpenContainerAlertEvent(ctx, store.OpenContainerAlertEventParams{
+			ID:            uuid.Must(uuid.NewV7()),
+			RuleID:        &rule.ID,
+			RuleName:      rule.Name,
+			Kind:          rule.Kind,
+			ServerID:      &candidate.id,
+			ServerName:    &candidate.name,
+			ContainerName: &candidate.container.Name,
+			GroupID:       &candidate.groupID,
+			Message:       message,
+			StartedAt:     now,
+		})
+	}
+
 	if candidate.check != nil {
 		return s.queries.OpenCheckAlertEvent(ctx, store.OpenCheckAlertEventParams{
 			ID:        uuid.Must(uuid.NewV7()),
@@ -705,7 +894,7 @@ func (s *Service) recover(ctx context.Context, now time.Time, current *watch, ru
 		return
 	}
 
-	message := s.read(rule, candidate, now).message + " after " + spanWords(now.Sub(row.StartedAt))
+	message := s.read(rule, candidate, now, false).message + " after " + spanWords(now.Sub(row.StartedAt))
 
 	s.logger.InfoContext(ctx, "alert recovered",
 		slog.String("rule_id", rule.ID.String()),

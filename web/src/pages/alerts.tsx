@@ -94,6 +94,7 @@ import {
 } from "@/components/ui/table"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
+import { isContainerKind } from "@/lib/alerts"
 import { dateTime, timeAgo } from "@/lib/format"
 import { usePageTitle } from "@/lib/use-page-title"
 
@@ -113,7 +114,37 @@ const RULE_KINDS: { value: AlertRuleKind; label: string }[] = [
   { value: "disk", label: "Disk use" },
   { value: "check_down", label: "Uptime check down" },
   { value: "cert_expiring", label: "Certificate runs out" },
+  { value: "container_down", label: "Container crashed" },
+  { value: "container_restarting", label: "Container keeps restarting" },
+  { value: "container_unhealthy", label: "Container unhealthy" },
 ]
+
+/** How long a new rule of a kind waits, in minutes, before it fires. */
+const DEFAULT_MINUTES: Partial<Record<AlertRuleKind, string>> = {
+  container_down: "1",
+  container_restarting: "10",
+  container_unhealthy: "2",
+}
+
+/** Which containers of one server a container rule covers. */
+type ContainerTarget = "all" | "container" | "project"
+
+const CONTAINER_TARGETS: { value: ContainerTarget; label: string }[] = [
+  { value: "all", label: "Every container" },
+  { value: "container", label: "One container" },
+  { value: "project", label: "One Compose project" },
+]
+
+/** A new rule the form starts from, such as the suggestion of an empty list. */
+interface RulePreset {
+  name: string
+  kind: AlertRuleKind
+}
+
+const CRASH_PRESET: RulePreset = {
+  name: "Container crashed",
+  kind: "container_down",
+}
 
 /** Whether rules of a kind watch uptime checks rather than servers. */
 function isCheckKind(kind: AlertRuleKind): boolean {
@@ -160,6 +191,12 @@ function conditionOf(rule: AlertRule): string {
       : ""
 
   switch (rule.kind) {
+    case "container_down":
+      return `Crashed and not running${span}`
+    case "container_restarting":
+      return `Restarted by itself ${rule.threshold_count} times within ${durationWords(rule.duration_seconds)}`
+    case "container_unhealthy":
+      return `Unhealthy${span}`
     case "check_down":
       return `Down${span}`
     case "cert_expiring":
@@ -306,7 +343,7 @@ function EventsList() {
             <TableHeader>
               <TableRow>
                 <TableHead>State</TableHead>
-                <TableHead>Server or check</TableHead>
+                <TableHead>What</TableHead>
                 <TableHead className="hidden @xl/page:table-cell">
                   What happened
                 </TableHead>
@@ -358,8 +395,26 @@ function EventRow({ event }: { event: AlertEvent }) {
       <TableCell className="align-top">
         <AlertState event={event} />
       </TableCell>
-      <TableCell className="align-top font-medium">
-        {event.check_id ? (
+      <TableCell className="align-top font-medium whitespace-normal">
+        {event.container_name && event.server_id ? (
+          <>
+            <Link
+              to="/servers/$serverId/containers/$containerId"
+              params={{
+                serverId: event.server_id,
+                containerId: event.container_name,
+              }}
+              search={{}}
+              className="underline-offset-4 hover:underline"
+            >
+              {event.container_name}
+            </Link>
+            <span className="font-normal text-muted-foreground">
+              {" "}
+              on {event.server_name}
+            </span>
+          </>
+        ) : event.check_id ? (
           <Link
             to="/uptime/$checkId"
             params={{ checkId: event.check_id }}
@@ -435,7 +490,7 @@ function lastedWords(from: string, to: string): string {
 /* Rules */
 
 type RuleTask =
-  | { kind: "create" }
+  | { kind: "create"; preset?: RulePreset }
   | { kind: "edit"; rule: AlertRule }
   | { kind: "delete"; rule: AlertRule }
 
@@ -455,8 +510,17 @@ function Rules({ me }: { me: Me }) {
   const scopeOf = (rule: AlertRule) => {
     if (rule.server_id) {
       const server = servers.data?.find((item) => item.id === rule.server_id)
+      const serverName = server ? server.name : "One server"
 
-      return server ? server.name : "One server"
+      if (rule.container_name) {
+        return `${rule.container_name} on ${serverName}`
+      }
+
+      if (rule.project) {
+        return `Project ${rule.project} on ${serverName}`
+      }
+
+      return serverName
     }
 
     if (rule.check_id) {
@@ -521,7 +585,21 @@ function Rules({ me }: { me: Me }) {
               told.
             </EmptyDescription>
           </EmptyHeader>
-          {addButton ? <EmptyContent>{addButton}</EmptyContent> : null}
+          {addButton ? (
+            <EmptyContent className="flex flex-col items-center gap-3">
+              {addButton}
+              <Button
+                variant="outline"
+                disabled={!isFormReady}
+                className="h-auto py-2 whitespace-normal"
+                onClick={() =>
+                  setTask({ kind: "create", preset: CRASH_PRESET })
+                }
+              >
+                Tell me when a container crashes on any server
+              </Button>
+            </EmptyContent>
+          ) : null}
         </Empty>
       ) : (
         <Table>
@@ -608,6 +686,7 @@ function Rules({ me }: { me: Me }) {
             key={task.kind === "edit" ? task.rule.id : "new"}
             me={me}
             rule={task.kind === "edit" ? task.rule : undefined}
+            preset={task.kind === "create" ? task.preset : undefined}
             groups={groups.data ?? []}
             servers={servers.data ?? []}
             checks={checks.data ?? []}
@@ -651,6 +730,7 @@ function scopeValue(rule?: AlertRule): string {
 function RuleForm({
   me,
   rule,
+  preset,
   groups,
   servers,
   checks,
@@ -659,6 +739,7 @@ function RuleForm({
 }: {
   me: Me
   rule?: AlertRule
+  preset?: RulePreset
   groups: Group[]
   servers: Server[]
   checks: UptimeCheck[]
@@ -666,14 +747,25 @@ function RuleForm({
   onDone: () => void
 }) {
   const queryClient = useQueryClient()
-  const [name, setName] = useState(rule?.name ?? "")
-  const [kind, setKind] = useState<AlertRuleKind>(rule?.kind ?? "offline")
+  const [name, setName] = useState(rule?.name ?? preset?.name ?? "")
+  const [kind, setKind] = useState<AlertRuleKind>(
+    rule?.kind ?? preset?.kind ?? "offline"
+  )
+  const [count, setCount] = useState(String(rule?.threshold_count ?? 3))
+  const [target, setTarget] = useState<ContainerTarget>(
+    rule?.container_name ? "container" : rule?.project ? "project" : "all"
+  )
+  const [targetName, setTargetName] = useState(
+    rule?.container_name ?? rule?.project ?? ""
+  )
   const [threshold, setThreshold] = useState(
     rule?.threshold_pct === undefined ? "90" : String(rule.threshold_pct)
   )
   const [days, setDays] = useState(String(rule?.threshold_days ?? 14))
   const [minutes, setMinutes] = useState(
-    rule ? String(rule.duration_seconds / 60) : "2"
+    rule
+      ? String(rule.duration_seconds / 60)
+      : ((preset && DEFAULT_MINUTES[preset.kind]) ?? "2")
   )
   const [scope, setScope] = useState(() => {
     const value = scopeValue(rule)
@@ -694,6 +786,10 @@ function RuleForm({
 
   const isMetric = kind === "cpu" || kind === "memory" || kind === "disk"
   const isCheck = isCheckKind(kind)
+  const isContainer = isContainerKind(kind)
+  // A container or a project is named on one server.
+  const isOneServer = scope.startsWith("server:")
+  const isNamed = isContainer && isOneServer && target !== "all"
   const allowedGroups = groups.filter((group) =>
     can(me, "alert.manage", group.id)
   )
@@ -732,6 +828,11 @@ function RuleForm({
     if (isCheckKind(next) && !isCheck) {
       setMinutes("0")
     }
+
+    const minutesOf = DEFAULT_MINUTES[next]
+    if (!rule && minutesOf) {
+      setMinutes(minutesOf)
+    }
   }
 
   const save = useMutation({
@@ -742,6 +843,12 @@ function RuleForm({
         kind,
         threshold_pct: isMetric ? Number(threshold) : undefined,
         threshold_days: kind === "cert_expiring" ? Number(days) : undefined,
+        threshold_count:
+          kind === "container_restarting" ? Number(count) : undefined,
+        container_name:
+          isNamed && target === "container" ? targetName.trim() : undefined,
+        project:
+          isNamed && target === "project" ? targetName.trim() : undefined,
         duration_seconds:
           kind === "cert_expiring" ? 0 : Math.round(Number(minutes) * 60),
         group_id: scopeKind === "group" ? scopeId : undefined,
@@ -769,7 +876,8 @@ function RuleForm({
 
   // The same limits the server keeps, so the button says it before a
   // round trip does.
-  const minMinutes = kind === "offline" ? 1 : 0
+  const minMinutes =
+    kind === "offline" || kind === "container_restarting" ? 1 : 0
   const isMinutesValid =
     kind === "cert_expiring" ||
     (minutes !== "" && Number(minutes) >= minMinutes && Number(minutes) <= 1440)
@@ -779,8 +887,18 @@ function RuleForm({
   const isDaysValid =
     kind !== "cert_expiring" ||
     (/^\d+$/.test(days) && Number(days) >= 1 && Number(days) <= 365)
+  const isCountValid =
+    kind !== "container_restarting" ||
+    (/^\d+$/.test(count) && Number(count) >= 2 && Number(count) <= 100)
+  const isTargetValid =
+    !isNamed || (targetName.trim() !== "" && targetName.length <= 255)
   const isComplete =
-    name.trim() !== "" && isMinutesValid && isThresholdValid && isDaysValid
+    name.trim() !== "" &&
+    isMinutesValid &&
+    isThresholdValid &&
+    isDaysValid &&
+    isCountValid &&
+    isTargetValid
 
   function submit(event: FormEvent) {
     event.preventDefault()
@@ -877,6 +995,24 @@ function RuleForm({
                 </FieldDescription>
               </Field>
             ) : null}
+            {kind === "container_restarting" ? (
+              <Field>
+                <FieldLabel htmlFor="rule-count">Restarts</FieldLabel>
+                <Input
+                  id="rule-count"
+                  type="number"
+                  inputMode="numeric"
+                  min={2}
+                  max={100}
+                  value={count}
+                  aria-invalid={!isCountValid || undefined}
+                  onChange={(event) => setCount(event.target.value)}
+                />
+                <FieldDescription>
+                  From 2 to 100. Only restarts nobody asked for count.
+                </FieldDescription>
+              </Field>
+            ) : null}
             {kind === "cert_expiring" ? (
               <Field>
                 <FieldLabel htmlFor="rule-days">Within (days)</FieldLabel>
@@ -897,7 +1033,11 @@ function RuleForm({
               </Field>
             ) : (
               <Field>
-                <FieldLabel htmlFor="rule-minutes">For (minutes)</FieldLabel>
+                <FieldLabel htmlFor="rule-minutes">
+                  {kind === "container_restarting"
+                    ? "Within (minutes)"
+                    : "For (minutes)"}
+                </FieldLabel>
                 <Input
                   id="rule-minutes"
                   type="number"
@@ -911,9 +1051,13 @@ function RuleForm({
                 <FieldDescription>
                   {kind === "offline"
                     ? "From 1 to 1440 (a day). A restart should not wake anyone."
-                    : kind === "check_down"
-                      ? "0 tells at once. The check itself already waits for failures in a row."
-                      : "0 fires at the first check that sees it. At most 1440 (a day)."}
+                    : kind === "container_down"
+                      ? "How long it stays down. A stop that someone asked for, and an exit with code 0, never count."
+                      : kind === "container_restarting"
+                        ? "The restarts are counted over this time. From 1 to 1440."
+                        : kind === "check_down"
+                          ? "0 tells at once. The check itself already waits for failures in a row."
+                          : "0 fires at the first check that sees it. At most 1440 (a day)."}
                 </FieldDescription>
               </Field>
             )}
@@ -943,6 +1087,55 @@ function RuleForm({
               A rule for a group also covers {things}s added to it later.
             </FieldDescription>
           </Field>
+
+          {isContainer && isOneServer ? (
+            <div className="grid gap-6 sm:grid-cols-2">
+              <Field>
+                <FieldLabel htmlFor="rule-target">Containers</FieldLabel>
+                <Select
+                  items={CONTAINER_TARGETS}
+                  value={target}
+                  onValueChange={(value) => setTarget(value as ContainerTarget)}
+                >
+                  <SelectTrigger id="rule-target" className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectGroup>
+                      {CONTAINER_TARGETS.map((item) => (
+                        <SelectItem key={item.value} value={item.value}>
+                          {item.label}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+              </Field>
+              {target !== "all" ? (
+                <Field>
+                  <FieldLabel htmlFor="rule-target-name">
+                    {target === "container" ? "Container name" : "Project name"}
+                  </FieldLabel>
+                  <Input
+                    id="rule-target-name"
+                    autoComplete="off"
+                    maxLength={255}
+                    placeholder={target === "container" ? "web" : "shop"}
+                    value={targetName}
+                    aria-invalid={!isTargetValid || undefined}
+                    onChange={(event) => setTargetName(event.target.value)}
+                  />
+                </Field>
+              ) : null}
+            </div>
+          ) : null}
+
+          {isContainer ? (
+            <FieldDescription>
+              Every container is watched unless it is switched off on its own
+              page or its Compose project&apos;s page.
+            </FieldDescription>
+          ) : null}
 
           <FieldSet>
             <FieldLegend variant="label">Tell</FieldLegend>

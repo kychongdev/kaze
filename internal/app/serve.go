@@ -16,6 +16,7 @@ import (
 	"github.com/kychongdev/kaze/internal/backup"
 	"github.com/kychongdev/kaze/internal/cleanup"
 	"github.com/kychongdev/kaze/internal/compose"
+	"github.com/kychongdev/kaze/internal/containerwatch"
 	"github.com/kychongdev/kaze/internal/docker"
 	"github.com/kychongdev/kaze/internal/hub"
 	"github.com/kychongdev/kaze/internal/mail"
@@ -86,7 +87,10 @@ func (a *App) Serve(ctx context.Context, version string) error {
 
 	upgrades := upgrade.New(version, a.cfg.AgentDir, agents, a.logger)
 	installer := sshinstall.New(a.cfg.PublicURL.String(), upgrades, a.fleet, agents, a.logger)
-	watcher := alerts.New(a.pool, a.sealer, a.fleet, agents, hostMetrics, mailer, a.cfg.PublicURL, a.logger)
+	reboots := reboot.New(agents, a.logger)
+	containers := containerwatch.New(a.fleet, agents, reboots, a.logger)
+	watcher := alerts.New(a.pool, a.sealer, a.fleet, agents, hostMetrics, mailer, a.cfg.PublicURL, a.logger,
+		alerts.WithContainers(containers), alerts.WithReboots(reboots))
 	projects := compose.New(a.pool, a.sealer, agents, dockerService, a.fleet, a.logger, compose.WithNotifier(watcher))
 
 	if err := a.endInterruptedRuns(ctx, projects); err != nil {
@@ -95,18 +99,12 @@ func (a *App) Serve(ctx context.Context, version string) error {
 
 	cleaner := cleanup.New(a.pool, a.fleet, agents, dockerService, projects, watcher, a.audit, a.logger)
 
-	if ended, err := cleaner.EndInterrupted(ctx); err != nil {
-		return err
-	} else if ended > 0 {
-		a.logger.InfoContext(ctx, "ended cleanup runs that Kaze stopped during", slog.Int64("runs", ended))
-	}
-
 	checks := uptime.New(a.pool, a.logger)
 
 	backups := backup.New(a.pool, a.sealer, a.fleet, agents, dockerService, watcher, a.audit, a.logger,
 		backup.WithHelperImage(a.cfg.BackupImage))
 
-	if err := backups.EndInterrupted(ctx); err != nil {
+	if err := a.endInterruptedJobs(ctx, cleaner, backups); err != nil {
 		return err
 	}
 
@@ -121,27 +119,28 @@ func (a *App) Serve(ctx context.Context, version string) error {
 			AuthRateLimit:  a.cfg.AuthRateLimit,
 		},
 		api.Deps{
-			Pool:     a.pool,
-			Identity: a.identity,
-			Access:   a.access,
-			Audit:    a.audit,
-			Fleet:    a.fleet,
-			Docker:   dockerService,
-			Hub:      agents,
-			Terminal: shells,
-			Previews: previews,
-			Compose:  projects,
-			Alerts:   watcher,
-			Cleanup:  cleaner,
-			Uptime:   checks,
-			Backups:  backups,
-			Upgrades: upgrades,
-			SSH:      installer,
-			Reboots:  reboot.New(agents, a.logger),
-			Settings: settings.New(a.pool),
-			Metrics:  hostMetrics,
-			UI:       a.dashboard(ctx),
-			Logger:   a.logger,
+			Pool:       a.pool,
+			Identity:   a.identity,
+			Access:     a.access,
+			Audit:      a.audit,
+			Fleet:      a.fleet,
+			Docker:     dockerService,
+			Hub:        agents,
+			Terminal:   shells,
+			Previews:   previews,
+			Compose:    projects,
+			Alerts:     watcher,
+			Cleanup:    cleaner,
+			Uptime:     checks,
+			Backups:    backups,
+			Upgrades:   upgrades,
+			SSH:        installer,
+			Reboots:    reboots,
+			Containers: containers,
+			Settings:   settings.New(a.pool),
+			Metrics:    hostMetrics,
+			UI:         a.dashboard(ctx),
+			Logger:     a.logger,
 		},
 	)
 	if err != nil {
@@ -170,7 +169,22 @@ func (a *App) Serve(ctx context.Context, version string) error {
 		ErrorLog:          slog.NewLogLogger(a.logger.Handler(), slog.LevelWarn),
 	}
 
-	return a.run(ctx, server, listener, agents, hostMetrics.Run, watcher.Run, shells.Run, projects.Run, cleaner.Run, checks.Run, backups.Run)
+	return a.run(ctx, server, listener, agents, hostMetrics.Run, containers.Run, watcher.Run, shells.Run, projects.Run, cleaner.Run, checks.Run, backups.Run)
+}
+
+// endInterruptedJobs ends the cleanup runs and backups that were running
+// when Kaze stopped.
+func (a *App) endInterruptedJobs(ctx context.Context, cleaner *cleanup.Service, backups *backup.Service) error {
+	ended, err := cleaner.EndInterrupted(ctx)
+	if err != nil {
+		return err
+	}
+
+	if ended > 0 {
+		a.logger.InfoContext(ctx, "ended cleanup runs that Kaze stopped during", slog.Int64("runs", ended))
+	}
+
+	return backups.EndInterrupted(ctx)
 }
 
 // endInterruptedRuns ends the Compose runs that were running when Kaze

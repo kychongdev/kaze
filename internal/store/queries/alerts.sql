@@ -28,8 +28,10 @@ DELETE FROM alert_channels WHERE id = @id;
 SELECT count(*) FROM alert_channels WHERE id = ANY (@ids::uuid[]);
 
 -- name: CreateAlertRule :one
-INSERT INTO alert_rules (id, name, kind, threshold_pct, threshold_days, duration_seconds, server_id, check_id, group_id, is_enabled, created_by)
-VALUES (@id, @name, @kind, @threshold_pct, @threshold_days, @duration_seconds, @server_id, @check_id, @group_id, @is_enabled, @created_by)
+INSERT INTO alert_rules (id, name, kind, threshold_pct, threshold_days, threshold_count, duration_seconds,
+                         server_id, check_id, group_id, container_name, project, is_enabled, created_by)
+VALUES (@id, @name, @kind, @threshold_pct, @threshold_days, @threshold_count, @duration_seconds,
+        @server_id, @check_id, @group_id, @container_name, @project, @is_enabled, @created_by)
 RETURNING *;
 
 -- name: GetAlertRule :one
@@ -46,10 +48,13 @@ UPDATE alert_rules
 SET name             = @name,
     threshold_pct    = @threshold_pct,
     threshold_days   = @threshold_days,
+    threshold_count  = @threshold_count,
     duration_seconds = @duration_seconds,
     server_id        = @server_id,
     check_id         = @check_id,
     group_id         = @group_id,
+    container_name   = @container_name,
+    project          = @project,
     is_enabled       = @is_enabled,
     updated_at       = now()
 WHERE id = @id
@@ -74,7 +79,13 @@ SELECT @rule_id, unnest(@channel_ids::uuid[]);
 -- name: OpenAlertEvent :one
 INSERT INTO alert_events (id, rule_id, rule_name, kind, server_id, server_name, group_id, message, started_at)
 VALUES (@id, @rule_id, @rule_name, @kind, @server_id, @server_name, @group_id, @message, @started_at)
-ON CONFLICT (rule_id, server_id) WHERE resolved_at IS NULL DO NOTHING
+ON CONFLICT (rule_id, server_id) WHERE resolved_at IS NULL AND container_name IS NULL DO NOTHING
+RETURNING *;
+
+-- name: OpenContainerAlertEvent :one
+INSERT INTO alert_events (id, rule_id, rule_name, kind, server_id, server_name, container_name, group_id, message, started_at)
+VALUES (@id, @rule_id, @rule_name, @kind, @server_id, @server_name, @container_name, @group_id, @message, @started_at)
+ON CONFLICT (rule_id, server_id, container_name) WHERE resolved_at IS NULL AND container_name IS NOT NULL DO NOTHING
 RETURNING *;
 
 -- name: OpenCheckAlertEvent :one
@@ -135,3 +146,22 @@ SELECT * FROM alert_events
 WHERE (firing_notified_at IS NULL AND resolved_at IS NULL)
    OR (resolution = 'recovered' AND recovery_notified_at IS NULL)
 ORDER BY started_at, id;
+
+-- name: ListAlertExclusions :many
+SELECT * FROM alert_exclusions ORDER BY server_id, container_name, project;
+
+-- name: ListAlertExclusionsOfServer :many
+SELECT * FROM alert_exclusions WHERE server_id = @server_id ORDER BY container_name, project;
+
+-- name: CreateAlertExclusion :one
+INSERT INTO alert_exclusions (id, server_id, container_name, project, created_by)
+VALUES (@id, @server_id, @container_name, @project, @created_by)
+ON CONFLICT (server_id, container_name, project) DO NOTHING
+RETURNING *;
+
+-- name: DeleteAlertExclusion :one
+DELETE FROM alert_exclusions
+WHERE server_id = @server_id
+  AND container_name IS NOT DISTINCT FROM sqlc.narg('container_name')
+  AND project IS NOT DISTINCT FROM sqlc.narg('project')
+RETURNING *;
