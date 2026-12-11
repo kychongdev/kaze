@@ -1,6 +1,6 @@
 # Kaze: plan for the next features
 
-Status: proposed, 2026-12-08. Phases 10 to 14 are built (2026-12-10); the others are not. Phases 15 to 18 were added on 2026-12-10. Each "Open questions" item has a recommendation; it becomes a decision when the phase starts.
+Status: proposed, 2026-12-08. Phases 10 to 14 are built (2026-12-10); the others are not. Phases 15 to 18 were added on 2026-12-10; phase 15 was agreed on 2026-12-11. Each "Open questions" item has a recommendation; it becomes a decision when the phase starts.
 
 This plan follows [PLAN.md](PLAN.md), whose phases 1 to 8 are built. Phase 9 (Swarm) stays in PLAN.md and is not scheduled; the phases below can come before or after it. The rules of PLAN.md hold here too: every operation declares its access and audit, schema changes go in a new migration and need a human review, secrets are never logged, and tests never touch the developer's own Docker.
 
@@ -330,7 +330,7 @@ Done when: a Compose project with a PostgreSQL volume is backed up every night t
 
 ## Phase 15: container alerts
 
-Status: proposed, 2026-12-10.
+Status: agreed, 2026-12-11. Built in two parts: crashes, restarts and health first, then CPU and memory. See "Decided" below, which wins where it differs from the text above it.
 
 Today alerts watch the server (offline, CPU, memory, disk) and uptime checks. Nothing says "this container stopped by itself" or "this container uses too much". This phase adds both, and keeps quiet about what Kaze itself did.
 
@@ -351,7 +351,7 @@ A container that a person stopped is not "down". Docker reports a stop or kill t
 Two more rule kinds, for what a container uses. Today a container's CPU and memory are shown live on its page and nowhere else.
 
 - `container_memory`: a container is above N percent of its memory limit for a set time (90 percent for 5 minutes by default). A container without a limit is measured against the server's memory. Memory the kernel can take back (file cache) is not counted, as `docker stats` does not count it.
-- `container_cpu`: a container is above N percent CPU for a set time (90 percent for 5 minutes by default). 100 percent is the container's CPU limit, or every core of the server when it has none.
+- `container_cpu`: a container is above N percent CPU for a set time (90 percent for 5 minutes by default). 100 percent is the container's CPU limit, or one core when it has none, as `docker stats` counts it.
 
 They have the same scopes as the rules above. An alert's message says the value and the limit ("412 MiB of 512 MiB").
 
@@ -387,13 +387,21 @@ This needs no new agent and no new protocol version: the `docker` stream exists 
 
 No new permission: rules take `alert.manage`, and seeing alerts `alert.view`, as today. A rule about one container or project needs `container.view` or `compose.view` for its group to choose it.
 
-### Open questions
+### Decided (2026-12-11)
 
-- Whether a container with restart policy `no` that ends with exit code 0 counts as down. Recommendation: no. A job that finished is not a failure; only a non-zero exit code or an out-of-memory end counts.
-- Whether Swarm tasks are covered. Recommendation: with phase 9, as their own rule kind; a service replaces its own tasks.
-- Whether to store container usage and draw charts of it. Recommendation: not here. It is many rows (a sample per container, where a server has one), and the alert is what is missing most. If it comes, it keeps 1-minute samples for a few days only.
-- Whether 30 seconds is the right pace for usage. Recommendation: yes, to start. One reading takes Docker about a second per container, so readings of one server are taken a few at a time.
-- Whether a rule can match containers by label. Recommendation: later; name, project, server and group cover most needs.
+- Two parts, each shipped on its own: first `container_down`, `container_restarting` and `container_unhealthy` (Docker's events), then `container_memory` and `container_cpu` (readings).
+- `container_down` fires when a container is still not running after the rule's time, 1 minute by default. A crash that the restart policy recovers from at once sends nothing; a crash that repeats is caught by `container_restarting`. A time of 0 reports every crash.
+- Only a non-zero exit code or an out-of-memory end counts as down. A container that exits with code 0 has finished its job.
+- A removed container is not down. A rule for one container stays when it is removed, the rule list says it is not on the server now, and a container of that name is watched again when it comes back.
+- While a server is offline, its container rules wait: `offline` covers it. When the agent connects again, Kaze reads the container list, and a container that ended with a non-zero exit code while Kaze could not see it counts as down from when it stopped.
+- One notification per container, as with the other rules. Grouping several into one message can come later.
+- The container list marks a restart loop (3 starts in 10 minutes) even when no rule covers the container.
+- Kaze makes no rule by itself. The empty rule list offers "Tell me when a container crashes on any server", which opens the rule form filled in.
+- Defaults: down after 1 minute; restarting 3 times in 10 minutes; unhealthy for 2 minutes; memory and CPU above 90 percent for 5 minutes. Readings every 30 seconds, a few containers of a server at a time.
+- CPU percent: 100 is one core when the container has no CPU limit, as `docker stats` and the container's page count it.
+- There is no cap on how many containers a usage rule measures. The rule form says how many it measures now.
+- Every container is watched by default. A switch on a container's page, and one on a Compose project's page for all its containers, takes it out of every container rule and stops its readings, at once and without a redeploy. Kaze stores only the containers that are switched off, by server and container name, so the setting outlives a redeploy or "Edit and recreate". Changing it takes `alert.manage` and is audited. This needs a new table, in a new migration. There is no label for it: one way to do it.
+- Not in this phase: Swarm services (with phase 9), matching containers by label, and storing usage for charts.
 
 Done when: a container that is killed with `kill -9` from the server sends a notification within a minute, one in a restart loop sends one too, Stop from the dashboard and a Compose deploy send none, and a container held above 90 percent of its memory limit for 5 minutes sends one.
 
