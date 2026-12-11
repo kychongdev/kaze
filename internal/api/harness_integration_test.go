@@ -293,8 +293,10 @@ func newHarness(t *testing.T, options ...harnessOption) *harness {
 	watcher := alerts.New(pool, sealer, fleetService, agents, hostMetrics, nil, publicURL, logger)
 	projects := compose.New(pool, sealer, agents, dockerService, fleetService, logger, compose.WithNotifier(watcher))
 	// Cleanup runs as in the real server, on the harness's clock, in UTC.
+	// "Clean up now" wakes the worker itself, so a slow sweep keeps the
+	// shared database quiet.
 	cleaner := cleanup.New(pool, fleetService, agents, dockerService, projects, watcher, auditLog, logger,
-		cleanup.WithClock(clock.Now), cleanup.WithSweep(50*time.Millisecond),
+		cleanup.WithClock(clock.Now), cleanup.WithSweep(time.Second),
 		cleanup.WithPause(time.Millisecond), cleanup.WithLocation(time.UTC))
 
 	// Backups run as in the real server, in UTC. "Back up now" wakes the
