@@ -302,24 +302,24 @@ func TestCPUPercent(t *testing.T) {
 	}
 
 	// 500 of 2000 units on 4 cores is one whole core: 100%.
-	assert.InDelta(t, 100.0, cpuPercent(sample), 0.001)
+	assert.InDelta(t, 100.0, CPUPercent(sample), 0.001)
 
 	first := container.StatsResponse{CPUStats: sample.CPUStats}
-	assert.Zero(t, cpuPercent(first), "the first sample has nothing to compare with")
+	assert.Zero(t, CPUPercent(first), "the first sample has nothing to compare with")
 }
 
 func TestMemoryUsed(t *testing.T) {
 	t.Parallel()
 
-	assert.Equal(t, uint64(700), memoryUsed(container.MemoryStats{
+	assert.Equal(t, uint64(700), MemoryUsed(container.MemoryStats{
 		Usage: 1_000,
 		Stats: map[string]uint64{"inactive_file": 300},
 	}))
-	assert.Equal(t, uint64(600), memoryUsed(container.MemoryStats{
+	assert.Equal(t, uint64(600), MemoryUsed(container.MemoryStats{
 		Usage: 1_000,
 		Stats: map[string]uint64{"total_inactive_file": 400},
 	}))
-	assert.Equal(t, uint64(1_000), memoryUsed(container.MemoryStats{
+	assert.Equal(t, uint64(1_000), MemoryUsed(container.MemoryStats{
 		Usage: 1_000,
 		Stats: map[string]uint64{"inactive_file": 5_000},
 	}))

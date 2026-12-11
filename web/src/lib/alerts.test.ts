@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import type { AlertRule } from "@/api/client"
-import { watchStateOf, watchText } from "@/lib/alerts"
+import { measuredText, watchStateOf, watchText } from "@/lib/alerts"
 
 function rule(overrides: Partial<AlertRule>): AlertRule {
   return {
@@ -90,5 +90,26 @@ describe("watchStateOf", () => {
     expect(
       watchText(watchStateOf(web, [rule({ name: "Only" })], []), "container")
     ).toBe("Watched by Only.")
+  })
+})
+
+describe("measuredText", () => {
+  it("counts, and says what it could not count", () => {
+    expect(measuredText(1, 0)).toBe(
+      "Kaze reads 1 running container every 30 seconds for this rule."
+    )
+    expect(measuredText(12, 2)).toBe(
+      "Kaze reads 12 running containers every 30 seconds for this rule. 2 servers are not counted: Kaze has not seen their containers yet."
+    )
+  })
+
+  it("counts usage rules in the watch state", () => {
+    const state = watchStateOf(
+      web,
+      [rule({ kind: "container_memory", threshold_pct: 90 })],
+      []
+    )
+
+    expect(state.rules).toHaveLength(1)
   })
 })

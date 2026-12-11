@@ -86,18 +86,24 @@ type Watcher struct {
 	mu      sync.Mutex
 	byID    map[uuid.UUID]*server
 	running map[uuid.UUID]time.Time
+	// wanted are the containers usage rules cover, by server, and
+	// measuring the servers being read now.
+	wanted    map[uuid.UUID]wanted
+	measuring map[uuid.UUID]bool
 }
 
 // New returns a Watcher. Run starts it.
 func New(servers Servers, agents Agents, reboots Reboots, logger *slog.Logger) *Watcher {
 	return &Watcher{
-		servers: servers,
-		agents:  agents,
-		reboots: reboots,
-		logger:  logger,
-		now:     time.Now,
-		byID:    map[uuid.UUID]*server{},
-		running: map[uuid.UUID]time.Time{},
+		servers:   servers,
+		agents:    agents,
+		reboots:   reboots,
+		logger:    logger,
+		now:       time.Now,
+		byID:      map[uuid.UUID]*server{},
+		running:   map[uuid.UUID]time.Time{},
+		wanted:    map[uuid.UUID]wanted{},
+		measuring: map[uuid.UUID]bool{},
 	}
 }
 
@@ -109,13 +115,19 @@ func (w *Watcher) Run(ctx context.Context) {
 	ticker := time.NewTicker(scanInterval)
 	defer ticker.Stop()
 
-	for {
-		w.scan(ctx, &following)
+	measureTicker := time.NewTicker(measureInterval)
+	defer measureTicker.Stop()
 
+	w.scan(ctx, &following)
+
+	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			w.scan(ctx, &following)
+		case <-measureTicker.C:
+			w.measureAll(ctx, &following)
 		}
 	}
 }

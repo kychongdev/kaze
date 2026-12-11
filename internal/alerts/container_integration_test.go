@@ -19,6 +19,25 @@ type fakeContainers struct {
 	mu       sync.Mutex
 	byServer map[uuid.UUID][]containerwatch.Container
 	offline  map[uuid.UUID]bool
+	measured map[uuid.UUID][]string
+}
+
+func (f *fakeContainers) Measure(serverID uuid.UUID, names []string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	if f.measured == nil {
+		f.measured = map[uuid.UUID][]string{}
+	}
+
+	f.measured[serverID] = names
+}
+
+func (f *fakeContainers) measuring(serverID uuid.UUID) []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	return f.measured[serverID]
 }
 
 func (f *fakeContainers) Containers(serverID uuid.UUID) ([]containerwatch.Container, bool, bool) {
@@ -296,4 +315,125 @@ func TestRules_ContainerSettings(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "shop", valueOf(rule.Project))
 	assert.Equal(t, 3, *rule.ThresholdCount)
+}
+
+// using is a running container with a reading of what it uses.
+func using(name string, at time.Time, cpu, cpuLimit float64, memoryUsed, memoryLimit uint64) containerwatch.Container {
+	item := running(name, "")
+	item.Usage = &containerwatch.Usage{
+		At: at, CPUPercent: cpu, CPULimit: cpuLimit, MemoryUsed: memoryUsed, MemoryLimit: memoryLimit,
+	}
+
+	return item
+}
+
+const mib = 1024 * 1024
+
+func TestCheck_ContainerMemory(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	f.containerRule(t, RuleParams{
+		Name: "Memory", Kind: RuleContainerMemory, ThresholdPct: pct(90), Duration: 5 * time.Minute, ServerID: &f.server.ID,
+	})
+
+	_, err := f.service.SetWatched(t.Context(), ExclusionTarget{ServerID: f.server.ID, ContainerName: new("quiet")}, false, &f.user)
+	require.NoError(t, err)
+
+	// Not read yet: nothing to judge, and the readings are asked for.
+	f.containers.set(f.server.ID, running("api", ""), running("quiet", ""))
+	f.checkAt(t, 0)
+	assert.Equal(t, []string{"api"}, f.containers.measuring(f.server.ID), "a switched-off container is not read")
+
+	for _, offset := range []time.Duration{time.Minute, 3 * time.Minute, 6 * time.Minute} {
+		f.containers.set(f.server.ID, using("api", f.start.Add(offset), 1, 0, 480*mib, 512*mib))
+		f.checkAt(t, offset)
+	}
+
+	received := f.hook.received()
+	require.Len(t, received, 1)
+	assert.Equal(t, "memory at 480 MiB of 512 MiB (93.8%), above 90% for 5 minutes", received[0]["message"])
+	assert.Equal(t, "api", field(t, received[0], "container", "name"))
+
+	// An old reading says nothing about now.
+	f.checkAt(t, 10*time.Minute)
+	assert.Len(t, f.hook.received(), 1)
+
+	f.containers.set(f.server.ID, using("api", f.start.Add(11*time.Minute), 1, 0, 100*mib, 512*mib))
+	f.checkAt(t, 11*time.Minute)
+
+	received = f.hook.received()
+	require.Len(t, received, 2)
+	assert.Equal(t, "memory at 100 MiB of 512 MiB (19.5%), back below 90% after 5 minutes", received[1]["message"])
+
+	// Without a usage rule nothing is read.
+	rules, err := f.service.ListRules(t.Context())
+	require.NoError(t, err)
+	require.NoError(t, f.service.DeleteRule(t.Context(), rules[0].ID))
+	f.checkAt(t, 12*time.Minute)
+	assert.Empty(t, f.containers.measuring(f.server.ID))
+}
+
+func TestCheck_ContainerCPU(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	f.containerRule(t, RuleParams{Name: "CPU", Kind: RuleContainerCPU, ThresholdPct: pct(90), Duration: 0, GroupID: &f.group})
+
+	f.containers.set(f.server.ID,
+		using("busy", f.start, 150, 0, mib, 512*mib),
+		using("capped", f.start, 95, 2, mib, 512*mib),
+		using("calm", f.start, 20, 0, mib, 512*mib),
+	)
+	f.checkAt(t, 0)
+
+	messages := map[any]any{}
+	for _, body := range f.hook.received() {
+		messages[field(t, body, "container", "name")] = body["message"]
+	}
+
+	assert.Equal(t, map[any]any{
+		"busy":   "CPU at 150%, above 90%",
+		"capped": "CPU at 95% of its limit of 2 cores, above 90%",
+	}, messages)
+
+	// A container that stops ends its alert.
+	stopped := using("busy", f.start, 150, 0, mib, 512*mib)
+	stopped.IsRunning = false
+	f.containers.set(f.server.ID, stopped, using("capped", f.start.Add(time.Minute), 95, 2, mib, 512*mib))
+	f.checkAt(t, time.Minute)
+
+	received := f.hook.received()
+	require.Len(t, received, 3)
+	assert.Equal(t, "stopped running after 1 minute", received[2]["message"])
+}
+
+func TestRules_ContainerUsageSettings(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+
+	_, err := f.service.CreateRule(t.Context(), RuleParams{Name: "Memory", Kind: RuleContainerMemory, Duration: time.Minute}, &f.user)
+	require.ErrorIs(t, err, ErrInvalid, "a usage rule needs its percentage")
+
+	_, err = f.service.CreateRule(t.Context(), RuleParams{
+		Name: "Memory", Kind: RuleContainerMemory, ThresholdPct: pct(90), Duration: time.Minute,
+		ServerID: &f.server.ID, Project: new("shop"),
+	}, &f.user)
+	require.NoError(t, err)
+
+	other := f.addServer(t, f.group, "web-2")
+	f.containers.set(f.server.ID, running("shop-web-1", "shop"), running("shop-db-1", "shop"), running("blog", ""),
+		containerwatch.Container{Name: "old", Project: "shop"})
+
+	count, err := f.service.CountContainers(t.Context(), []uuid.UUID{f.server.ID, other.ID}, nil, nil)
+	require.NoError(t, err)
+	assert.Equal(t, ContainerCount{Containers: 3, ServersUnknown: 1}, count, "only running containers count")
+
+	_, err = f.service.SetWatched(t.Context(), ExclusionTarget{ServerID: f.server.ID, ContainerName: new("shop-db-1")}, false, &f.user)
+	require.NoError(t, err)
+
+	count, err = f.service.CountContainers(t.Context(), []uuid.UUID{f.server.ID}, nil, new("shop"))
+	require.NoError(t, err)
+	assert.Equal(t, ContainerCount{Containers: 1}, count)
 }

@@ -49,6 +49,9 @@ type Container struct {
 	// Restarts are the times it started again after ending by itself,
 	// oldest first, for the last hour.
 	Restarts []time.Time
+	// Usage is its last reading, while it runs and a usage rule covers
+	// it; nil otherwise.
+	Usage *Usage
 }
 
 // RestartsSince counts the restarts at or after a time.
@@ -74,6 +77,9 @@ type entry struct {
 	hasEndedByItself bool
 	sawOutOfMemory   bool
 	removedAt        time.Time
+	// cpuLimit is its CPU limit in cores, once read for a usage rule.
+	cpuLimit     float64
+	hasLimitRead bool
 }
 
 // state is what Kaze knows of the containers of one server, by ID.
@@ -162,6 +168,7 @@ func (e *entry) start(at time.Time) {
 	}
 
 	e.IsRunning = true
+	e.Usage = nil
 	e.IsRemoved = false
 	e.HasCrashed = false
 	e.hasEndedByItself = false
@@ -175,6 +182,7 @@ func (e *entry) end(at time.Time, exitCode int) {
 	isAsked := !e.lastKill.IsZero() && at.Sub(e.lastKill) < askedWindow && !at.Before(e.lastKill)
 
 	e.IsRunning = false
+	e.Usage = nil
 	e.ExitCode = exitCode
 	e.EndedAt = at
 	e.IsOutOfMemory = e.sawOutOfMemory
@@ -224,6 +232,11 @@ func (s *state) baseline(items []container.InspectResponse, sawBefore bool, last
 func (e *entry) carryOver(before *entry, sawBefore bool, lastSeen time.Time) {
 	e.Restarts = before.Restarts
 	e.lastKill = before.lastKill
+	e.cpuLimit, e.hasLimitRead = before.cpuLimit, before.hasLimitRead
+
+	if e.IsRunning && before.IsRunning {
+		e.Usage = before.Usage
+	}
 
 	if sawBefore && before.IsRunning && !e.IsRunning && e.EndedAt.After(lastSeen) &&
 		(e.ExitCode != 0 || e.IsOutOfMemory) {
@@ -264,6 +277,33 @@ func fromInspect(item container.InspectResponse, now time.Time) *entry {
 	}
 
 	return current
+}
+
+// toMeasure lists the running containers with these names.
+func (s *state) toMeasure(names map[string]bool) []target {
+	var targets []target
+
+	for id, current := range s.entries {
+		if current.IsRunning && !current.IsRemoved && names[current.Name] {
+			targets = append(targets, target{id: id, cpuLimit: current.cpuLimit, hasLimitRead: current.hasLimitRead})
+		}
+	}
+
+	return targets
+}
+
+// setUsage keeps the newest reading of a container that still runs.
+func (s *state) setUsage(id string, usage Usage, cpuLimit float64) {
+	current := s.entries[id]
+	if current == nil {
+		return
+	}
+
+	current.cpuLimit, current.hasLimitRead = cpuLimit, true
+
+	if current.IsRunning && !current.IsRemoved {
+		current.Usage = &usage
+	}
 }
 
 // prune forgets removed containers and restarts that are old.

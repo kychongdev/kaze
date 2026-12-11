@@ -11,6 +11,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -241,6 +242,23 @@ func TestAlerts_ContainerRulesAndWatch(t *testing.T) {
 	}).expect(http.StatusCreated)
 	ann.post("/alert-rules", rule(map[string]any{"container_name": "web", "server_id": nil, "group_id": h.group.ID})).
 		problem(http.StatusBadRequest)
+
+	ann.post("/alert-rules", map[string]any{
+		"name": "Memory", "kind": "container_memory", "threshold_pct": 90, "duration_seconds": 300,
+		"is_enabled": true, "channel_ids": []any{}, "server_id": h.server.ID, "container_name": "web",
+	}).expect(http.StatusCreated)
+	assert.Contains(t, ann.post("/alert-rules", map[string]any{
+		"name": "CPU", "kind": "container_cpu", "duration_seconds": 300,
+		"is_enabled": true, "channel_ids": []any{}, "group_id": h.group.ID,
+	}).problem(http.StatusBadRequest), "percentage")
+
+	// The harness follows no containers: the server's are not known yet.
+	var count openapi.AlertContainerCount
+
+	ann.get("/alert-rules/container-count?server_id=" + h.server.ID.String()).expect(http.StatusOK).decode(&count)
+	assert.Equal(t, openapi.AlertContainerCount{Containers: 0, ServersUnknown: 1}, count)
+	ann.get("/alert-rules/container-count?group_id=" + uuid.NewString()).expect(http.StatusOK).decode(&count)
+	assert.Equal(t, openapi.AlertContainerCount{}, count)
 
 	// Every container is watched until someone switches it off.
 	base := "/servers/" + h.server.ID.String() + "/alert-exclusions"

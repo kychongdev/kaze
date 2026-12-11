@@ -2,6 +2,8 @@ package alerts
 
 import (
 	"fmt"
+	"math"
+	"strconv"
 	"time"
 
 	"github.com/kychongdev/kaze/internal/containerwatch"
@@ -22,6 +24,8 @@ func readContainer(rule Rule, item containerwatch.Container, now time.Time, isFi
 		return readRestarts(rule, item, now, isFiring)
 	case RuleContainerUnhealthy:
 		return readHealth(item, now)
+	case RuleContainerMemory, RuleContainerCPU:
+		return readUsage(rule, item, now)
 	default:
 		return reading{}
 	}
@@ -84,6 +88,86 @@ func readHealth(item containerwatch.Container, now time.Time) reading {
 		// Starting, or without a health check: nothing to judge.
 		return reading{isKnown: true, message: "no longer unhealthy"}
 	}
+}
+
+// usageMaxAge is how old a reading may be and still say something about
+// now. Readings are taken every 30 seconds.
+const usageMaxAge = 2 * time.Minute
+
+func readUsage(rule Rule, item containerwatch.Container, now time.Time) reading {
+	switch {
+	case rule.ThresholdPct == nil:
+		return reading{}
+	case !item.IsRunning:
+		return reading{isKnown: true, message: "stopped running"}
+	case item.Usage == nil || now.Sub(item.Usage.At) > usageMaxAge:
+		// Not read yet since it started, or the readings stopped.
+		return reading{}
+	}
+
+	usage := *item.Usage
+	what, value := cpuWords(usage), usage.CPUPercent
+
+	if rule.Kind == RuleContainerMemory {
+		value = usage.MemoryPercent()
+		what = fmt.Sprintf("memory at %s of %s (%s)",
+			bytesWords(usage.MemoryUsed), bytesWords(usage.MemoryLimit), formatPct(value))
+	}
+
+	threshold := *rule.ThresholdPct
+
+	if value > threshold {
+		return reading{
+			isKnown:     true,
+			isBreaching: true,
+			message:     fmt.Sprintf("%s, above %s", what, formatPct(threshold)),
+		}
+	}
+
+	return reading{
+		isKnown: true,
+		message: fmt.Sprintf("%s, back below %s", what, formatPct(threshold)),
+	}
+}
+
+// cpuWords says what the container's CPU is at: "CPU at 97%", where 100%
+// is one core, or "CPU at 97% of its limit of 2 cores".
+func cpuWords(usage containerwatch.Usage) string {
+	if usage.CPULimit > 0 {
+		cores := "cores"
+		if usage.CPULimit == 1 {
+			cores = "core"
+		}
+
+		return fmt.Sprintf("CPU at %s of its limit of %s %s",
+			formatPct(usage.CPUPercent), strconv.FormatFloat(usage.CPULimit, 'f', -1, 64), cores)
+	}
+
+	return "CPU at " + formatPct(usage.CPUPercent)
+}
+
+// bytesWords is a size the way people read it: "412 MiB", "1.5 GiB".
+func bytesWords(size uint64) string {
+	const unit = 1024
+
+	if size < unit {
+		return fmt.Sprintf("%d B", size)
+	}
+
+	value := float64(size)
+	units := []string{"KiB", "MiB", "GiB", "TiB"}
+	index := -1
+
+	for value >= unit && index < len(units)-1 {
+		value /= unit
+		index++
+	}
+
+	if value >= 100 || value == math.Trunc(value) {
+		return fmt.Sprintf("%.0f %s", value, units[index])
+	}
+
+	return fmt.Sprintf("%.1f %s", value, units[index])
 }
 
 func timesWords(count int) string {

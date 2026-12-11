@@ -5,8 +5,31 @@ export function isContainerKind(kind: AlertRuleKind): boolean {
   return (
     kind === "container_down" ||
     kind === "container_restarting" ||
-    kind === "container_unhealthy"
+    kind === "container_unhealthy" ||
+    isUsageKind(kind)
   )
+}
+
+/** Whether rules of a kind judge what a container uses, from readings. */
+export function isUsageKind(kind: AlertRuleKind): boolean {
+  return kind === "container_memory" || kind === "container_cpu"
+}
+
+/** "Kaze reads 12 running containers every 30 seconds for this rule." */
+export function measuredText(
+  containers: number,
+  serversUnknown: number
+): string {
+  const counted =
+    containers === 1
+      ? "Kaze reads 1 running container every 30 seconds for this rule."
+      : `Kaze reads ${containers} running containers every 30 seconds for this rule.`
+
+  if (serversUnknown === 0) {
+    return counted
+  }
+
+  return `${counted} ${serversUnknown === 1 ? "1 server is" : `${serversUnknown} servers are`} not counted: Kaze has not seen their containers yet.`
 }
 
 /** Where a container is, as the watch switch needs it. */

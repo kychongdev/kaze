@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/client"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -169,4 +171,91 @@ func TestWatcher_FollowsDocker(t *testing.T) {
 	}, waitFor, waitCheck, "a removed container stays a while, removed")
 
 	require.NoError(t, containers.RemoveContainer(t.Context(), serverID, "loop", docker.RemoveParams{Force: true}))
+}
+
+func TestWatcher_MeasuresWhatRulesCover(t *testing.T) {
+	t.Parallel()
+
+	serverID := uuid.New()
+
+	direct, err := docker.NewDirect(daemon.Host(), serverID)
+	require.NoError(t, err)
+
+	t.Cleanup(func() { assert.NoError(t, direct.Close()) })
+
+	raw, err := direct.Client(t.Context(), serverID)
+	require.NoError(t, err)
+
+	// The image is there: the other test of this package may not have
+	// pulled it yet.
+	_, err = docker.New(direct).CreateContainer(t.Context(), serverID, docker.ContainerSpec{
+		Name: "puller", Image: testImage, Command: []string{"true"},
+	})
+	require.NoError(t, err)
+
+	created, err := raw.ContainerCreate(t.Context(), client.ContainerCreateOptions{
+		Name:       "capped",
+		Config:     &container.Config{Image: testImage, Cmd: []string{"sh", "-c", `trap "exit 0" TERM; while :; do :; done`}},
+		HostConfig: &container.HostConfig{Memory: 64 * 1024 * 1024, NanoCPUs: 500_000_000},
+	})
+	require.NoError(t, err)
+
+	_, err = raw.ContainerStart(t.Context(), created.ID, client.ContainerStartOptions{})
+	require.NoError(t, err)
+
+	t.Cleanup(func() {
+		_, _ = raw.ContainerRemove(context.Background(), created.ID, client.ContainerRemoveOptions{Force: true})
+	})
+
+	watcher := New(oneServer{id: serverID}, connected{direct: direct, since: time.Now()}, noReboots{}, slog.New(slog.DiscardHandler))
+
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+
+	go func() {
+		defer close(done)
+
+		watcher.Run(ctx)
+	}()
+
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+
+	require.Eventually(t, func() bool {
+		_, isLive, isKnown := watcher.Containers(serverID)
+
+		return isLive && isKnown
+	}, waitFor, waitCheck)
+
+	usageOf := func() *Usage {
+		items, _, _ := watcher.Containers(serverID)
+		for _, item := range items {
+			if item.Name == "capped" {
+				return item.Usage
+			}
+		}
+
+		return nil
+	}
+
+	// Nothing is read until a rule asks.
+	var measuring sync.WaitGroup
+
+	watcher.measureAll(t.Context(), &measuring)
+	measuring.Wait()
+	assert.Nil(t, usageOf())
+
+	watcher.Measure(serverID, []string{"capped"})
+	watcher.measureAll(t.Context(), &measuring)
+	measuring.Wait()
+
+	usage := usageOf()
+	require.NotNil(t, usage)
+	assert.InDelta(t, 0.5, usage.CPULimit, 0.001)
+	assert.Equal(t, uint64(64*1024*1024), usage.MemoryLimit)
+	assert.Positive(t, usage.MemoryUsed)
+	// It spins on one core, held to half of one: its whole limit.
+	assert.Greater(t, usage.CPUPercent, 50.0)
 }

@@ -99,11 +99,29 @@ const (
 	// RuleContainerUnhealthy fires while Docker's health check has called
 	// a container unhealthy for the rule's time.
 	RuleContainerUnhealthy = "container_unhealthy"
+	// RuleContainerMemory fires while a container uses more than the
+	// threshold of its memory limit, or of the server's memory without
+	// one, for the rule's time.
+	RuleContainerMemory = "container_memory"
+	// RuleContainerCPU fires while a container uses more than the
+	// threshold of a core, or of its CPU limit, for the rule's time.
+	RuleContainerCPU = "container_cpu"
 )
 
 // isContainerKind reports whether rules of a kind watch containers.
 func isContainerKind(kind string) bool {
-	return kind == RuleContainerDown || kind == RuleContainerRestarting || kind == RuleContainerUnhealthy
+	switch kind {
+	case RuleContainerDown, RuleContainerRestarting, RuleContainerUnhealthy, RuleContainerMemory, RuleContainerCPU:
+		return true
+	default:
+		return false
+	}
+}
+
+// isUsageKind reports whether rules of a kind judge what a container
+// uses, from readings Kaze takes for them.
+func isUsageKind(kind string) bool {
+	return kind == RuleContainerMemory || kind == RuleContainerCPU
 }
 
 // isCheckKind reports whether rules of a kind watch uptime checks rather
@@ -153,6 +171,9 @@ type ServerLister interface {
 // containerwatch Watcher is one.
 type ContainerSource interface {
 	Containers(serverID uuid.UUID) (containers []containerwatch.Container, isLive, isKnown bool)
+	// Measure asks for what the named containers of a server use to be
+	// read. Each call replaces the one before for the server.
+	Measure(serverID uuid.UUID, names []string)
 }
 
 // RebootSource says whether Kaze rebooted a server lately.
@@ -813,7 +834,7 @@ func checkCondition(params RuleParams) error {
 	switch params.Kind {
 	case RuleCheckDown, RuleCertExpiring:
 		return checkCheckCondition(params)
-	case RuleContainerDown, RuleContainerRestarting, RuleContainerUnhealthy:
+	case RuleContainerDown, RuleContainerRestarting, RuleContainerUnhealthy, RuleContainerMemory, RuleContainerCPU:
 		return checkContainerCondition(params)
 	case RuleOffline:
 		if params.ThresholdPct != nil {
@@ -829,7 +850,7 @@ func checkCondition(params RuleParams) error {
 		}
 	default:
 		return invalid("The kind of rule must be offline, cpu, memory, disk, check_down, cert_expiring, " +
-			"container_down, container_restarting or container_unhealthy.")
+			"container_down, container_restarting, container_unhealthy, container_memory or container_cpu.")
 	}
 
 	return nil
@@ -871,6 +892,14 @@ func checkCheckCondition(params RuleParams) error {
 
 // checkContainerCondition checks what a rule about containers watches for.
 func checkContainerCondition(params RuleParams) error {
+	if isUsageKind(params.Kind) {
+		if params.ThresholdPct == nil || *params.ThresholdPct <= 0 || *params.ThresholdPct > 100 {
+			return invalid("The threshold is a percentage above 0 and at most 100.")
+		}
+
+		return nil
+	}
+
 	if params.ThresholdPct != nil {
 		return invalid("A container rule of this kind has no percentage.")
 	}

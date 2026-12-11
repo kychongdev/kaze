@@ -433,6 +433,8 @@ func (s *Service) check(ctx context.Context, now time.Time) error {
 	}
 
 	covered := map[watchKey]bool{}
+	// measured are the containers usage rules cover, by server.
+	measured := map[uuid.UUID][]string{}
 
 	containers, unknown, err := s.containerSubjects(ctx, rules, servers)
 	if err != nil {
@@ -465,13 +467,33 @@ func (s *Service) check(ctx context.Context, now time.Time) error {
 			key := candidate.key(rule.ID)
 			covered[key] = true
 
+			if isUsageKind(rule.Kind) {
+				measured[candidate.id] = append(measured[candidate.id], candidate.container.Name)
+			}
+
 			s.step(ctx, now, key, rule, candidate)
 		}
 	}
 
 	s.endUncovered(ctx, covered)
+	s.askToMeasure(servers, measured)
 
 	return nil
+}
+
+// askToMeasure tells the watcher which containers of each server the
+// usage rules cover now, and that no others need reading.
+func (s *Service) askToMeasure(servers []subject, measured map[uuid.UUID][]string) {
+	if s.containers == nil {
+		return
+	}
+
+	for _, server := range servers {
+		names := measured[server.id]
+		slices.Sort(names)
+
+		s.containers.Measure(server.id, slices.Compact(names))
+	}
 }
 
 // ruleChannels returns the channels of every rule.
@@ -563,20 +585,9 @@ func (s *Service) containerSubjects(
 		return nil, unknown, nil
 	}
 
-	rows, err := s.queries.ListAlertExclusions(ctx)
+	off, err := s.switchedOff(ctx)
 	if err != nil {
-		return nil, nil, fmt.Errorf("listing alert exclusions: %w", err)
-	}
-
-	type excluded struct {
-		serverID uuid.UUID
-		name     string
-		project  string
-	}
-
-	off := map[excluded]bool{}
-	for _, row := range rows {
-		off[excluded{serverID: row.ServerID, name: valueOf(row.ContainerName), project: valueOf(row.Project)}] = true
+		return nil, nil, err
 	}
 
 	for _, server := range servers {
@@ -588,8 +599,7 @@ func (s *Service) containerSubjects(
 		}
 
 		for _, item := range items {
-			if off[excluded{serverID: server.id, name: item.Name}] ||
-				(item.Project != "" && off[excluded{serverID: server.id, project: item.Project}]) {
+			if off.covers(server.id, item) {
 				continue
 			}
 
@@ -787,8 +797,8 @@ func measure(kind string, sample tunnel.MetricsSample) (what string, value float
 }
 
 func (s *Service) fire(ctx context.Context, now time.Time, current *watch, rule Rule, candidate subject, message string) {
-	// A container's reading says how long itself.
-	if rule.Duration > 0 && !isContainerKind(rule.Kind) {
+	// A container's event reading says how long itself.
+	if rule.Duration > 0 && (!isContainerKind(rule.Kind) || isUsageKind(rule.Kind)) {
 		message += " for " + spanWords(now.Sub(current.since))
 	}
 

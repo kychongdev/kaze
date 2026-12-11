@@ -483,8 +483,8 @@ func (w *lineWriter) flush() error {
 func toStats(sample container.StatsResponse) Stats {
 	stats := Stats{
 		At:          sample.Read.UTC(),
-		CPUPercent:  cpuPercent(sample),
-		MemoryUsed:  memoryUsed(sample.MemoryStats),
+		CPUPercent:  CPUPercent(sample),
+		MemoryUsed:  MemoryUsed(sample.MemoryStats),
 		MemoryLimit: sample.MemoryStats.Limit,
 		Processes:   sample.PidsStats.Current,
 	}
@@ -506,9 +506,9 @@ func toStats(sample container.StatsResponse) Stats {
 	return stats
 }
 
-// cpuPercent compares a sample with the one before it, the way `docker
+// CPUPercent compares a sample with the one before it, the way `docker
 // stats` does. The first sample has nothing to compare with and gives 0.
-func cpuPercent(sample container.StatsResponse) float64 {
+func CPUPercent(sample container.StatsResponse) float64 {
 	now := sample.CPUStats
 	before := sample.PreCPUStats
 
@@ -530,9 +530,9 @@ func cpuPercent(sample container.StatsResponse) float64 {
 	return used / available * cores * 100
 }
 
-// memoryUsed leaves out the page cache, which the kernel gives back when
+// MemoryUsed leaves out the page cache, which the kernel gives back when
 // asked, so the number matches `docker stats`.
-func memoryUsed(memory container.MemoryStats) uint64 {
+func MemoryUsed(memory container.MemoryStats) uint64 {
 	cache := memory.Stats["inactive_file"]
 	if cache == 0 {
 		cache = memory.Stats["total_inactive_file"]

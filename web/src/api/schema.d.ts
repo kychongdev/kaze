@@ -2209,6 +2209,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/alert-rules/container-count": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** How many running containers a container rule with these settings would cover now, such as for the readings a usage rule takes. Only servers the user may see alerts for count. */
+        get: operations["countAlertContainers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/alert-rules/{ruleId}": {
         parameters: {
             query?: never;
@@ -3637,10 +3654,13 @@ export interface components {
          *     ended by itself with an error and has not run again for the duration,
          *     container_restarting for one that restarted by itself
          *     threshold_count times within the duration, and container_unhealthy
-         *     for one whose health check failed for the duration.
+         *     for one whose health check failed for the duration. container_memory
+         *     and container_cpu fire for a running container above threshold_pct
+         *     for the duration: memory of its limit, or of the server's memory
+         *     without one; CPU of one core, or of its CPU limit when it has one.
          * @enum {string}
          */
-        AlertRuleKind: "offline" | "cpu" | "memory" | "disk" | "check_down" | "cert_expiring" | "container_down" | "container_restarting" | "container_unhealthy";
+        AlertRuleKind: "offline" | "cpu" | "memory" | "disk" | "check_down" | "cert_expiring" | "container_down" | "container_restarting" | "container_unhealthy" | "container_memory" | "container_cpu";
         AlertRule: {
             /** Format: uuid */
             id: string;
@@ -3648,7 +3668,7 @@ export interface components {
             kind: components["schemas"]["AlertRuleKind"];
             /**
              * Format: double
-             * @description Percent, for cpu, memory and disk rules.
+             * @description Percent, for cpu, memory, disk, container_memory and container_cpu rules.
              */
             threshold_pct?: number;
             /** @description For cert_expiring rules, how many days ahead the rule looks. */
@@ -3748,6 +3768,12 @@ export interface components {
             resolution?: "recovered" | "rule_changed";
             /** @description The last channel that could not be reached for this alert, and why. */
             delivery_error?: string;
+        };
+        AlertContainerCount: {
+            /** @description Running containers the rule would cover, leaving out those switched off. */
+            containers: number;
+            /** @description Servers whose containers Kaze has not listed yet, such as those that are offline. Their containers are not counted. */
+            servers_unknown: number;
         };
         /** @description A container, or the containers of a Compose project, that container rules leave alone. Exactly one of container_name and project is set. */
         AlertExclusion: {
@@ -7317,6 +7343,32 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AlertRule"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    countAlertContainers: {
+        parameters: {
+            query?: {
+                server_id?: string;
+                group_id?: string;
+                container_name?: string;
+                project?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The count. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertContainerCount"];
                 };
             };
             default: components["responses"]["Problem"];

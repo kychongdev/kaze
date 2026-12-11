@@ -163,3 +163,40 @@ func TestState_Baseline(t *testing.T) {
 	}, false, start.Add(6*time.Minute), start.Add(8*time.Minute))
 	assert.False(t, byName()["cache"].HasCrashed)
 }
+
+func TestUsage(t *testing.T) {
+	t.Parallel()
+
+	assert.Zero(t, cpuLimitOf(nil))
+	assert.Zero(t, cpuLimitOf(&container.HostConfig{}))
+	assert.InDelta(t, 1.5, cpuLimitOf(&container.HostConfig{NanoCPUs: 1_500_000_000}), 0.001)
+	assert.InDelta(t, 0.5, cpuLimitOf(&container.HostConfig{CPUQuota: 50_000, CPUPeriod: 100_000}), 0.001)
+
+	sample := container.StatsResponse{
+		CPUStats:    container.CPUStats{CPUUsage: container.CPUUsage{TotalUsage: 2_000}, SystemUsage: 20_000, OnlineCPUs: 4},
+		PreCPUStats: container.CPUStats{CPUUsage: container.CPUUsage{TotalUsage: 1_000}, SystemUsage: 10_000},
+		MemoryStats: container.MemoryStats{Usage: 300, Limit: 1_000, Stats: map[string]uint64{"inactive_file": 100}},
+	}
+
+	// A tenth of four cores is 40% of one core, and 80% of half a core.
+	assert.InDelta(t, 40, usageOf(sample, 0).CPUPercent, 0.001)
+	assert.InDelta(t, 80, usageOf(sample, 0.5).CPUPercent, 0.001)
+
+	usage := usageOf(sample, 0)
+	assert.Equal(t, uint64(200), usage.MemoryUsed, "the file cache does not count")
+	assert.InDelta(t, 20, usage.MemoryPercent(), 0.001)
+	assert.Zero(t, Usage{}.MemoryPercent())
+
+	s := newState()
+	got := feed(t, s, "create", "start")
+	assert.Nil(t, got.Usage)
+
+	s.setUsage("c1", usage, 0.5)
+	assert.NotNil(t, s.containers()[0].Usage)
+	assert.Equal(t, []target{{id: "c1", cpuLimit: 0.5, hasLimitRead: true}}, s.toMeasure(map[string]bool{"web": true}))
+	assert.Empty(t, s.toMeasure(map[string]bool{"api": true}))
+
+	feed(t, s, "die 1")
+	assert.Nil(t, s.containers()[0].Usage, "a reading ends with the container")
+	assert.Empty(t, s.toMeasure(map[string]bool{"web": true}))
+}

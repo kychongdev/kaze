@@ -94,7 +94,7 @@ import {
 } from "@/components/ui/table"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
-import { isContainerKind } from "@/lib/alerts"
+import { isContainerKind, isUsageKind, measuredText } from "@/lib/alerts"
 import { dateTime, timeAgo } from "@/lib/format"
 import { usePageTitle } from "@/lib/use-page-title"
 
@@ -117,6 +117,8 @@ const RULE_KINDS: { value: AlertRuleKind; label: string }[] = [
   { value: "container_down", label: "Container crashed" },
   { value: "container_restarting", label: "Container keeps restarting" },
   { value: "container_unhealthy", label: "Container unhealthy" },
+  { value: "container_memory", label: "Container memory use" },
+  { value: "container_cpu", label: "Container CPU use" },
 ]
 
 /** How long a new rule of a kind waits, in minutes, before it fires. */
@@ -124,6 +126,8 @@ const DEFAULT_MINUTES: Partial<Record<AlertRuleKind, string>> = {
   container_down: "1",
   container_restarting: "10",
   container_unhealthy: "2",
+  container_memory: "5",
+  container_cpu: "5",
 }
 
 /** Which containers of one server a container rule covers. */
@@ -197,6 +201,10 @@ function conditionOf(rule: AlertRule): string {
       return `Restarted by itself ${rule.threshold_count} times within ${durationWords(rule.duration_seconds)}`
     case "container_unhealthy":
       return `Unhealthy${span}`
+    case "container_memory":
+      return `Memory above ${rule.threshold_pct}% of its limit${span}`
+    case "container_cpu":
+      return `CPU above ${rule.threshold_pct}%${span}`
     case "check_down":
       return `Down${span}`
     case "cert_expiring":
@@ -784,7 +792,8 @@ function RuleForm({
   )
   const [isEnabled, setIsEnabled] = useState(rule?.is_enabled ?? true)
 
-  const isMetric = kind === "cpu" || kind === "memory" || kind === "disk"
+  const isMetric =
+    kind === "cpu" || kind === "memory" || kind === "disk" || isUsageKind(kind)
   const isCheck = isCheckKind(kind)
   const isContainer = isContainerKind(kind)
   // A container or a project is named on one server.
@@ -921,7 +930,7 @@ function RuleForm({
         <DialogDescription>
           {rule
             ? "Alerts this rule has open now are closed when it is saved, without a message. If the problem is still there, it fires again."
-            : "The rule fires for each server or check it applies to on its own."}
+            : "The rule fires for each server, container or check it applies to on its own."}
         </DialogDescription>
       </DialogHeader>
 
@@ -992,6 +1001,12 @@ function RuleForm({
                 <FieldDescription>
                   From 1 to 100.
                   {kind === "disk" ? " The fullest disk counts." : ""}
+                  {kind === "container_memory"
+                    ? " Of its memory limit, or of the server's memory when it has none."
+                    : ""}
+                  {kind === "container_cpu"
+                    ? " 100 is one core, or its CPU limit when it has one."
+                    : ""}
                 </FieldDescription>
               </Field>
             ) : null}
@@ -1130,6 +1145,20 @@ function RuleForm({
             </div>
           ) : null}
 
+          {isUsageKind(kind) ? (
+            <MeasuredCount
+              scope={scope}
+              containerName={
+                isNamed && target === "container"
+                  ? targetName.trim()
+                  : undefined
+              }
+              project={
+                isNamed && target === "project" ? targetName.trim() : undefined
+              }
+            />
+          ) : null}
+
           {isContainer ? (
             <FieldDescription>
               Every container is watched unless it is switched off on its own
@@ -1205,6 +1234,41 @@ function RuleForm({
         </Button>
       </DialogFooter>
     </DialogContent>
+  )
+}
+
+/** How many containers a usage rule with these settings would read now. */
+function MeasuredCount({
+  scope,
+  containerName,
+  project,
+}: {
+  scope: string
+  containerName?: string
+  project?: string
+}) {
+  const [scopeKind, scopeId] = scope.split(":")
+  const query = {
+    server_id: scopeKind === "server" ? scopeId : undefined,
+    group_id: scopeKind === "group" ? scopeId : undefined,
+    container_name: containerName || undefined,
+    project: project || undefined,
+  }
+
+  const count = useQuery({
+    queryKey: ["alerts", "container-count", query],
+    queryFn: () =>
+      unwrap(api.GET("/alert-rules/container-count", { params: { query } })),
+  })
+
+  if (!count.data) {
+    return null
+  }
+
+  return (
+    <p className="text-sm text-muted-foreground">
+      {measuredText(count.data.containers, count.data.servers_unknown)}
+    </p>
   )
 }
 

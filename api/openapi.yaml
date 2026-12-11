@@ -2882,6 +2882,43 @@ paths:
         default:
           $ref: "#/components/responses/Problem"
 
+  /alert-rules/container-count:
+    get:
+      tags: [alerts]
+      operationId: countAlertContainers
+      summary: How many running containers a container rule with these settings would cover now, such as for the readings a usage rule takes. Only servers the user may see alerts for count.
+      x-kaze-access: permission:alert.view
+      parameters:
+        - name: server_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: group_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: container_name
+          in: query
+          schema:
+            type: string
+            maxLength: 255
+        - name: project
+          in: query
+          schema:
+            type: string
+            maxLength: 255
+      responses:
+        "200":
+          description: The count.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AlertContainerCount"
+        default:
+          $ref: "#/components/responses/Problem"
+
   /alert-rules/{ruleId}:
     parameters:
       - $ref: "#/components/parameters/RuleId"
@@ -5703,7 +5740,7 @@ components:
 
     AlertRuleKind:
       type: string
-      enum: [offline, cpu, memory, disk, check_down, cert_expiring, container_down, container_restarting, container_unhealthy]
+      enum: [offline, cpu, memory, disk, check_down, cert_expiring, container_down, container_restarting, container_unhealthy, container_memory, container_cpu]
       description: |
         disk looks at the fullest mounted disk. check_down and cert_expiring
         watch uptime checks instead of servers. The container kinds watch the
@@ -5711,7 +5748,10 @@ components:
         ended by itself with an error and has not run again for the duration,
         container_restarting for one that restarted by itself
         threshold_count times within the duration, and container_unhealthy
-        for one whose health check failed for the duration.
+        for one whose health check failed for the duration. container_memory
+        and container_cpu fire for a running container above threshold_pct
+        for the duration: memory of its limit, or of the server's memory
+        without one; CPU of one core, or of its CPU limit when it has one.
 
     AlertRule:
       type: object
@@ -5727,7 +5767,7 @@ components:
         threshold_pct:
           type: number
           format: double
-          description: Percent, for cpu, memory and disk rules.
+          description: Percent, for cpu, memory, disk, container_memory and container_cpu rules.
         threshold_days:
           type: integer
           description: For cert_expiring rules, how many days ahead the rule looks.
@@ -5876,6 +5916,17 @@ components:
         delivery_error:
           type: string
           description: The last channel that could not be reached for this alert, and why.
+
+    AlertContainerCount:
+      type: object
+      required: [containers, servers_unknown]
+      properties:
+        containers:
+          type: integer
+          description: Running containers the rule would cover, leaving out those switched off.
+        servers_unknown:
+          type: integer
+          description: Servers whose containers Kaze has not listed yet, such as those that are offline. Their containers are not counted.
 
     AlertExclusion:
       type: object
