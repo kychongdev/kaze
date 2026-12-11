@@ -9,6 +9,8 @@ import (
 	"net"
 	"time"
 	"unicode/utf8"
+
+	"github.com/kychongdev/kaze/internal/clamp"
 )
 
 // StreamType says what a stream is for. The values are part of the protocol
@@ -122,7 +124,7 @@ func (i *Incoming) Refuse(reason string) error {
 
 	message := make([]byte, 0, typeBytes+lengthBytes+len(reason))
 	message = append(message, replyRefused)
-	message = binary.BigEndian.AppendUint32(message, uint32(len(reason))) // #nosec G115 -- capped at maxReasonBytes above
+	message = binary.BigEndian.AppendUint32(message, clamp.Uint32(int64(len(reason))))
 	message = append(message, reason...)
 
 	return i.reply(message)
@@ -164,7 +166,7 @@ func writePreamble(w io.Writer, kind StreamType, header any) error {
 
 	message := make([]byte, 0, typeBytes+lengthBytes+len(encoded))
 	message = append(message, byte(kind))
-	message = binary.BigEndian.AppendUint32(message, uint32(len(encoded))) // #nosec G115 -- capped at maxHeaderBytes above
+	message = binary.BigEndian.AppendUint32(message, clamp.Uint32(int64(len(encoded))))
 	message = append(message, encoded...)
 
 	// One write, so the preamble is never split by another writer.

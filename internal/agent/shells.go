@@ -11,6 +11,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/kychongdev/kaze/internal/clamp"
+
 	"github.com/kychongdev/kaze/internal/tunnel"
 )
 
@@ -449,7 +451,7 @@ func (s *keptShell) watchIdle() {
 			}
 
 			hasWarned = true
-			seconds := uint32(s.warn.Round(time.Second) / time.Second) // #nosec G115 -- at most the limit Kaze sent, a uint32
+			seconds := clamp.Uint32(int64(s.warn.Round(time.Second) / time.Second))
 
 			s.mu.Lock()
 			s.writeLocked(func(conn net.Conn) error { return tunnel.WriteIdleWarning(conn, seconds) })

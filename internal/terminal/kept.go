@@ -6,10 +6,11 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"math"
 	"net"
 	"sync"
 	"time"
+
+	"github.com/kychongdev/kaze/internal/clamp"
 
 	"github.com/google/uuid"
 
@@ -198,7 +199,7 @@ func (s *Service) openHeader(params OpenParams) (tunnel.ShellHeader, error) {
 
 // seconds rounds a duration to whole seconds, for the agent.
 func seconds(d time.Duration) uint32 {
-	return uint32(min(max(d.Round(time.Second)/time.Second, 0), math.MaxUint32)) // #nosec G115 -- clamped
+	return clamp.Uint32(int64(d.Round(time.Second) / time.Second))
 }
 
 func checkSize(cols, rows uint) (uint16, uint16, error) {
@@ -206,7 +207,7 @@ func checkSize(cols, rows uint) (uint16, uint16, error) {
 		return 0, 0, ErrInvalidSize
 	}
 
-	return uint16(cols), uint16(rows), nil // #nosec G115 -- checked against MaxTerminalSide above
+	return clamp.Uint16FromUint(uint64(cols)), clamp.Uint16FromUint(uint64(rows)), nil
 }
 
 // Get returns an open kept shell of the server from the records. It

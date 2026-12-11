@@ -3,6 +3,7 @@ package tunnel
 import (
 	"bytes"
 	"io"
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -116,4 +117,17 @@ func TestTerminalHeader_IsValid(t *testing.T) {
 	assert.True(t, TerminalHeader{Cols: MaxTerminalSide, Rows: 1}.IsValid())
 	assert.False(t, TerminalHeader{Cols: 0, Rows: 24}.IsValid())
 	assert.False(t, TerminalHeader{Cols: 80, Rows: MaxTerminalSide + 1}.IsValid())
+}
+
+func TestExitCode_Bytes(t *testing.T) {
+	t.Parallel()
+
+	// The bytes stay what older agents and Kaze send: big-endian, two's
+	// complement.
+	assert.Equal(t, []byte{0xff, 0xff, 0xff, 0xff}, appendCode(-1))
+	assert.Equal(t, []byte{0, 0, 0, 17}, appendCode(17))
+
+	for _, code := range []int32{0, 1, -1, 255, math.MaxInt32, math.MinInt32} {
+		assert.Equal(t, code, readCode(appendCode(code)))
+	}
 }

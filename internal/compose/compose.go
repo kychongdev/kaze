@@ -18,6 +18,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/kychongdev/kaze/internal/clamp"
+
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -447,7 +449,7 @@ func (s *Service) version(ctx context.Context, project store.Project, number int
 	default:
 		row, err = s.queries.GetProjectVersion(ctx, store.GetProjectVersionParams{
 			ProjectID: project.ID,
-			Version:   int32(number), // #nosec G115 -- checked against maxVersionNumber above
+			Version:   clamp.Int32(int64(number)),
 		})
 	}
 

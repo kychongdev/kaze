@@ -4,6 +4,8 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+
+	"github.com/kychongdev/kaze/internal/clamp"
 )
 
 // MaxTerminalSide is the largest number of columns or rows a terminal may
@@ -138,9 +140,24 @@ func WriteResize(w io.Writer, cols, rows uint16) error {
 
 // WriteExit sends the shell's exit code. It is the last frame of a stream.
 func WriteExit(w io.Writer, code int32) error {
-	payload := binary.BigEndian.AppendUint32(make([]byte, 0, exitPayloadBytes), uint32(code)) // #nosec G115 -- the bits are kept; ReadFrame turns them back
+	return writeFrame(w, FrameExit, appendCode(code))
+}
 
-	return writeFrame(w, FrameExit, payload)
+// appendCode encodes an exit code in 4 bytes, big-endian, negative codes
+// in two's complement.
+func appendCode(code int32) []byte {
+	payload, err := binary.Append(make([]byte, 0, exitPayloadBytes), binary.BigEndian, code)
+	if err != nil {
+		// An int32 always encodes.
+		panic(err)
+	}
+
+	return payload
+}
+
+// readCode decodes what appendCode encoded.
+func readCode(payload []byte) int32 {
+	return int32(payload[0])<<24 | int32(payload[1])<<16 | int32(payload[2])<<8 | int32(payload[3])
 }
 
 // WriteIdleWarning says the shell is ended in seconds unless something
@@ -162,7 +179,7 @@ func WriteClosed(w io.Writer, reason ClosedReason) error {
 func writeFrame(w io.Writer, kind FrameKind, payload []byte) error {
 	message := make([]byte, 0, typeBytes+lengthBytes+len(payload))
 	message = append(message, byte(kind))
-	message = binary.BigEndian.AppendUint32(message, uint32(len(payload))) // #nosec G115 -- callers send at most maxFramePayload
+	message = binary.BigEndian.AppendUint32(message, clamp.Uint32(int64(len(payload))))
 	message = append(message, payload...)
 
 	// One write, so a frame is never split by another writer.
@@ -218,7 +235,7 @@ func ReadFrame(r io.Reader, buffer []byte) (Frame, error) {
 
 		return frame, nil
 	case FrameExit:
-		return Frame{Kind: FrameExit, Code: int32(binary.BigEndian.Uint32(payload))}, nil // #nosec G115 -- the bits WriteExit sent
+		return Frame{Kind: FrameExit, Code: readCode(payload)}, nil
 	case FrameIdleWarning:
 		return Frame{Kind: FrameIdleWarning, Seconds: binary.BigEndian.Uint32(payload)}, nil
 	case FrameClosed:
@@ -251,7 +268,7 @@ func readRawFrame(r io.Reader, buffer []byte) (kind byte, payload []byte, err er
 		return 0, nil, fmt.Errorf("%w: frame is too large", errProtocol)
 	}
 
-	if uint32(cap(buffer)) < length { // #nosec G115 -- a capacity is never negative
+	if uint64(cap(buffer)) < uint64(length) {
 		buffer = make([]byte, length)
 	}
 

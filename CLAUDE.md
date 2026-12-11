@@ -55,3 +55,5 @@ Before any Go coding, review, debugging, troubleshooting, or setup task, load th
 
 - Schema changes go in a new file under `internal/store/migration/` and need a human review.
 - Never log emails, tokens, passwords, agent credentials or the database URL.
+- Narrow an integer with `internal/clamp` (such as `clamp.Int32(int64(n))`), not a cast with `#nosec G115`.
+  A `#nosec` is for what Kaze does on purpose, with its reason.

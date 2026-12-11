@@ -12,6 +12,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/kychongdev/kaze/internal/clamp"
+
 	"github.com/creack/pty"
 	"github.com/moby/moby/client"
 	"golang.org/x/sys/unix"
@@ -103,7 +105,7 @@ func makeClosable(terminal *os.File) error {
 	var modeErr error
 
 	err = conn.Control(func(fd uintptr) {
-		modeErr = syscall.SetNonblock(int(fd), true) // #nosec G115 -- a file descriptor
+		modeErr = syscall.SetNonblock(clamp.IntFromUint(uint64(fd)), true)
 	})
 	if err = cmp.Or(err, modeErr); err != nil {
 		return fmt.Errorf("making the terminal non-blocking: %w", err)
@@ -164,7 +166,7 @@ func (h *hostShell) Resize(cols, rows uint16) error {
 	var resizeErr error
 
 	err = conn.Control(func(fd uintptr) {
-		resizeErr = unix.IoctlSetWinsize(int(fd), unix.TIOCSWINSZ, &unix.Winsize{Row: rows, Col: cols}) // #nosec G115 -- a file descriptor
+		resizeErr = unix.IoctlSetWinsize(clamp.IntFromUint(uint64(fd)), unix.TIOCSWINSZ, &unix.Winsize{Row: rows, Col: cols})
 	})
 
 	return cmp.Or(err, resizeErr) //nolint:wrapcheck // the caller ignores it
@@ -283,7 +285,7 @@ func (c *containerShell) ExitCode() (int32, bool) {
 		return 0, false
 	}
 
-	return int32(inspected.ExitCode), true // #nosec G115 -- an exit code fits in 32 bits
+	return clamp.Int32(int64(inspected.ExitCode)), true
 }
 
 // End ends the shell. Docker has no call for that: a shell whose terminal

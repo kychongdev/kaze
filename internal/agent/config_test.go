@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -284,7 +285,7 @@ func TestEnroll(t *testing.T) {
 		DockerHost: "tcp://127.0.0.1:2375",
 	}, cfg)
 
-	raw, err := os.ReadFile(path) // #nosec G304 -- a file this test just wrote
+	raw, err := fs.ReadFile(os.DirFS(filepath.Dir(path)), filepath.Base(path))
 	require.NoError(t, err)
 	assert.NotContains(t, string(raw), "the-enrollment-token")
 
@@ -442,7 +443,7 @@ func TestInstall(t *testing.T) {
 
 	require.NoError(t, Install(t.Context(), params))
 
-	unit, err := os.ReadFile(unitPath) // #nosec G304 -- a file this test just wrote
+	unit, err := fs.ReadFile(os.DirFS(filepath.Dir(unitPath)), filepath.Base(unitPath))
 	require.NoError(t, err)
 	assert.Contains(t, string(unit), "ExecStart=/usr/local/bin/kaze agent run --config "+configPath+"\n")
 	assert.Contains(t, string(unit), "Restart=always")

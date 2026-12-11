@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -169,7 +170,7 @@ func TestAgentEnrollAndInstall(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, stdout, "written, not started")
 
-	unit, err := os.ReadFile(unitPath) // #nosec G304 -- a file this test just wrote
+	unit, err := fs.ReadFile(os.DirFS(filepath.Dir(unitPath)), filepath.Base(unitPath))
 	require.NoError(t, err)
 	assert.Contains(t, string(unit), " agent run --config "+configPath)
 }

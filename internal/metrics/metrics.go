@@ -24,6 +24,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/kychongdev/kaze/internal/clamp"
+
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -620,7 +622,7 @@ func (s *Service) takeLate() time.Time {
 // toInt64 converts a count the protocol already capped at the largest
 // bigint.
 func toInt64(value uint64) int64 {
-	return int64(min(value, uint64(1<<63-1))) // #nosec G115 -- capped just here
+	return clamp.Int64FromUint(value)
 }
 
 // Rollup makes the minute and hour rollups of the recent past again, with

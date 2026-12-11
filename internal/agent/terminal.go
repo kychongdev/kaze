@@ -18,6 +18,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/kychongdev/kaze/internal/clamp"
+
 	"github.com/creack/pty"
 
 	"github.com/kychongdev/kaze/internal/tunnel"
@@ -264,7 +266,7 @@ func exitCodeOf(err error) int32 {
 
 	if exit, isExit := errors.AsType[*exec.ExitError](err); isExit {
 		// -1 for a shell that was ended by a signal.
-		return int32(exit.ExitCode()) // #nosec G115 -- an exit code fits in 32 bits
+		return clamp.Int32(int64(exit.ExitCode()))
 	}
 
 	return -1
@@ -324,7 +326,7 @@ func lookupShellAccount(name string) (shellAccount, error) {
 
 	account := shellAccount{name: found.Username, uid: uid, gid: gid, home: found.HomeDir, shell: shellOf(found.Username)}
 
-	isSelf := os.Geteuid() >= 0 && uint32(os.Geteuid()) == uid // #nosec G115 -- checked to be non-negative
+	isSelf := int64(os.Geteuid()) == int64(uid)
 	if isSelf {
 		// A process keeps its own groups; nothing to look up.
 		return account, nil
@@ -413,7 +415,7 @@ func (s shellAccount) command() *exec.Cmd {
 		command.Dir = s.home
 	}
 
-	isSelf := os.Geteuid() >= 0 && uint32(os.Geteuid()) == s.uid // #nosec G115 -- checked to be non-negative
+	isSelf := int64(os.Geteuid()) == int64(s.uid)
 	if !isSelf {
 		command.SysProcAttr = &syscall.SysProcAttr{
 			Credential: &syscall.Credential{Uid: s.uid, Gid: s.gid, Groups: s.groups},

@@ -13,6 +13,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/kychongdev/kaze/internal/clamp"
+
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -355,7 +357,7 @@ func (s *Service) CreatePlan(ctx context.Context, params PlanParams, createdBy *
 			GroupID:        params.GroupID,
 			Frequency:      params.Frequency,
 			Weekday:        toInt16(params.Weekday),
-			MinuteOfDay:    int16(params.Minute), // #nosec G115 -- checked to be under 1440
+			MinuteOfDay:    clamp.Int16(int64(params.Minute)),
 			ContainerDays:  toInt32(params.ContainerDays),
 			ImageDays:      toInt32(params.ImageDays),
 			AllImages:      params.AllImages,
@@ -405,7 +407,7 @@ func (s *Service) UpdatePlan(ctx context.Context, id uuid.UUID, params PlanParam
 			GroupID:        params.GroupID,
 			Frequency:      params.Frequency,
 			Weekday:        toInt16(params.Weekday),
-			MinuteOfDay:    int16(params.Minute), // #nosec G115 -- checked to be under 1440
+			MinuteOfDay:    clamp.Int16(int64(params.Minute)),
 			ContainerDays:  toInt32(params.ContainerDays),
 			ImageDays:      toInt32(params.ImageDays),
 			AllImages:      params.AllImages,
@@ -636,7 +638,7 @@ func toInt16(value *int) *int16 {
 		return nil
 	}
 
-	converted := int16(*value) // #nosec G115 -- checked to be a weekday
+	converted := clamp.Int16(int64(*value))
 
 	return &converted
 }
@@ -646,7 +648,7 @@ func toInt32(value *int) *int32 {
 		return nil
 	}
 
-	converted := int32(*value) // #nosec G115 -- checked to be at most maxDays
+	converted := clamp.Int32(int64(*value))
 
 	return &converted
 }

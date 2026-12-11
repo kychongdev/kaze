@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -161,7 +162,7 @@ func (r *rig) log(t *testing.T) string {
 func fileSHA256(t *testing.T, path string) string {
 	t.Helper()
 
-	data, err := os.ReadFile(path) // #nosec G304 -- a file this test wrote
+	data, err := fs.ReadFile(os.DirFS(filepath.Dir(path)), filepath.Base(path))
 	require.NoError(t, err)
 
 	sum := sha256.Sum256(data)

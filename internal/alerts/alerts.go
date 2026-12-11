@@ -31,6 +31,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/kychongdev/kaze/internal/clamp"
+
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -647,7 +649,7 @@ func (s *Service) CreateRule(ctx context.Context, params RuleParams, createdBy *
 			ThresholdPct:    toFloat32(params.ThresholdPct),
 			ThresholdDays:   toInt32(params.ThresholdDays),
 			ThresholdCount:  toInt32(params.ThresholdCount),
-			DurationSeconds: int32(params.Duration / time.Second), // #nosec G115 -- checked to be at most a day
+			DurationSeconds: clamp.Int32(int64(params.Duration / time.Second)),
 			ServerID:        params.ServerID,
 			CheckID:         params.CheckID,
 			GroupID:         params.GroupID,
@@ -700,7 +702,7 @@ func (s *Service) UpdateRule(ctx context.Context, id uuid.UUID, params RuleParam
 			ThresholdPct:    toFloat32(params.ThresholdPct),
 			ThresholdDays:   toInt32(params.ThresholdDays),
 			ThresholdCount:  toInt32(params.ThresholdCount),
-			DurationSeconds: int32(params.Duration / time.Second), // #nosec G115 -- checked to be at most a day
+			DurationSeconds: clamp.Int32(int64(params.Duration / time.Second)),
 			ServerID:        params.ServerID,
 			CheckID:         params.CheckID,
 			GroupID:         params.GroupID,
@@ -762,7 +764,7 @@ func (s *Service) ListEvents(ctx context.Context, filter EventFilter) ([]Event, 
 		AllGroups: filter.AllGroups,
 		GroupIds:  filter.GroupIDs,
 		OnlyOpen:  filter.OnlyOpen,
-		MaxRows:   int32(limit), // #nosec G115 -- at most 200
+		MaxRows:   clamp.Int32(int64(limit)),
 	}
 
 	if params.GroupIds == nil {
@@ -1183,7 +1185,7 @@ func toInt32(value *int) *int32 {
 		return nil
 	}
 
-	return new(int32(*value)) // #nosec G115 -- checked to be at most 365
+	return new(clamp.Int32(int64(*value)))
 }
 
 func unique(ids []uuid.UUID) []uuid.UUID {

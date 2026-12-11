@@ -22,6 +22,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/kychongdev/kaze/internal/clamp"
+
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -164,7 +166,7 @@ func (s *Service) Open(ctx context.Context, serverID uuid.UUID, cols, rows uint)
 		return nil, ErrInvalidSize
 	}
 
-	size := tunnel.TerminalHeader{Cols: uint16(cols), Rows: uint16(rows)} // #nosec G115 -- checked against MaxTerminalSide above
+	size := tunnel.TerminalHeader{Cols: clamp.Uint16FromUint(uint64(cols)), Rows: clamp.Uint16FromUint(uint64(rows))}
 
 	stream, err := s.opener.OpenTerminal(ctx, serverID, size)
 	if err != nil {
@@ -327,7 +329,7 @@ func (s *Session) HasEnded() bool {
 		return true
 	}
 
-	reason := tunnel.ClosedReason(s.closedReason.Load()) // #nosec G115 -- holds one byte
+	reason := tunnel.ClosedReason(clamp.Uint8FromUint(uint64(s.closedReason.Load())))
 	switch reason {
 	case tunnel.ClosedIdle, tunnel.ClosedEnded, tunnel.ClosedAgentStopping:
 		return true
@@ -348,7 +350,7 @@ func (s *Session) Read(output []byte) (int, error) {
 		}
 
 		if reason := s.closedReason.Load(); reason != 0 {
-			return 0, &ClosedError{Reason: tunnel.ClosedReason(reason)} // #nosec G115 -- holds one byte
+			return 0, &ClosedError{Reason: tunnel.ClosedReason(clamp.Uint8FromUint(uint64(reason)))}
 		}
 
 		frame, err := tunnel.ReadFrame(s.stream, s.buffer)
@@ -415,7 +417,7 @@ func (s *Session) Resize(_ context.Context, cols, rows uint) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 
-	if err := tunnel.WriteResize(s.stream, uint16(cols), uint16(rows)); err != nil { // #nosec G115 -- checked against MaxTerminalSide above
+	if err := tunnel.WriteResize(s.stream, clamp.Uint16FromUint(uint64(cols)), clamp.Uint16FromUint(uint64(rows))); err != nil {
 		return fmt.Errorf("resizing terminal: %w", err)
 	}
 

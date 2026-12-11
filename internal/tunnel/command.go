@@ -1,7 +1,6 @@
 package tunnel
 
 import (
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -201,9 +200,7 @@ func WriteOutput(w io.Writer, kind OutputKind, data []byte) error {
 
 // WriteOutputExit sends the command's exit code. It is the last frame.
 func WriteOutputExit(w io.Writer, code int32) error {
-	payload := binary.BigEndian.AppendUint32(make([]byte, 0, exitPayloadBytes), uint32(code)) // #nosec G115 -- the bits are kept; ReadOutput turns them back
-
-	return writeFrame(w, FrameKind(OutputExit), payload)
+	return writeFrame(w, FrameKind(OutputExit), appendCode(code))
 }
 
 // WriteOutputInstalled says the command's files are written on the server.
@@ -230,7 +227,7 @@ func ReadOutput(r io.Reader, buffer []byte) (Output, error) {
 			return Output{}, fmt.Errorf("%w: exit frame has the wrong size", errProtocol)
 		}
 
-		return Output{Kind: OutputExit, Code: int32(binary.BigEndian.Uint32(payload))}, nil // #nosec G115 -- the bits WriteOutputExit sent
+		return Output{Kind: OutputExit, Code: readCode(payload)}, nil
 	case OutputInstalled:
 		if len(payload) != 0 {
 			return Output{}, fmt.Errorf("%w: installed frame has a payload", errProtocol)

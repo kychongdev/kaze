@@ -24,6 +24,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/kychongdev/kaze/internal/clamp"
+
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -282,7 +284,7 @@ func (s *Service) CreateCheck(ctx context.Context, params Params, createdBy *uui
 		Port:            tcpNumber(params, params.Port),
 		TimeoutSeconds:  seconds(params.Timeout),
 		IntervalSeconds: seconds(params.Interval),
-		FailuresToDown:  int32(params.FailuresToDown), // #nosec G115 -- checked to be at most 10
+		FailuresToDown:  clamp.Int32(int64(params.FailuresToDown)),
 		IsEnabled:       params.IsEnabled,
 		CreatedBy:       createdBy,
 	})
@@ -343,7 +345,7 @@ func (s *Service) UpdateCheck(ctx context.Context, id uuid.UUID, params Params, 
 			Port:            tcpNumber(params, params.Port),
 			TimeoutSeconds:  seconds(params.Timeout),
 			IntervalSeconds: seconds(params.Interval),
-			FailuresToDown:  int32(params.FailuresToDown), // #nosec G115 -- checked to be at most 10
+			FailuresToDown:  clamp.Int32(int64(params.FailuresToDown)),
 			IsEnabled:       params.IsEnabled,
 			ReadUpdatedAt:   readUpdatedAt,
 		})
@@ -651,7 +653,7 @@ func httpNumber(params Params, value int) *int32 {
 		return nil
 	}
 
-	return new(int32(value)) // #nosec G115 -- a status code, checked
+	return new(clamp.Int32(int64(value)))
 }
 
 func tcpNumber(params Params, value int) *int32 {
@@ -659,9 +661,9 @@ func tcpNumber(params Params, value int) *int32 {
 		return nil
 	}
 
-	return new(int32(value)) // #nosec G115 -- a port, checked
+	return new(clamp.Int32(int64(value)))
 }
 
 func seconds(span time.Duration) int32 {
-	return int32(span / time.Second) // #nosec G115 -- checked to be at most an hour
+	return clamp.Int32(int64(span / time.Second))
 }

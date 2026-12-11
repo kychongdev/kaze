@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kychongdev/kaze/internal/clamp"
+
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
@@ -212,10 +214,10 @@ func (s *Service) CreatePlan(ctx context.Context, params PlanParams, createdBy *
 			Command:          params.Command,
 			Frequency:        params.Frequency,
 			Weekday:          toInt16(params.Weekday),
-			MinuteOfDay:      int16(params.Minute),      // #nosec G115 -- checked to be under 1440
-			KeepDaily:        int16(params.KeepDaily),   // #nosec G115 -- checked to be at most maxKeep
-			KeepWeekly:       int16(params.KeepWeekly),  // #nosec G115 -- checked to be at most maxKeep
-			KeepMonthly:      int16(params.KeepMonthly), // #nosec G115 -- checked to be at most maxKeep
+			MinuteOfDay:      clamp.Int16(int64(params.Minute)),
+			KeepDaily:        clamp.Int16(int64(params.KeepDaily)),
+			KeepWeekly:       clamp.Int16(int64(params.KeepWeekly)),
+			KeepMonthly:      clamp.Int16(int64(params.KeepMonthly)),
 			IsEnabled:        params.IsEnabled,
 			NextRunAt:        NextRun(params, s.now(), s.location),
 			CreatedBy:        createdBy,
@@ -263,10 +265,10 @@ func (s *Service) UpdatePlan(ctx context.Context, id uuid.UUID, params PlanParam
 			Command:          params.Command,
 			Frequency:        params.Frequency,
 			Weekday:          toInt16(params.Weekday),
-			MinuteOfDay:      int16(params.Minute),      // #nosec G115 -- checked to be under 1440
-			KeepDaily:        int16(params.KeepDaily),   // #nosec G115 -- checked to be at most maxKeep
-			KeepWeekly:       int16(params.KeepWeekly),  // #nosec G115 -- checked to be at most maxKeep
-			KeepMonthly:      int16(params.KeepMonthly), // #nosec G115 -- checked to be at most maxKeep
+			MinuteOfDay:      clamp.Int16(int64(params.Minute)),
+			KeepDaily:        clamp.Int16(int64(params.KeepDaily)),
+			KeepWeekly:       clamp.Int16(int64(params.KeepWeekly)),
+			KeepMonthly:      clamp.Int16(int64(params.KeepMonthly)),
 			IsEnabled:        params.IsEnabled,
 			NextRunAt:        NextRun(params, s.now(), s.location),
 			ReadUpdatedAt:    readUpdatedAt,
@@ -532,7 +534,7 @@ func toInt16(value *int) *int16 {
 		return nil
 	}
 
-	converted := int16(*value) // #nosec G115 -- a weekday, checked to be 0 to 6
+	converted := clamp.Int16(int64(*value))
 
 	return &converted
 }

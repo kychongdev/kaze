@@ -19,6 +19,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/kychongdev/kaze/internal/clamp"
+
 	"golang.org/x/crypto/ssh"
 )
 
@@ -202,8 +204,7 @@ func (s *Server) session(channel ssh.Channel, requests <-chan *ssh.Request) {
 
 		code := s.exec(channel, payload.Command)
 
-		status := make([]byte, 4)
-		binary.BigEndian.PutUint32(status, uint32(code)) // #nosec G115 -- exit codes are small
+		status := binary.BigEndian.AppendUint32(nil, clamp.Uint32(int64(code)))
 		_, _ = channel.SendRequest("exit-status", false, status)
 
 		return

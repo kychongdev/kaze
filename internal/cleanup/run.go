@@ -12,6 +12,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/kychongdev/kaze/internal/clamp"
+
 	"github.com/google/uuid"
 
 	"github.com/kychongdev/kaze/internal/audit"
@@ -728,7 +730,7 @@ func (s *Service) ListRuns(ctx context.Context, filter RunFilter) ([]Run, error)
 		AllGroups: filter.AllGroups,
 		GroupIds:  filter.GroupIDs,
 		PlanID:    filter.PlanID,
-		MaxRows:   int32(min(limit, maxListedRuns)), // #nosec G115 -- at most maxListedRuns
+		MaxRows:   clamp.Int32(int64(min(limit, maxListedRuns))),
 	}
 
 	if params.GroupIds == nil {

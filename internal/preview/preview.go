@@ -20,6 +20,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kychongdev/kaze/internal/clamp"
+
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -132,7 +134,7 @@ func (s *Service) Create(ctx context.Context, params CreateParams) (Preview, err
 		return Preview{}, ErrInvalidPort
 	}
 
-	target := tunnel.TCPHeader{Container: params.ContainerName, Port: uint16(params.Port)} // #nosec G115 -- checked against maxPort above
+	target := tunnel.TCPHeader{Container: params.ContainerName, Port: clamp.Uint16(int64(params.Port))}
 	if !target.IsValid() {
 		return Preview{}, ErrInvalidContainer
 	}
@@ -148,7 +150,7 @@ func (s *Service) Create(ctx context.Context, params CreateParams) (Preview, err
 			ServerID:      params.ServerID,
 			ContainerID:   params.ContainerID,
 			ContainerName: params.ContainerName,
-			Port:          int32(params.Port), // #nosec G115 -- checked against maxPort above
+			Port:          clamp.Int32(int64(params.Port)),
 			Name:          newName(),
 			CreatedBy:     &params.CreatedBy,
 		})
@@ -165,7 +167,7 @@ func (s *Service) Create(ctx context.Context, params CreateParams) (Preview, err
 		existing, err := s.queries.GetPreviewOfContainerPort(ctx, store.GetPreviewOfContainerPortParams{
 			ServerID:      params.ServerID,
 			ContainerName: params.ContainerName,
-			Port:          int32(params.Port), // #nosec G115 -- checked against maxPort above
+			Port:          clamp.Int32(int64(params.Port)),
 		})
 		if err == nil {
 			return s.Get(ctx, existing.ID)

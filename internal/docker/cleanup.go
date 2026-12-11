@@ -4,11 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/kychongdev/kaze/internal/clamp"
 
 	cerrdefs "github.com/containerd/errdefs"
 	"github.com/distribution/reference"
@@ -324,7 +325,7 @@ func pruneBuildCache(ctx context.Context, docker *client.Client, age time.Durati
 		return 0, 0, err
 	}
 
-	reclaimed := int64(min(report.Report.SpaceReclaimed, uint64(math.MaxInt64))) // #nosec G115 -- capped just here
+	reclaimed := clamp.Int64FromUint(report.Report.SpaceReclaimed)
 
 	return len(report.Report.CachesDeleted), reclaimed, nil
 }

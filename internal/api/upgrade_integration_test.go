@@ -4,6 +4,7 @@ package api
 
 import (
 	"context"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -131,7 +132,7 @@ func TestUpgradeAgent_Offline(t *testing.T) {
 func readFile(t *testing.T, path string) []byte {
 	t.Helper()
 
-	content, err := os.ReadFile(path) // #nosec G304 -- a file of the test
+	content, err := fs.ReadFile(os.DirFS(filepath.Dir(path)), filepath.Base(path))
 	require.NoError(t, err)
 
 	return content

@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/kychongdev/kaze/internal/clamp"
+
 	"github.com/jackc/pgx/v5"
 
 	"github.com/kychongdev/kaze/internal/docker"
@@ -147,7 +149,7 @@ func (s *Service) dial(ctx context.Context, _, address string) (net.Conn, error)
 		return nil, fmt.Errorf("looking up preview: %w", err)
 	}
 
-	target := tunnel.TCPHeader{Container: row.ContainerName, Port: uint16(row.Port)} // #nosec G115 -- the table only holds ports from 1 to 65535
+	target := tunnel.TCPHeader{Container: row.ContainerName, Port: clamp.Uint16(int64(row.Port))}
 
 	conn, err := s.opener.OpenTCP(ctx, row.ServerID, target)
 	if err != nil {

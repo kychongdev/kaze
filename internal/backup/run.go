@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kychongdev/kaze/internal/clamp"
+
 	"github.com/google/uuid"
 
 	"github.com/kychongdev/kaze/internal/audit"
@@ -946,7 +948,7 @@ func pageSize(limit int) int32 {
 		limit = defaultListed
 	}
 
-	return int32(min(limit, maxListed)) // #nosec G115 -- at most maxListed
+	return clamp.Int32(int64(min(limit, maxListed)))
 }
 
 func toRun(row store.BackupRun) Run {

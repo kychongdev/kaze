@@ -4,6 +4,8 @@ import (
 	"context"
 	"time"
 
+	"github.com/kychongdev/kaze/internal/clamp"
+
 	"github.com/kychongdev/kaze/internal/access"
 	"github.com/kychongdev/kaze/internal/api/openapi"
 	"github.com/kychongdev/kaze/internal/metrics"
@@ -192,5 +194,5 @@ func toAPIHistory(history metrics.History) openapi.MetricsHistory {
 // clampInt64 converts a count the protocol already capped at the largest
 // int64.
 func clampInt64(value uint64) int64 {
-	return int64(min(value, uint64(1<<63-1))) // #nosec G115 -- capped just here
+	return clamp.Int64FromUint(value)
 }

@@ -7,6 +7,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/kychongdev/kaze/internal/clamp"
+
 	"github.com/google/uuid"
 
 	"github.com/kychongdev/kaze/internal/store"
@@ -286,11 +288,11 @@ func (s *Service) record(ctx context.Context, check Check, found outcome, state 
 	}
 
 	if found.hasAnswer {
-		result.ResponseMs = new(int32(found.responseTime / time.Millisecond)) // #nosec G115 -- at most the timeout, a minute
+		result.ResponseMs = new(clamp.Int32(int64(found.responseTime / time.Millisecond)))
 	}
 
 	if found.statusCode != 0 {
-		result.StatusCode = new(int32(found.statusCode)) // #nosec G115 -- an HTTP status code
+		result.StatusCode = new(clamp.Int32(int64(found.statusCode)))
 	}
 
 	var problem *string
