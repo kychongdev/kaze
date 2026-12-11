@@ -3082,6 +3082,9 @@ paths:
       tags: [cleanup]
       operationId: updateCleanupPlan
       summary: Replace a plan's settings. Turning it off drops the runs that wait for a server.
+      description: |
+        Refused with 409 when the plan was changed since the `updated_at` the
+        request names, so that one person's change does not undo another's.
       x-kaze-access: permission:system.prune
       x-kaze-audit: cleanup_plan.update
       requestBody:
@@ -3089,7 +3092,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/CleanupPlanRequest"
+              $ref: "#/components/schemas/CleanupPlanUpdate"
       responses:
         "200":
           description: Updated.
@@ -3125,9 +3128,7 @@ paths:
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  $ref: "#/components/schemas/CleanupPreview"
+                $ref: "#/components/schemas/CleanupPreviews"
         default:
           $ref: "#/components/responses/Problem"
 
@@ -3137,18 +3138,26 @@ paths:
     post:
       tags: [cleanup]
       operationId: runCleanupPlan
-      summary: Run the plan on each of its servers now. A server that is offline is cleaned up when it is back.
+      summary: Run the plan now on the servers of its preview.
+      description: |
+        Runs on the servers the request names, that the plan still covers and
+        that are online; the others are left out and say why. Refused with 409
+        when the plan was changed since the preview was made.
       x-kaze-access: permission:system.prune
       x-kaze-audit: cleanup_plan.run
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CleanupRunRequest"
       responses:
         "202":
           description: The runs that were queued. A server the plan already waits for is not queued again.
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  $ref: "#/components/schemas/CleanupRun"
+                $ref: "#/components/schemas/CleanupRunsStarted"
         default:
           $ref: "#/components/responses/Problem"
 
@@ -3185,6 +3194,21 @@ paths:
                 type: array
                 items:
                   $ref: "#/components/schemas/CleanupRun"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /cleanup-runs/{runId}:
+    parameters:
+      - $ref: "#/components/parameters/RunId"
+    delete:
+      tags: [cleanup]
+      operationId: cancelCleanupRun
+      summary: Cancel a run that waits for its server. A run that started cannot be cancelled.
+      x-kaze-access: permission:system.prune
+      x-kaze-audit: cleanup_run.cancel
+      responses:
+        "204":
+          description: Cancelled.
         default:
           $ref: "#/components/responses/Problem"
 
@@ -6630,7 +6654,7 @@ components:
           type: integer
           minimum: 0
           maximum: 3650
-          description: Removes containers that stopped at least this many days ago. Absent leaves containers alone.
+          description: Removes containers that stopped at least this many days ago, and never less than ten minutes ago. Absent leaves containers alone.
         image_days:
           type: integer
           minimum: 0
@@ -6656,6 +6680,17 @@ components:
           items:
             type: string
             format: uuid
+
+    CleanupPlanUpdate:
+      allOf:
+        - $ref: "#/components/schemas/CleanupPlanRequest"
+        - type: object
+          required: [updated_at]
+          properties:
+            updated_at:
+              type: string
+              format: date-time
+              description: The plan's `updated_at` when it was read.
 
     CleanupPlan:
       allOf:
@@ -6689,6 +6724,69 @@ components:
           type: integer
           format: int64
           description: An image's size in bytes, layers it shares with other images included.
+
+    CleanupPreviews:
+      type: object
+      required: [plan_updated_at, looked_at, servers]
+      properties:
+        plan_updated_at:
+          type: string
+          format: date-time
+          description: The plan's `updated_at` the preview was made for. A run names it.
+        looked_at:
+          type: string
+          format: date-time
+        servers:
+          type: array
+          items:
+            $ref: "#/components/schemas/CleanupPreview"
+
+    CleanupRunRequest:
+      type: object
+      required: [plan_updated_at, server_ids]
+      properties:
+        plan_updated_at:
+          type: string
+          format: date-time
+          description: The `plan_updated_at` of the preview the run follows.
+        server_ids:
+          type: array
+          minItems: 1
+          maxItems: 1000
+          items:
+            type: string
+            format: uuid
+
+    CleanupRunsStarted:
+      type: object
+      required: [runs, waiting_server_ids, left_out]
+      properties:
+        runs:
+          type: array
+          items:
+            $ref: "#/components/schemas/CleanupRun"
+        waiting_server_ids:
+          type: array
+          description: The servers whose run waits for another job there, such as a backup, to end.
+          items:
+            type: string
+            format: uuid
+        left_out:
+          type: array
+          items:
+            $ref: "#/components/schemas/CleanupLeftOut"
+
+    CleanupLeftOut:
+      type: object
+      required: [server_id, reason]
+      properties:
+        server_id:
+          type: string
+          format: uuid
+        server_name:
+          type: string
+        reason:
+          type: string
 
     CleanupPreview:
       type: object

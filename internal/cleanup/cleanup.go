@@ -23,6 +23,7 @@ import (
 	"github.com/kychongdev/kaze/internal/fleet"
 	"github.com/kychongdev/kaze/internal/hub"
 	"github.com/kychongdev/kaze/internal/schedule"
+	"github.com/kychongdev/kaze/internal/serverjob"
 	"github.com/kychongdev/kaze/internal/store"
 )
 
@@ -52,6 +53,14 @@ var (
 	// ErrInvalid is returned for settings that cannot be used. The error is
 	// an *InvalidError that says why.
 	ErrInvalid = errors.New("cleanup: invalid settings")
+	// ErrChanged is returned for a change to a plan that someone else
+	// changed since it was read.
+	ErrChanged = errors.New("cleanup: the plan was changed")
+	// ErrChangedSincePreview is returned for a run of a plan that was
+	// changed since its preview.
+	ErrChangedSincePreview = errors.New("cleanup: the plan was changed since its preview")
+	// ErrStarted is returned for cancelling a run that started.
+	ErrStarted = errors.New("cleanup: the run started")
 )
 
 // InvalidError says what is wrong with a plan's settings. It matches
@@ -165,6 +174,10 @@ type Service struct {
 	logger   *slog.Logger
 
 	location *time.Location
+	// kept are images that stay whatever a plan says, such as the one
+	// backups mount volumes in.
+	kept     []string
+	jobs     *serverjob.Locks
 	now      func() time.Time
 	sweep    time.Duration
 	pause    time.Duration
@@ -199,6 +212,23 @@ func WithSweep(interval time.Duration) Option {
 // WithPause sets the pause between two things a run removes.
 func WithPause(pause time.Duration) Option {
 	return func(s *Service) { s.pause = pause }
+}
+
+// WithKeptImages names images that stay whatever a plan says.
+func WithKeptImages(images ...string) Option {
+	return func(s *Service) {
+		for _, image := range images {
+			if image = strings.TrimSpace(image); image != "" {
+				s.kept = append(s.kept, image)
+			}
+		}
+	}
+}
+
+// WithJobs sets what keeps a cleanup apart from the other jobs of the
+// same server, such as backups.
+func WithJobs(jobs *serverjob.Locks) Option {
+	return func(s *Service) { s.jobs = jobs }
 }
 
 // WithLocation sets the time zone a plan's time of day is in.
@@ -245,9 +275,19 @@ func New(
 	return s
 }
 
-// TimeZone is the name of the time zone plans run in, such as "UTC".
+// TimeZone is the name of the time zone plans run in, such as "UTC" or
+// "Asia/Singapore". Kaze's own zone, which has no name to show, is its
+// offset from UTC now, such as "UTC+08:00".
 func (s *Service) TimeZone() string {
-	return s.location.String()
+	return zoneName(s.location, s.now())
+}
+
+func zoneName(location *time.Location, now time.Time) string {
+	if name := location.String(); name != "Local" {
+		return name
+	}
+
+	return "UTC" + now.In(location).Format("-07:00")
 }
 
 // ListPlans returns every plan.
@@ -339,8 +379,9 @@ func (s *Service) CreatePlan(ctx context.Context, params PlanParams, createdBy *
 }
 
 // UpdatePlan replaces a plan's settings. Runs that wait for a server keep
-// waiting, unless the plan is turned off.
-func (s *Service) UpdatePlan(ctx context.Context, id uuid.UUID, params PlanParams) (Plan, error) {
+// waiting, unless the plan is turned off. readUpdatedAt is the plan's
+// UpdatedAt when it was read: a plan changed since is ErrChanged.
+func (s *Service) UpdatePlan(ctx context.Context, id uuid.UUID, params PlanParams, readUpdatedAt time.Time) (Plan, error) {
 	params, err := checkPlan(params)
 	if err != nil {
 		return Plan{}, err
@@ -372,12 +413,17 @@ func (s *Service) UpdatePlan(ctx context.Context, id uuid.UUID, params PlanParam
 			Networks:       params.Networks,
 			IsEnabled:      params.IsEnabled,
 			NextRunAt:      NextRun(params, s.now(), s.location),
+			ReadUpdatedAt:  readUpdatedAt,
 		})
-		if err != nil {
-			if store.IsNotFound(err) {
-				return ErrNotFound
+		if store.IsNotFound(err) {
+			if _, getErr := queries.GetCleanupPlan(ctx, id); getErr != nil {
+				return notFoundOr(getErr, "getting cleanup plan")
 			}
 
+			return ErrChanged
+		}
+
+		if err != nil {
 			return scopeErrorOr(err, "updating cleanup plan")
 		}
 

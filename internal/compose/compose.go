@@ -24,6 +24,7 @@ import (
 	"github.com/kychongdev/kaze/internal/docker"
 	"github.com/kychongdev/kaze/internal/fleet"
 	"github.com/kychongdev/kaze/internal/secret"
+	"github.com/kychongdev/kaze/internal/serverjob"
 	"github.com/kychongdev/kaze/internal/store"
 	"github.com/kychongdev/kaze/internal/tunnel"
 )
@@ -60,6 +61,8 @@ var (
 	ErrInvalidName = errors.New("compose: invalid project name")
 	// ErrBusy is returned while another action runs for the same project.
 	ErrBusy = errors.New("compose: another action is running for this project")
+	// ErrCleaning is returned while a cleanup runs on the server.
+	ErrCleaning = errors.New("compose: a cleanup is running on the server")
 	// ErrConnectionLost is returned when the agent went away before the
 	// command ended. The command may still be running on the server.
 	ErrConnectionLost = errors.New("compose: connection to the agent was lost")
@@ -198,6 +201,7 @@ type Service struct {
 	containers ContainerLister
 	logins     LoginSource
 	notifier   Notifier
+	jobs       *serverjob.Locks
 	logger     *slog.Logger
 
 	// wake carries the projects a hook was called for to Run.
@@ -223,6 +227,14 @@ type Option func(*Service)
 func WithNotifier(notifier Notifier) Option {
 	return func(s *Service) {
 		s.notifier = notifier
+	}
+}
+
+// WithJobs sets what keeps actions apart from a cleanup of the same
+// server.
+func WithJobs(jobs *serverjob.Locks) Option {
+	return func(s *Service) {
+		s.jobs = jobs
 	}
 }
 
@@ -491,8 +503,28 @@ func (s *Service) seal(files Files) (composeEnc, envEnc []byte, err error) {
 }
 
 // lock marks a project busy for the length of one action. It returns
-// ErrBusy when another action runs for it.
+// ErrBusy when another action runs for it, and ErrCleaning while a
+// cleanup runs on the server.
 func (s *Service) lock(serverID uuid.UUID, name string) (unlock func(), err error) {
+	unlockProject, err := s.lockProject(serverID, name)
+	if err != nil {
+		return nil, err
+	}
+
+	done, isStarted := s.jobs.Start(serverID)
+	if !isStarted {
+		unlockProject()
+
+		return nil, ErrCleaning
+	}
+
+	return func() {
+		done()
+		unlockProject()
+	}, nil
+}
+
+func (s *Service) lockProject(serverID uuid.UUID, name string) (unlock func(), err error) {
 	key := projectKey{serverID: serverID, name: name}
 
 	s.mu.Lock()
@@ -514,14 +546,25 @@ func (s *Service) lock(serverID uuid.UUID, name string) (unlock func(), err erro
 }
 
 // waitLock marks a project busy as lock does, waiting for an action that
-// runs for it to end first. It returns ctx's error when ctx ends first.
+// runs for it, and a cleanup of the server, to end first. It returns
+// ctx's error when ctx ends first.
 func (s *Service) waitLock(ctx context.Context, serverID uuid.UUID, name string) (unlock func(), err error) {
 	key := projectKey{serverID: serverID, name: name}
 
 	for {
-		unlock, err := s.lock(serverID, name)
+		unlockProject, err := s.lockProject(serverID, name)
 		if err == nil {
-			return unlock, nil
+			done, err := s.jobs.WaitStart(ctx, serverID)
+			if err != nil {
+				unlockProject()
+
+				return nil, err
+			}
+
+			return func() {
+				done()
+				unlockProject()
+			}, nil
 		}
 
 		s.mu.Lock()

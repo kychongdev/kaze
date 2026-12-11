@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -38,8 +39,20 @@ const (
 	maxNames = 200
 	// maxFailures is how many failures a run keeps.
 	maxFailures = 50
-	// previewTimeout is how long a preview waits for one server.
-	previewTimeout = time.Minute
+	// previewTimeout is how long a preview waits for one server, and
+	// previewLimit how long for all of them: a preview answers well within
+	// the minute the HTTP server gives it.
+	previewTimeout = 20 * time.Second
+	previewLimit   = 45 * time.Second
+)
+
+// Why a server was left out of a run from "Clean up now".
+const (
+	reasonOffline   = "The server is offline."
+	reasonUncovered = "The plan does not cover this server anymore."
+	// reasonTooLong is a server's preview when the preview as a whole ran
+	// out of time.
+	reasonTooLong = "Kaze stopped waiting for this server: the preview took too long."
 )
 
 // Why a run could not finish, as the dashboard shows it.
@@ -200,18 +213,83 @@ func (s *Service) queueDue(ctx context.Context) error {
 	return nil
 }
 
-// RunNow queues a run of a plan on each of its servers now, and returns
-// the runs that were added: a server the plan waits for already is not
-// queued again.
-func (s *Service) RunNow(ctx context.Context, planID uuid.UUID, userID *uuid.UUID) ([]Run, error) {
-	plan, err := s.GetPlan(ctx, planID)
+// RunRequest is a run from "Clean up now", after a preview.
+type RunRequest struct {
+	PlanID uuid.UUID
+	// PlanUpdatedAt is the plan's UpdatedAt the preview was made for.
+	PlanUpdatedAt time.Time
+	// ServerIDs are the servers the preview showed.
+	ServerIDs []uuid.UUID
+	UserID    *uuid.UUID
+}
+
+// LeftOut is a server a run from "Clean up now" did not go to.
+type LeftOut struct {
+	ServerID   uuid.UUID
+	ServerName string
+	Reason     string
+}
+
+// Started is what "Clean up now" did.
+type Started struct {
+	// Runs were queued: a server the plan waits for already is not queued
+	// again.
+	Runs []Run
+	// Waiting are the servers whose run waits for another job there.
+	Waiting []uuid.UUID
+	LeftOut []LeftOut
+}
+
+// RunNow queues a run of a plan now on the servers of its preview that
+// the plan still covers and that are online. A plan changed since its
+// preview is ErrChangedSincePreview.
+func (s *Service) RunNow(ctx context.Context, request RunRequest) (Started, error) {
+	plan, err := s.GetPlan(ctx, request.PlanID)
 	if err != nil {
-		return nil, err
+		return Started{}, err
 	}
 
-	runs, err := s.queue(ctx, plan, TriggerManual, userID)
+	if !plan.UpdatedAt.Equal(request.PlanUpdatedAt) {
+		return Started{}, ErrChangedSincePreview
+	}
+
+	covered, err := s.ServersOf(ctx, plan.PlanParams)
 	if err != nil {
-		return nil, err
+		return Started{}, err
+	}
+
+	byID := make(map[uuid.UUID]fleet.Server, len(covered))
+	for _, server := range covered {
+		byID[server.ID] = server
+	}
+
+	var (
+		started Started
+		servers []fleet.Server
+	)
+
+	for _, id := range uniqueIDs(request.ServerIDs) {
+		server, isCovered := byID[id]
+
+		switch {
+		case !isCovered:
+			started.LeftOut = append(started.LeftOut, LeftOut{ServerID: id, Reason: reasonUncovered})
+		case s.agents.Status(id) != hub.StatusOnline:
+			started.LeftOut = append(started.LeftOut, LeftOut{ServerID: id, ServerName: server.Name, Reason: reasonOffline})
+		default:
+			servers = append(servers, server)
+		}
+	}
+
+	started.Runs, err = s.queueOn(ctx, plan, servers, TriggerManual, request.UserID)
+	if err != nil {
+		return Started{}, err
+	}
+
+	for _, server := range servers {
+		if s.isBusy(server.ID) {
+			started.Waiting = append(started.Waiting, server.ID)
+		}
 	}
 
 	select {
@@ -219,7 +297,60 @@ func (s *Service) RunNow(ctx context.Context, planID uuid.UUID, userID *uuid.UUI
 	default:
 	}
 
-	return runs, nil
+	return started, nil
+}
+
+// CancelRun drops a run that waits for its server. A run that started is
+// ErrStarted.
+func (s *Service) CancelRun(ctx context.Context, runID uuid.UUID) error {
+	deleted, err := s.queries.CancelWaitingCleanupRun(ctx, runID)
+	if err != nil {
+		return fmt.Errorf("cancelling cleanup run: %w", err)
+	}
+
+	if deleted > 0 {
+		return nil
+	}
+
+	if _, err := s.queries.GetCleanupRun(ctx, runID); err != nil {
+		return notFoundOr(err, "getting cleanup run")
+	}
+
+	return ErrStarted
+}
+
+// GetRun returns one run.
+func (s *Service) GetRun(ctx context.Context, runID uuid.UUID) (Run, error) {
+	row, err := s.queries.GetCleanupRun(ctx, runID)
+	if err != nil {
+		return Run{}, notFoundOr(err, "getting cleanup run")
+	}
+
+	return toRun(row), nil
+}
+
+// isBusy reports whether a run on a server would wait now: a cleanup or
+// another job runs there.
+func (s *Service) isBusy(serverID uuid.UUID) bool {
+	s.runningMu.Lock()
+	isRunning := s.running[serverID]
+	s.runningMu.Unlock()
+
+	return isRunning || s.jobs.IsBusy(serverID)
+}
+
+func uniqueIDs(ids []uuid.UUID) []uuid.UUID {
+	seen := make(map[uuid.UUID]bool, len(ids))
+	result := make([]uuid.UUID, 0, len(ids))
+
+	for _, id := range ids {
+		if !seen[id] {
+			seen[id] = true
+			result = append(result, id)
+		}
+	}
+
+	return result
 }
 
 func (s *Service) queue(ctx context.Context, plan Plan, trigger string, userID *uuid.UUID) ([]Run, error) {
@@ -228,6 +359,10 @@ func (s *Service) queue(ctx context.Context, plan Plan, trigger string, userID *
 		return nil, err
 	}
 
+	return s.queueOn(ctx, plan, servers, trigger, userID)
+}
+
+func (s *Service) queueOn(ctx context.Context, plan Plan, servers []fleet.Server, trigger string, userID *uuid.UUID) ([]Run, error) {
 	runs := make([]Run, 0, len(servers))
 
 	for _, server := range servers {
@@ -277,8 +412,19 @@ func (s *Service) startWaiting(ctx context.Context) error {
 			continue
 		}
 
+		// A backup, restore or Compose action on the server may have
+		// stopped containers, or pulled images it has not started yet:
+		// the run waits for it to end.
+		done, isStarted := s.jobs.StartCleanup(*row.ServerID)
+		if !isStarted {
+			s.release(*row.ServerID)
+
+			continue
+		}
+
 		s.workers.Go(func() {
 			defer s.release(*row.ServerID)
+			defer done()
 
 			s.runOne(ctx, row)
 		})
@@ -418,7 +564,7 @@ func (s *Service) execute(ctx context.Context, serverID uuid.UUID, plan Plan) (d
 }
 
 // rulesFor is what a plan removes from a server: the images its Compose
-// projects run stay.
+// projects run stay, and the images Kaze itself needs.
 func (s *Service) rulesFor(ctx context.Context, serverID uuid.UUID, plan PlanParams) (docker.CleanupRules, error) {
 	rules := plan.Rules()
 
@@ -428,7 +574,7 @@ func (s *Service) rulesFor(ctx context.Context, serverID uuid.UUID, plan PlanPar
 			return docker.CleanupRules{}, err
 		}
 
-		rules.KeptImages = kept
+		rules.KeptImages = append(slices.Clone(s.kept), kept...)
 	}
 
 	return rules, nil
@@ -613,12 +759,15 @@ func (s *Service) ListRuns(ctx context.Context, filter RunFilter) ([]Run, error)
 }
 
 // Preview returns what a plan would remove from each of its servers now.
-// Servers that are offline say so.
+// Servers that are offline, or that did not answer in time, say so.
 func (s *Service) Preview(ctx context.Context, plan PlanParams) ([]ServerPreview, error) {
 	servers, err := s.ServersOf(ctx, plan)
 	if err != nil {
 		return nil, err
 	}
+
+	all, cancel := context.WithTimeout(ctx, previewLimit)
+	defer cancel()
 
 	previews := make([]ServerPreview, len(servers))
 	limit := make(chan struct{}, maxWorkers)
@@ -635,10 +784,14 @@ func (s *Service) Preview(ctx context.Context, plan PlanParams) ([]ServerPreview
 		}
 
 		wait.Go(func() {
-			limit <- struct{}{}
-			defer func() { <-limit }()
+			select {
+			case limit <- struct{}{}:
+				defer func() { <-limit }()
 
-			previews[i].Unused, previews[i].Error = s.previewOne(ctx, server.ID, plan)
+				previews[i].Unused, previews[i].Error = s.previewOne(all, server.ID, plan)
+			case <-all.Done():
+				previews[i].Error = reasonTooLong
+			}
 		})
 	}
 
@@ -651,8 +804,8 @@ func (s *Service) Preview(ctx context.Context, plan PlanParams) ([]ServerPreview
 	return previews, nil
 }
 
-func (s *Service) previewOne(ctx context.Context, serverID uuid.UUID, plan PlanParams) (docker.Unused, string) {
-	ctx, cancel := context.WithTimeout(ctx, previewTimeout)
+func (s *Service) previewOne(all context.Context, serverID uuid.UUID, plan PlanParams) (docker.Unused, string) {
+	ctx, cancel := context.WithTimeout(all, previewTimeout)
 	defer cancel()
 
 	rules, err := s.rulesFor(ctx, serverID, plan)
@@ -667,8 +820,10 @@ func (s *Service) previewOne(ctx context.Context, serverID uuid.UUID, plan PlanP
 	switch {
 	case errors.Is(err, docker.ErrOffline):
 		return docker.Unused{}, "The server is offline. It is cleaned up when it is back."
+	case all.Err() != nil:
+		return docker.Unused{}, reasonTooLong
 	case errors.Is(err, context.DeadlineExceeded):
-		return docker.Unused{}, "The server did not answer within a minute."
+		return docker.Unused{}, "The server did not answer within 20 seconds."
 	}
 
 	if dockerErr, ok := errors.AsType[*docker.Error](err); ok {

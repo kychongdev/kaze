@@ -21,13 +21,18 @@ import (
 // from every cleanup.
 const KeepLabel = "kaze.keep"
 
+// MinStoppedAge is how long a container stays after it stopped, whatever
+// a plan says: Kaze or a person may have stopped it for a moment, such as
+// for a backup or while Compose makes it again.
+const MinStoppedAge = 10 * time.Minute
+
 // predefinedNetworks are Docker's own networks, which cannot be removed.
 var predefinedNetworks = []string{"bridge", "host", "none", "ingress", "docker_gwbridge"}
 
 // CleanupRules say what a cleanup removes. Volumes are never removed.
 type CleanupRules struct {
 	// Containers removes stopped containers that stopped at least
-	// ContainerAge ago.
+	// ContainerAge ago, and never less than MinStoppedAge ago.
 	Containers   bool
 	ContainerAge time.Duration
 	// Images removes images no container uses, made at least ImageAge ago:
@@ -55,6 +60,9 @@ type UnusedItem struct {
 	// Size is an image's size in bytes, shared layers included; 0 for the
 	// others.
 	Size int64
+	// references are an image's names and digests: an image with names in
+	// several repositories goes one name at a time.
+	references []string
 }
 
 // Unused is what a cleanup removes from one server.
@@ -134,20 +142,18 @@ func (s *Service) Cleanup(
 		kind    string
 		items   []UnusedItem
 		removed *[]UnusedItem
-		remove  func(context.Context, string) error
+		remove  func(context.Context, UnusedItem) error
 	}{
-		{"Container", unused.Containers, &result.Removed.Containers, func(ctx context.Context, id string) error {
-			_, err := docker.ContainerRemove(ctx, id, client.ContainerRemoveOptions{})
+		{"Container", unused.Containers, &result.Removed.Containers, func(ctx context.Context, item UnusedItem) error {
+			_, err := docker.ContainerRemove(ctx, item.ID, client.ContainerRemoveOptions{})
 
 			return err
 		}},
-		{"Image", unused.Images, &result.Removed.Images, func(ctx context.Context, id string) error {
-			_, err := docker.ImageRemove(ctx, id, client.ImageRemoveOptions{PruneChildren: true})
-
-			return err
+		{"Image", unused.Images, &result.Removed.Images, func(ctx context.Context, item UnusedItem) error {
+			return removeImage(ctx, docker, item)
 		}},
-		{"Network", unused.Networks, &result.Removed.Networks, func(ctx context.Context, id string) error {
-			_, err := docker.NetworkRemove(ctx, id, client.NetworkRemoveOptions{})
+		{"Network", unused.Networks, &result.Removed.Networks, func(ctx context.Context, item UnusedItem) error {
+			_, err := docker.NetworkRemove(ctx, item.ID, client.NetworkRemoveOptions{})
 
 			return err
 		}},
@@ -183,14 +189,20 @@ func (s *Service) Cleanup(
 	return result, nil
 }
 
+// errInUse is what removing an image says when a container uses it again
+// since it was listed.
+var errInUse = errors.New("in use again")
+
 // removeEach removes items one at a time, with pause before each. What is
-// gone already, or in use again since it was listed, is not a failure.
+// gone already, or in use again since it was listed, is not a failure:
+// Docker calls a container that runs again, and a network a container
+// joined, a conflict.
 func removeEach(
 	ctx context.Context,
 	kind string,
 	items []UnusedItem,
 	pause time.Duration,
-	remove func(context.Context, string) error,
+	remove func(context.Context, UnusedItem) error,
 ) (removed []UnusedItem, failures []string, err error) {
 	for _, item := range items {
 		if err := sleep(ctx, pause); err != nil {
@@ -198,20 +210,82 @@ func removeEach(
 		}
 
 		callCtx, cancel := context.WithTimeout(ctx, callTimeout)
-		err := remove(callCtx, item.ID)
+		err := remove(callCtx, item)
 
 		cancel()
 
 		switch {
 		case err == nil:
 			removed = append(removed, item)
-		case cerrdefs.IsNotFound(err), cerrdefs.IsConflict(err) && kind != "Container":
+		case cerrdefs.IsNotFound(err), errors.Is(err, errInUse), cerrdefs.IsConflict(err) && kind != "Image":
 		default:
 			failures = append(failures, kind+" "+item.Name+": "+failureText(err))
 		}
 	}
 
 	return removed, failures, nil
+}
+
+// removeImage removes an unused image: each of its names first, as an
+// image with names in several repositories cannot go by its ID, then the
+// image. A name that was moved to another image since is left alone. A
+// conflict is errInUse when a container uses the image again, and
+// Docker's words otherwise.
+func removeImage(ctx context.Context, docker *client.Client, item UnusedItem) error {
+	untagged := false
+
+	for _, name := range item.references {
+		inspected, err := docker.ImageInspect(ctx, name)
+
+		switch {
+		case cerrdefs.IsNotFound(err):
+			continue
+		case err != nil:
+			return err
+		case inspected.ID != item.ID:
+			continue
+		}
+
+		_, err = docker.ImageRemove(ctx, name, client.ImageRemoveOptions{PruneChildren: true})
+
+		switch {
+		case err == nil:
+			untagged = true
+		case cerrdefs.IsNotFound(err):
+		case cerrdefs.IsConflict(err):
+			return conflictOf(ctx, docker, item.ID, err)
+		default:
+			return err
+		}
+	}
+
+	_, err := docker.ImageRemove(ctx, item.ID, client.ImageRemoveOptions{PruneChildren: true})
+
+	switch {
+	case err == nil:
+		return nil
+	case cerrdefs.IsNotFound(err) && untagged:
+		// Its last name took it.
+		return nil
+	case cerrdefs.IsConflict(err):
+		return conflictOf(ctx, docker, item.ID, err)
+	default:
+		return err
+	}
+}
+
+// conflictOf is errInUse when a container uses an image, and err when
+// none does.
+func conflictOf(ctx context.Context, docker *client.Client, imageID string, err error) error {
+	listed, listErr := docker.ContainerList(ctx, client.ContainerListOptions{
+		All:     true,
+		Filters: make(client.Filters).Add("ancestor", imageID),
+	})
+	if listErr == nil && len(listed.Items) > 0 {
+		return errInUse
+	}
+
+	return err
 }
 
 func sleep(ctx context.Context, pause time.Duration) error {
@@ -403,7 +477,7 @@ func isContainerUnused(
 		return false, err
 	}
 
-	return now.Sub(stoppedAt) >= rules.ContainerAge, nil
+	return now.Sub(stoppedAt) >= max(rules.ContainerAge, MinStoppedAge), nil
 }
 
 // stoppedStates are the states of a container that is not running.
@@ -486,7 +560,14 @@ func unusedImages(
 			name = names[0]
 		}
 
-		images = append(images, UnusedItem{ID: item.ID, Name: name, Size: item.Size})
+		images = append(images, UnusedItem{
+			ID:   item.ID,
+			Name: name,
+			Size: item.Size,
+			references: slices.Concat(names, slices.DeleteFunc(slices.Clone(item.RepoDigests), func(digest string) bool {
+				return strings.HasPrefix(digest, "<none>")
+			})),
+		})
 	}
 
 	return images, nil

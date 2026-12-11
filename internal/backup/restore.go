@@ -148,6 +148,21 @@ func (s *Service) StartRestore(ctx context.Context, params RestoreParams, userID
 		return Restore{}, err
 	}
 
+	// A restore stops the containers of its volume: a cleanup must not
+	// remove them meanwhile.
+	done, isStarted := s.jobs.Start(server.ID)
+	if !isStarted {
+		return Restore{}, invalid("A cleanup is running on this server. Try again when it is done.")
+	}
+
+	isHandedOn := false
+
+	defer func() {
+		if !isHandedOn {
+			done()
+		}
+	}()
+
 	busy, err := s.queries.CountRunningRestoresOfVolume(ctx, store.CountRunningRestoresOfVolumeParams{ServerID: &server.ID, Volume: params.Volume})
 	if err != nil {
 		return Restore{}, fmt.Errorf("looking for restores going on: %w", err)
@@ -188,7 +203,11 @@ func (s *Service) StartRestore(ctx context.Context, params RestoreParams, userID
 		HelperImage: s.helperImage,
 	}
 
+	isHandedOn = true
+
 	s.workers.Go(func() {
+		defer done()
+
 		s.restore(context.WithoutCancel(ctx), restore, header)
 	})
 

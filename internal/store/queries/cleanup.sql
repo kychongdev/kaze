@@ -32,7 +32,7 @@ SET name             = @name,
     is_enabled       = @is_enabled,
     next_run_at      = @next_run_at,
     updated_at       = now()
-WHERE id = @id
+WHERE id = @id AND updated_at = @read_updated_at
 RETURNING *;
 
 -- name: DeleteCleanupPlan :execrows
@@ -112,3 +112,6 @@ SELECT * FROM cleanup_runs WHERE id = @id;
 
 -- name: DeleteOldCleanupRuns :execrows
 DELETE FROM cleanup_runs WHERE requested_at < @before AND started_at IS NOT NULL;
+
+-- name: CancelWaitingCleanupRun :execrows
+DELETE FROM cleanup_runs WHERE id = @id AND started_at IS NULL;

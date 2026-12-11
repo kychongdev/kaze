@@ -256,7 +256,7 @@ Making plans needs `system.prune` where the plan applies.
 
 ### Decided (2026-12-10)
 
-- "Clean up now" is in the preview dialog. It runs the plan once on every server it covers.
+- "Clean up now" is in the preview dialog. It runs the plan once on the servers its preview showed (see below).
 - Kaze removes one thing at a time, with a short pause between, instead of one big prune. A big prune is what made the server slow.
 - A stopped container counts from when it stopped, not from when it was made. Unused images count from when they were made.
 - The images of a Compose project's current version are read from its files, with the variables of its `.env` file put in. A name that needs a variable Kaze cannot know is not kept by this rule.
@@ -266,6 +266,17 @@ Making plans needs `system.prune` where the plan applies.
 - Runs are kept 90 days. A run cut short because Kaze stopped is ended when Kaze starts again.
 - The audit entry `docker.scheduled_prune` names the plan as its target. A scheduled run has no user; "Clean up now" names who pressed it.
 - A failed run sends `cleanup_failed` to the plan's channels (webhook event `cleanup.failed`).
+
+### Changed after review (2026-12-11)
+
+- A cleanup runs on a server only while no backup, restore or Compose action runs there, and none of those starts while it runs (`internal/serverjob`). A cleanup run waits; a restore or Compose action is refused with "A cleanup is running on this server"; a Compose hook waits.
+- A container that stopped less than ten minutes ago is never removed, whatever the plan's days.
+- "Clean up now" runs only on the servers whose preview was seen and that are online; the others are left out and named. It is refused when the plan changed since its preview, and the dialog asks for a new preview when its preview is more than five minutes old. A run that waits can be cancelled.
+- Saving a plan names the `updated_at` it was read with; a plan changed meanwhile is refused.
+- A preview waits 20 seconds for a server and 45 seconds in all.
+- An image with names in several repositories is removed one name at a time. A conflict on an image is a failure with Docker's words, unless a container uses the image again. A container that started again since it was listed is not a failure.
+- The backup helper image (`KAZE_BACKUP_IMAGE`) is always kept.
+- Kaze's own time zone, when it has no name, is shown as its offset, such as "UTC+08:00".
 
 Done when: a weekly plan removes old images from two servers and the dashboard says how much space it freed on each.
 

@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"net/http"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -102,7 +103,22 @@ func (s *Server) UpdateCleanupPlan(
 		return nil, err
 	}
 
-	params := cleanupParamsFrom(*request.Body)
+	body := *request.Body
+	params := cleanupParamsFrom(openapi.CleanupPlanRequest{
+		Name:           body.Name,
+		ServerId:       body.ServerId,
+		GroupId:        body.GroupId,
+		Frequency:      body.Frequency,
+		Weekday:        body.Weekday,
+		MinuteOfDay:    body.MinuteOfDay,
+		ContainerDays:  body.ContainerDays,
+		ImageDays:      body.ImageDays,
+		AllImages:      body.AllImages,
+		BuildCacheDays: body.BuildCacheDays,
+		Networks:       body.Networks,
+		IsEnabled:      body.IsEnabled,
+		ChannelIds:     body.ChannelIds,
+	})
 	auditCleanupPlan(ctx, params)
 
 	// Moving a plan needs the right to prune where it goes too.
@@ -110,7 +126,7 @@ func (s *Server) UpdateCleanupPlan(
 		return nil, err
 	}
 
-	plan, err := s.cleanup.UpdatePlan(ctx, request.PlanId, params)
+	plan, err := s.cleanup.UpdatePlan(ctx, request.PlanId, params, body.UpdatedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -153,15 +169,20 @@ func (s *Server) PreviewCleanupPlan(
 		return nil, err
 	}
 
-	response := make(openapi.PreviewCleanupPlan200JSONResponse, 0, len(previews))
+	response := openapi.PreviewCleanupPlan200JSONResponse{
+		PlanUpdatedAt: plan.UpdatedAt,
+		LookedAt:      time.Now(),
+		Servers:       make([]openapi.CleanupPreview, 0, len(previews)),
+	}
+
 	for _, preview := range previews {
-		response = append(response, toAPICleanupPreview(preview))
+		response.Servers = append(response.Servers, toAPICleanupPreview(preview))
 	}
 
 	return response, nil
 }
 
-// RunCleanupPlan runs a plan on its servers now.
+// RunCleanupPlan runs a plan now on the servers of its preview.
 func (s *Server) RunCleanupPlan(
 	ctx context.Context,
 	request openapi.RunCleanupPlanRequestObject,
@@ -172,19 +193,83 @@ func (s *Server) RunCleanupPlan(
 		return nil, err
 	}
 
-	runs, err := s.cleanup.RunNow(ctx, request.PlanId, currentUserID(ctx))
+	started, err := s.cleanup.RunNow(ctx, cleanup.RunRequest{
+		PlanID:        request.PlanId,
+		PlanUpdatedAt: request.Body.PlanUpdatedAt,
+		ServerIDs:     request.Body.ServerIds,
+		UserID:        currentUserID(ctx),
+	})
 	if err != nil {
 		return nil, err
 	}
 
-	auditDetail(ctx, "servers", len(runs))
+	auditDetail(ctx, "servers", len(started.Runs))
+	auditDetail(ctx, "left_out", len(started.LeftOut))
 
-	response := make(openapi.RunCleanupPlan202JSONResponse, 0, len(runs))
-	for _, run := range runs {
-		response = append(response, toAPICleanupRun(run))
+	response := openapi.RunCleanupPlan202JSONResponse{
+		Runs:             make([]openapi.CleanupRun, 0, len(started.Runs)),
+		WaitingServerIds: started.Waiting,
+		LeftOut:          make([]openapi.CleanupLeftOut, 0, len(started.LeftOut)),
+	}
+
+	if response.WaitingServerIds == nil {
+		response.WaitingServerIds = []uuid.UUID{}
+	}
+
+	for _, run := range started.Runs {
+		response.Runs = append(response.Runs, toAPICleanupRun(run))
+	}
+
+	for _, left := range started.LeftOut {
+		item := openapi.CleanupLeftOut{ServerId: left.ServerID, Reason: left.Reason}
+		if left.ServerName != "" {
+			item.ServerName = &left.ServerName
+		}
+
+		response.LeftOut = append(response.LeftOut, item)
 	}
 
 	return response, nil
+}
+
+// CancelCleanupRun drops a run that waits for its server.
+func (s *Server) CancelCleanupRun(
+	ctx context.Context,
+	request openapi.CancelCleanupRunRequestObject,
+) (openapi.CancelCleanupRunResponseObject, error) {
+	auditTarget(ctx, "cleanup_run", request.RunId)
+
+	scope, err := s.pruneScope(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	run, err := s.cleanup.GetRun(ctx, request.RunId)
+	if err != nil {
+		return nil, err
+	}
+
+	// A run of a server or group that went is listed to those who may see
+	// every group.
+	isVisible := scope.All || run.GroupID != nil && scope.Contains(*run.GroupID)
+	if !isVisible {
+		return nil, cleanup.ErrNotFound
+	}
+
+	if run.PlanID != nil {
+		if _, err := s.requirePlan(ctx, *run.PlanID); err != nil {
+			return nil, err
+		}
+	}
+
+	auditDetail(ctx, "plan", run.PlanName)
+	auditDetail(ctx, "server", run.ServerName)
+
+	if err := s.cleanup.CancelRun(ctx, request.RunId); err != nil {
+		return nil, err
+	}
+
+	return openapi.CancelCleanupRun204Response{}, nil
 }
 
 // ListCleanupRuns returns the runs on the servers the user may prune on.

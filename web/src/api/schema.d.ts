@@ -2317,7 +2317,11 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Replace a plan's settings. Turning it off drops the runs that wait for a server. */
+        /**
+         * Replace a plan's settings. Turning it off drops the runs that wait for a server.
+         * @description Refused with 409 when the plan was changed since the `updated_at` the
+         *     request names, so that one person's change does not undo another's.
+         */
         put: operations["updateCleanupPlan"];
         post?: never;
         delete: operations["deleteCleanupPlan"];
@@ -2356,7 +2360,12 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Run the plan on each of its servers now. A server that is offline is cleaned up when it is back. */
+        /**
+         * Run the plan now on the servers of its preview.
+         * @description Runs on the servers the request names, that the plan still covers and
+         *     that are online; the others are left out and say why. Refused with 409
+         *     when the plan was changed since the preview was made.
+         */
         post: operations["runCleanupPlan"];
         delete?: never;
         options?: never;
@@ -2376,6 +2385,25 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/cleanup-runs/{runId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                runId: components["parameters"]["RunId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Cancel a run that waits for its server. A run that started cannot be cancelled. */
+        delete: operations["cancelCleanupRun"];
         options?: never;
         head?: never;
         patch?: never;
@@ -4173,7 +4201,7 @@ export interface components {
             weekday?: number;
             /** @description The time of day it runs, in minutes after midnight in Kaze's time zone. */
             minute_of_day: number;
-            /** @description Removes containers that stopped at least this many days ago. Absent leaves containers alone. */
+            /** @description Removes containers that stopped at least this many days ago, and never less than ten minutes ago. Absent leaves containers alone. */
             container_days?: number;
             /** @description Removes images no container uses, made at least this many days ago. Absent leaves images alone. */
             image_days?: number;
@@ -4186,6 +4214,13 @@ export interface components {
             is_enabled: boolean;
             /** @description Alert channels told when a run fails. */
             channel_ids: string[];
+        };
+        CleanupPlanUpdate: components["schemas"]["CleanupPlanRequest"] & {
+            /**
+             * Format: date-time
+             * @description The plan's `updated_at` when it was read.
+             */
+            updated_at: string;
         };
         CleanupPlan: components["schemas"]["CleanupPlanRequest"] & {
             /** Format: uuid */
@@ -4206,6 +4241,36 @@ export interface components {
              * @description An image's size in bytes, layers it shares with other images included.
              */
             size?: number;
+        };
+        CleanupPreviews: {
+            /**
+             * Format: date-time
+             * @description The plan's `updated_at` the preview was made for. A run names it.
+             */
+            plan_updated_at: string;
+            /** Format: date-time */
+            looked_at: string;
+            servers: components["schemas"]["CleanupPreview"][];
+        };
+        CleanupRunRequest: {
+            /**
+             * Format: date-time
+             * @description The `plan_updated_at` of the preview the run follows.
+             */
+            plan_updated_at: string;
+            server_ids: string[];
+        };
+        CleanupRunsStarted: {
+            runs: components["schemas"]["CleanupRun"][];
+            /** @description The servers whose run waits for another job there, such as a backup, to end. */
+            waiting_server_ids: string[];
+            left_out: components["schemas"]["CleanupLeftOut"][];
+        };
+        CleanupLeftOut: {
+            /** Format: uuid */
+            server_id: string;
+            server_name?: string;
+            reason: string;
         };
         CleanupPreview: {
             /** Format: uuid */
@@ -7559,7 +7624,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CleanupPlanRequest"];
+                "application/json": components["schemas"]["CleanupPlanUpdate"];
             };
         };
         responses: {
@@ -7613,7 +7678,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CleanupPreview"][];
+                    "application/json": components["schemas"]["CleanupPreviews"];
                 };
             };
             default: components["responses"]["Problem"];
@@ -7628,7 +7693,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CleanupRunRequest"];
+            };
+        };
         responses: {
             /** @description The runs that were queued. A server the plan already waits for is not queued again. */
             202: {
@@ -7636,7 +7705,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CleanupRun"][];
+                    "application/json": components["schemas"]["CleanupRunsStarted"];
                 };
             };
             default: components["responses"]["Problem"];
@@ -7664,6 +7733,27 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["CleanupRun"][];
                 };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    cancelCleanupRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                runId: components["parameters"]["RunId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Cancelled. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Problem"];
         };

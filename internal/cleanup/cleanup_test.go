@@ -67,3 +67,16 @@ func TestCheckPlan(t *testing.T) {
 	_, err = checkPlan(late)
 	require.ErrorIs(t, err, ErrInvalid)
 }
+
+func TestZoneName(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 11, 3, 0, 0, 0, time.UTC)
+	singapore := time.FixedZone("SGT", 8*60*60)
+
+	assert.Equal(t, "UTC", zoneName(time.UTC, now))
+	assert.Equal(t, "SGT", zoneName(singapore, now))
+
+	// Kaze's own zone has no name worth showing.
+	assert.Regexp(t, `^UTC[+-]\d\d:\d\d$`, zoneName(time.Local, now))
+}

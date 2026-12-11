@@ -4,6 +4,7 @@ package docker
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -12,23 +13,20 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func itemNames(items []UnusedItem) []string {
-	names := make([]string, 0, len(items))
-	for _, item := range items {
-		names = append(names, item.Name)
-	}
-
-	return names
-}
-
 func TestCleanup(t *testing.T) { //nolint:paralleltest // removes from the whole daemon
 	f := newFixture(t)
 	ctx := t.Context()
 
 	// Containers: a stopped one goes, a stopped one with the keep label
-	// and a running one stay.
+	// and a running one stay. One that stopped a moment ago stays too,
+	// even with 0 days: Kaze may have stopped it for a backup.
 	stopped := unique("stopped")
 	f.create(ContainerSpec{Name: stopped, Command: idle})
+
+	justStopped := unique("just-stopped")
+	f.create(ContainerSpec{Name: justStopped, Command: idle, ShouldStart: true})
+	f.removeLater(justStopped)
+	require.NoError(t, f.service.StopContainer(ctx, f.serverID, justStopped, nil))
 
 	labelled := unique("labelled")
 	f.create(ContainerSpec{Name: labelled, Command: idle, Labels: map[string]string{KeepLabel: "true"}})
@@ -83,7 +81,16 @@ func TestCleanup(t *testing.T) { //nolint:paralleltest // removes from the whole
 		KeptImages: []string{"docker.io/library/kaze-test-compose:1"},
 	}
 
-	found, err := f.service.FindUnused(ctx, f.serverID, rules, time.Now())
+	nothingYet, err := f.service.FindUnused(ctx, f.serverID, rules, time.Now())
+	require.NoError(t, err)
+	assert.Empty(t, nothingYet.Containers, "what stopped less than ten minutes ago stays")
+
+	// Ten minutes on, the container that never ran goes.
+	require.NoError(t, f.service.RemoveContainer(ctx, f.serverID, justStopped, RemoveParams{Force: true}))
+
+	later := time.Now().Add(MinStoppedAge + time.Minute)
+
+	found, err := f.service.FindUnused(ctx, f.serverID, rules, later)
 	require.NoError(t, err)
 
 	assert.Equal(t, []string{stopped}, itemNames(found.Containers))
@@ -105,12 +112,12 @@ func TestCleanup(t *testing.T) { //nolint:paralleltest // removes from the whole
 	dangling := rules
 	dangling.AllImages = false
 
-	none, err = f.service.FindUnused(ctx, f.serverID, dangling, time.Now())
+	none, err = f.service.FindUnused(ctx, f.serverID, dangling, later)
 	require.NoError(t, err)
 	assert.Empty(t, none.Images)
 
 	// The cleanup removes what was found, and nothing else.
-	result, err := f.service.Cleanup(ctx, f.serverID, rules, time.Now(), time.Millisecond)
+	result, err := f.service.Cleanup(ctx, f.serverID, rules, later, time.Millisecond)
 	require.NoError(t, err)
 	assert.Empty(t, result.Failures)
 	assert.Equal(t, []string{stopped}, itemNames(result.Removed.Containers))
@@ -149,4 +156,46 @@ func TestCleanup(t *testing.T) { //nolint:paralleltest // removes from the whole
 	assert.NotContains(t, networkNames, unused)
 	assert.Contains(t, networkNames, kept)
 	assert.Contains(t, networkNames, used)
+}
+
+func TestCleanup_ImageWithSeveralNames(t *testing.T) { //nolint:paralleltest // removes from the whole daemon
+	f := newFixture(t)
+	ctx := t.Context()
+
+	source := unique("source")
+	f.create(ContainerSpec{Name: source, Command: idle})
+
+	committed, err := f.raw.ContainerCommit(ctx, source, client.ContainerCommitOptions{
+		Reference: "kaze-test-first:1",
+		Changes:   []string{"LABEL kaze.test=several"},
+	})
+	require.NoError(t, err)
+
+	_, err = f.raw.ImageTag(ctx, client.ImageTagOptions{Source: committed.ID, Target: "kaze-test-second:1"})
+	require.NoError(t, err)
+
+	t.Cleanup(func() {
+		_, _ = f.raw.ImageRemove(context.WithoutCancel(ctx), committed.ID, client.ImageRemoveOptions{Force: true})
+	})
+
+	rules := CleanupRules{Images: true, AllImages: true}
+
+	// Either name may be the one listed.
+	named := func(items []UnusedItem) bool {
+		names := itemNames(items)
+
+		return slices.Contains(names, "kaze-test-first:1") || slices.Contains(names, "kaze-test-second:1")
+	}
+
+	found, err := f.service.FindUnused(ctx, f.serverID, rules, time.Now())
+	require.NoError(t, err)
+	assert.True(t, named(found.Images), "listed: %v", itemNames(found.Images))
+
+	result, err := f.service.Cleanup(ctx, f.serverID, rules, time.Now(), time.Millisecond)
+	require.NoError(t, err)
+	assert.Empty(t, result.Failures)
+	assert.True(t, named(result.Removed.Images), "removed: %v", itemNames(result.Removed.Images))
+
+	_, err = f.raw.ImageInspect(ctx, committed.ID)
+	assert.Error(t, err, "the image is gone with both its names")
 }

@@ -44,6 +44,7 @@ import (
 	"github.com/kychongdev/kaze/internal/preview"
 	"github.com/kychongdev/kaze/internal/reboot"
 	"github.com/kychongdev/kaze/internal/secret"
+	"github.com/kychongdev/kaze/internal/serverjob"
 	"github.com/kychongdev/kaze/internal/settings"
 	"github.com/kychongdev/kaze/internal/sshinstall"
 	"github.com/kychongdev/kaze/internal/terminal"
@@ -201,6 +202,8 @@ type harness struct {
 	rawDocker *dockerclient.Client
 	// backups runs backup plans and restores, on the harness's clock.
 	backups *backup.Service
+	// jobs keeps cleanups apart from the other jobs of a server.
+	jobs *serverjob.Locks
 }
 
 // harnessOption changes how the timed HTTP server of a harness is set up.
@@ -291,19 +294,22 @@ func newHarness(t *testing.T, options ...harnessOption) *harness {
 
 	// The alert checks do not run: the alerts package tests them.
 	watcher := alerts.New(pool, sealer, fleetService, agents, hostMetrics, nil, publicURL, logger)
-	projects := compose.New(pool, sealer, agents, dockerService, fleetService, logger, compose.WithNotifier(watcher))
+	jobs := serverjob.New()
+	projects := compose.New(pool, sealer, agents, dockerService, fleetService, logger,
+		compose.WithNotifier(watcher), compose.WithJobs(jobs))
 	// Cleanup runs as in the real server, on the harness's clock, in UTC.
 	// "Clean up now" wakes the worker itself, so a slow sweep keeps the
 	// shared database quiet.
 	cleaner := cleanup.New(pool, fleetService, agents, dockerService, projects, watcher, auditLog, logger,
 		cleanup.WithClock(clock.Now), cleanup.WithSweep(time.Second),
-		cleanup.WithPause(time.Millisecond), cleanup.WithLocation(time.UTC))
+		cleanup.WithPause(time.Millisecond), cleanup.WithLocation(time.UTC),
+		cleanup.WithJobs(jobs), cleanup.WithKeptImages(testImage))
 
 	// Backups run as in the real server, in UTC. "Back up now" wakes the
 	// worker itself, so a slow sweep keeps the shared database quiet.
 	backups := backup.New(pool, sealer, fleetService, agents, dockerService, watcher, auditLog, logger,
 		backup.WithClock(clock.Now), backup.WithSweep(time.Second), backup.WithLocation(time.UTC),
-		backup.WithHelperImage(testImage))
+		backup.WithHelperImage(testImage), backup.WithJobs(jobs))
 
 	// The check of open terminals runs, as in the real server, so a lost
 	// permission ends them.
@@ -402,6 +408,7 @@ func newHarness(t *testing.T, options ...harnessOption) *harness {
 		group:     group,
 		rawDocker: rawDocker,
 		backups:   backups,
+		jobs:      jobs,
 	}
 
 	h.agentConfig = h.enrollServer("local")

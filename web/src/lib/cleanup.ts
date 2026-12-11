@@ -98,16 +98,11 @@ export function removesText(
 const counted = (count: number, one: string, many: string) =>
   count === 1 ? `1 ${one}` : `${count} ${many}`
 
-/** Where a run is, or what it removed, in a sentence. */
-export function runText(run: CleanupRun): string {
-  if (!run.started_at) {
-    return "Waiting for the server to be online"
-  }
-
-  if (!run.ended_at) {
-    return "Running"
-  }
-
+/**
+ * What a run removed, in a sentence: "Removed 1 container, 2 images,
+ * 1.5 GiB freed". Empty when it removed nothing.
+ */
+export function removedText(run: CleanupRun): string {
   const parts = [
     run.removed.containers.length > 0
       ? counted(run.removed.containers.length, "container", "containers")
@@ -128,11 +123,91 @@ export function runText(run: CleanupRun): string {
   ].filter(Boolean)
 
   if (parts.length === 0) {
-    return "Nothing to remove"
+    return ""
   }
 
   const freed =
     run.space_reclaimed > 0 ? `, ${formatBytes(run.space_reclaimed)} freed` : ""
 
   return `Removed ${parts.join(", ")}${freed}`
+}
+
+/** Where a run is, or what it removed, in a sentence. */
+export function runText(run: CleanupRun): string {
+  if (!run.started_at) {
+    return "Waiting for the server to be online and free of other jobs"
+  }
+
+  if (!run.ended_at) {
+    return "Running"
+  }
+
+  if (run.error) {
+    const removed = removedText(run)
+
+    return removed ? `Did not finish. ${removed}` : "Did not finish"
+  }
+
+  return removedText(run) || "Nothing to remove"
+}
+
+/** What a plan form still needs before it can be saved. */
+export type PlanGaps = {
+  hasName: boolean
+  hasTime: boolean
+  hasRemoval: boolean
+  areDaysValid: boolean
+}
+
+/** Why a plan form cannot be saved yet; empty when it can. */
+export function planGapText(gaps: PlanGaps): string {
+  if (!gaps.hasName) {
+    return "Enter a name to save the plan."
+  }
+
+  if (!gaps.hasTime) {
+    return "Enter the time of day the plan runs."
+  }
+
+  if (!gaps.hasRemoval) {
+    return "Choose at least one thing to remove."
+  }
+
+  if (!gaps.areDaysValid) {
+    return "Each number of days is a whole number from 0 to 3650."
+  }
+
+  return ""
+}
+
+/** How old a preview may be when "Clean up now" follows it. */
+export const PREVIEW_MAX_AGE_MS = 5 * 60 * 1000
+
+/** Whether a preview made at lookedAt is too old to run from at now. */
+export function isPreviewOld(lookedAt: string, now: number): boolean {
+  return now - new Date(lookedAt).getTime() > PREVIEW_MAX_AGE_MS
+}
+
+/** What "Clean up now" did, for a toast. */
+export function startedText(
+  planName: string,
+  started: { runs: CleanupRun[]; waiting_server_ids: string[] }
+): string {
+  const waiting = started.runs.filter(
+    (run) => run.server_id && started.waiting_server_ids.includes(run.server_id)
+  ).length
+  const running = started.runs.length - waiting
+
+  if (started.runs.length === 0) {
+    return `${planName} already waits to run on these servers`
+  }
+
+  const parts = [
+    running > 0 ? `running on ${counted(running, "server", "servers")}` : "",
+    waiting > 0
+      ? `waiting on ${counted(waiting, "server", "servers")} for another job to end`
+      : "",
+  ].filter(Boolean)
+
+  return `${planName} is ${parts.join(", and ")}`
 }

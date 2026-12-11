@@ -19,6 +19,7 @@ import {
   type CleanupPlan,
   type CleanupPlanRequest,
   type CleanupPreview,
+  type CleanupPreviews,
   type CleanupRun,
   type Group,
   type Me,
@@ -92,10 +93,13 @@ import {
 import {
   WEEKDAYS,
   clockText,
+  isPreviewOld,
   minuteOf,
+  planGapText,
   removesText,
   runText,
   scheduleText,
+  startedText,
 } from "@/lib/cleanup"
 import { dateTime, timeAgo } from "@/lib/format"
 import { formatBytes } from "@/lib/metrics"
@@ -321,23 +325,23 @@ function Plans({ me }: { me: Me }) {
         </Table>
       )}
 
-      <Dialog
-        open={task?.kind === "create" || task?.kind === "edit"}
-        onOpenChange={(isOpen) => !isOpen && setTask(null)}
-      >
-        {task?.kind === "create" || task?.kind === "edit" ? (
-          <PlanForm
-            key={task.kind === "edit" ? task.plan.id : "new"}
-            me={me}
-            plan={task.kind === "edit" ? task.plan : undefined}
-            timeZone={timeZone}
-            groups={groups.data ?? []}
-            servers={servers.data ?? []}
-            channels={channels.data?.channels}
-            onDone={() => setTask(null)}
-          />
-        ) : null}
-      </Dialog>
+      {task?.kind === "create" || task?.kind === "edit" ? (
+        <PlanForm
+          key={task.kind === "edit" ? task.plan.id : "new"}
+          me={me}
+          plan={task.kind === "edit" ? task.plan : undefined}
+          latest={
+            task.kind === "edit"
+              ? list.find((item) => item.id === task.plan.id)
+              : undefined
+          }
+          timeZone={timeZone}
+          groups={groups.data ?? []}
+          servers={servers.data ?? []}
+          channels={channels.data?.channels}
+          onDone={() => setTask(null)}
+        />
+      ) : null}
 
       <Dialog
         open={task?.kind === "preview"}
@@ -394,6 +398,7 @@ const daysOf = (removal: Removal) =>
 function PlanForm({
   me,
   plan,
+  latest,
   timeZone,
   groups,
   servers,
@@ -401,7 +406,10 @@ function PlanForm({
   onDone,
 }: {
   me: Me
+  /** The plan as it was when the form opened. */
   plan?: CleanupPlan
+  /** The plan as Kaze has it now; undefined once it is deleted. */
+  latest?: CleanupPlan
   timeZone: string
   groups: Group[]
   servers: Server[]
@@ -441,6 +449,36 @@ function PlanForm({
     plan?.channel_ids ?? []
   )
   const [isEnabled, setIsEnabled] = useState(plan?.is_enabled ?? true)
+  const [isAskingToClose, setIsAskingToClose] = useState(false)
+
+  // What the form holds, to tell whether it was changed since it opened.
+  const filledIn = JSON.stringify([
+    name,
+    scope,
+    frequency,
+    weekday,
+    clock,
+    containers,
+    images,
+    isAllImages,
+    buildCache,
+    isNetworks,
+    channelIds,
+    isEnabled,
+  ])
+  const [openedWith] = useState(filledIn)
+  const isChanged = filledIn !== openedWith
+  const isChangedElsewhere =
+    plan !== undefined &&
+    (latest === undefined || latest.updated_at !== plan.updated_at)
+
+  function close() {
+    if (isChanged) {
+      setIsAskingToClose(true)
+    } else {
+      onDone()
+    }
+  }
 
   const scopeItems = [
     ...(prunesEverywhere(me) || scope === EVERYWHERE
@@ -468,11 +506,15 @@ function PlanForm({
   const minute = minuteOf(clock)
   const hasRemoval =
     containers.isOn || images.isOn || buildCache.isOn || isNetworks
-  const isComplete =
-    name.trim() !== "" &&
-    minute !== undefined &&
-    hasRemoval &&
-    [containers, images, buildCache].every(isDaysValid)
+  const gap = isChangedElsewhere
+    ? "Someone else changed this plan. Close the form and open it again."
+    : planGapText({
+        hasName: name.trim() !== "",
+        hasTime: minute !== undefined,
+        hasRemoval,
+        areDaysValid: [containers, images, buildCache].every(isDaysValid),
+      })
+  const isComplete = gap === ""
 
   const save = useMutation({
     mutationFn: () => {
@@ -493,11 +535,13 @@ function PlanForm({
         channel_ids: channelIds,
       }
 
+      // The update names the plan as it was read, so that it does not
+      // undo a change someone else made meanwhile.
       return plan
         ? unwrap(
             api.PUT("/cleanup-plans/{planId}", {
               params: { path: { planId: plan.id } },
-              body,
+              body: { ...body, updated_at: plan.updated_at },
             })
           )
         : unwrap(api.POST("/cleanup-plans", { body }))
@@ -524,100 +568,67 @@ function PlanForm({
   }
 
   return (
-    <DialogContent className="max-h-[90dvh] overflow-y-auto">
-      <DialogHeader className="pr-10">
-        <DialogTitle>{plan ? "Edit plan" : "Add a plan"}</DialogTitle>
-        <DialogDescription>
-          Each server the plan covers is cleaned up on its own. A server that is
-          offline at the time is cleaned up once when it is back.
-        </DialogDescription>
-      </DialogHeader>
+    <>
+      <Dialog open onOpenChange={(isOpen) => !isOpen && close()}>
+        <DialogContent className="max-h-[90dvh] overflow-y-auto">
+          <DialogHeader className="pr-10">
+            <DialogTitle>{plan ? "Edit plan" : "Add a plan"}</DialogTitle>
+            <DialogDescription>
+              Each server the plan covers is cleaned up on its own. A server
+              that is offline at the time is cleaned up once when it is back.
+            </DialogDescription>
+          </DialogHeader>
 
-      <form id="plan-form" onSubmit={submit} noValidate>
-        <FieldGroup className="gap-6">
-          {save.isError ? (
-            <Alert variant="destructive">
-              <AlertTitle>The plan was not saved</AlertTitle>
-              <AlertDescription>{messageOf(save.error)}</AlertDescription>
-            </Alert>
-          ) : null}
+          <form id="plan-form" onSubmit={submit} noValidate>
+            <FieldGroup className="gap-6">
+              {save.isError ? (
+                <Alert variant="destructive">
+                  <AlertTitle>The plan was not saved</AlertTitle>
+                  <AlertDescription>{messageOf(save.error)}</AlertDescription>
+                </Alert>
+              ) : null}
 
-          <Field>
-            <FieldLabel htmlFor="plan-name">Name</FieldLabel>
-            <Input
-              id="plan-name"
-              autoFocus
-              autoComplete="off"
-              maxLength={64}
-              placeholder="Weekly cleanup"
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-            />
-          </Field>
+              {isChangedElsewhere ? (
+                <Alert>
+                  <AlertTitle>
+                    {latest
+                      ? "Someone else changed this plan"
+                      : "This plan was deleted"}
+                  </AlertTitle>
+                  <AlertDescription>
+                    {latest
+                      ? "Saving this form would undo their change. Close it and open the plan again to see what they changed."
+                      : "Someone else deleted it while this form was open. It can no longer be saved."}
+                  </AlertDescription>
+                </Alert>
+              ) : null}
 
-          <Field>
-            <FieldLabel htmlFor="plan-scope">Applies to</FieldLabel>
-            <Select
-              items={scopeItems}
-              value={scope}
-              onValueChange={(value) => setScope(value as string)}
-            >
-              <SelectTrigger id="plan-scope" className="w-full">
-                <SelectValue placeholder="Choose servers" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectGroup>
-                  {scopeItems.map((item) => (
-                    <SelectItem key={item.value} value={item.value}>
-                      {item.label}
-                    </SelectItem>
-                  ))}
-                </SelectGroup>
-              </SelectContent>
-            </Select>
-            <FieldDescription>
-              A plan for a group also covers servers added to it later.
-            </FieldDescription>
-          </Field>
-
-          <div className="grid gap-6 sm:grid-cols-3">
-            <Field>
-              <FieldLabel htmlFor="plan-frequency">Runs</FieldLabel>
-              <Select
-                items={frequencyItems}
-                value={frequency}
-                onValueChange={(value) =>
-                  setFrequency(value === "daily" ? "daily" : "weekly")
-                }
-              >
-                <SelectTrigger id="plan-frequency" className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    {frequencyItems.map((item) => (
-                      <SelectItem key={item.value} value={item.value}>
-                        {item.label}
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-            </Field>
-            {frequency === "weekly" ? (
               <Field>
-                <FieldLabel htmlFor="plan-weekday">On</FieldLabel>
+                <FieldLabel htmlFor="plan-name">Name</FieldLabel>
+                <Input
+                  id="plan-name"
+                  autoFocus
+                  autoComplete="off"
+                  maxLength={64}
+                  placeholder="Weekly cleanup"
+                  value={name}
+                  onChange={(event) => setName(event.target.value)}
+                />
+              </Field>
+
+              <Field>
+                <FieldLabel htmlFor="plan-scope">Applies to</FieldLabel>
                 <Select
-                  items={weekdayItems}
-                  value={weekday}
-                  onValueChange={(value) => setWeekday(value as string)}
+                  items={scopeItems}
+                  value={scope}
+                  onValueChange={(value) => setScope(value as string)}
                 >
-                  <SelectTrigger id="plan-weekday" className="w-full">
-                    <SelectValue />
+                  <SelectTrigger id="plan-scope" className="w-full">
+                    <SelectValue placeholder="Choose servers" />
                   </SelectTrigger>
                   <SelectContent>
                     <SelectGroup>
-                      {weekdayItems.map((item) => (
+                      {scopeItems.map((item) => (
                         <SelectItem key={item.value} value={item.value}>
                           {item.label}
                         </SelectItem>
@@ -625,162 +636,252 @@ function PlanForm({
                     </SelectGroup>
                   </SelectContent>
                 </Select>
-              </Field>
-            ) : null}
-            <Field>
-              <FieldLabel htmlFor="plan-time">At</FieldLabel>
-              <Input
-                id="plan-time"
-                type="time"
-                className="appearance-none bg-background [&::-webkit-calendar-picker-indicator]:hidden [&::-webkit-calendar-picker-indicator]:appearance-none"
-                value={clock}
-                aria-invalid={minute === undefined || undefined}
-                onChange={(event) => setClock(event.target.value)}
-              />
-              {timeZone ? (
-                <FieldDescription>{timeZone}</FieldDescription>
-              ) : null}
-            </Field>
-          </div>
-
-          <FieldSet>
-            <FieldLegend variant="label">Removes</FieldLegend>
-            <FieldDescription>
-              A number of days of 0 removes everything of that kind.
-            </FieldDescription>
-            <div className="flex flex-col gap-4">
-              <RemovalField
-                id="plan-containers"
-                label="Stopped containers"
-                daysLabel="stopped for at least"
-                removal={containers}
-                onChange={setContainers}
-              />
-              <RemovalField
-                id="plan-images"
-                label="Images no container uses"
-                daysLabel="made at least"
-                daysSuffix="days ago"
-                removal={images}
-                onChange={setImages}
-              >
-                <Field orientation="horizontal">
-                  <Checkbox
-                    id="plan-all-images"
-                    checked={isAllImages}
-                    disabled={!images.isOn}
-                    onCheckedChange={(checked) =>
-                      setIsAllImages(checked === true)
-                    }
-                  />
-                  <FieldContent className="gap-0.5">
-                    <FieldLabel
-                      htmlFor="plan-all-images"
-                      className="font-normal tracking-normal normal-case"
-                    >
-                      Tagged ones too
-                    </FieldLabel>
-                    <FieldDescription>
-                      Off removes only images without a name. The images of the
-                      Compose projects on a server always stay.
-                    </FieldDescription>
-                  </FieldContent>
-                </Field>
-              </RemovalField>
-              <RemovalField
-                id="plan-build-cache"
-                label="Build cache"
-                daysLabel="unused for at least"
-                removal={buildCache}
-                onChange={setBuildCache}
-              />
-              <Field orientation="horizontal">
-                <Checkbox
-                  id="plan-networks"
-                  checked={isNetworks}
-                  onCheckedChange={(checked) => setIsNetworks(checked === true)}
-                />
-                <FieldLabel
-                  htmlFor="plan-networks"
-                  className="font-normal tracking-normal normal-case"
-                >
-                  Networks no container uses
-                </FieldLabel>
-              </Field>
-            </div>
-            {hasRemoval ? null : (
-              <p role="alert" className="text-sm text-destructive">
-                Choose at least one thing to remove.
-              </p>
-            )}
-          </FieldSet>
-
-          {channels ? (
-            <FieldSet>
-              <FieldLegend variant="label">Tell when a run fails</FieldLegend>
-              {channels.length === 0 ? (
                 <FieldDescription>
-                  There are no alert channels yet. Runs still show on this page.
+                  A plan for a group also covers servers added to it later.
                 </FieldDescription>
-              ) : (
-                <FieldGroup data-slot="checkbox-group" className="gap-3">
-                  {channels.map((channel) => (
-                    <Field key={channel.id} orientation="horizontal">
+              </Field>
+
+              <div className="grid gap-6 sm:grid-cols-3">
+                <Field>
+                  <FieldLabel htmlFor="plan-frequency">Runs</FieldLabel>
+                  <Select
+                    items={frequencyItems}
+                    value={frequency}
+                    onValueChange={(value) =>
+                      setFrequency(value === "daily" ? "daily" : "weekly")
+                    }
+                  >
+                    <SelectTrigger id="plan-frequency" className="w-full">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectGroup>
+                        {frequencyItems.map((item) => (
+                          <SelectItem key={item.value} value={item.value}>
+                            {item.label}
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
+                </Field>
+                {frequency === "weekly" ? (
+                  <Field>
+                    <FieldLabel htmlFor="plan-weekday">On</FieldLabel>
+                    <Select
+                      items={weekdayItems}
+                      value={weekday}
+                      onValueChange={(value) => setWeekday(value as string)}
+                    >
+                      <SelectTrigger id="plan-weekday" className="w-full">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectGroup>
+                          {weekdayItems.map((item) => (
+                            <SelectItem key={item.value} value={item.value}>
+                              {item.label}
+                            </SelectItem>
+                          ))}
+                        </SelectGroup>
+                      </SelectContent>
+                    </Select>
+                  </Field>
+                ) : null}
+                <Field>
+                  <FieldLabel htmlFor="plan-time">At</FieldLabel>
+                  <Input
+                    id="plan-time"
+                    type="time"
+                    className="appearance-none bg-background [&::-webkit-calendar-picker-indicator]:hidden [&::-webkit-calendar-picker-indicator]:appearance-none"
+                    value={clock}
+                    aria-invalid={minute === undefined || undefined}
+                    onChange={(event) => setClock(event.target.value)}
+                  />
+                  {timeZone ? (
+                    <FieldDescription>{timeZone}</FieldDescription>
+                  ) : null}
+                </Field>
+              </div>
+
+              <FieldSet>
+                <FieldLegend variant="label">Removes</FieldLegend>
+                <FieldDescription>
+                  A number of days of 0 removes everything of that kind. Volumes
+                  are never removed, named or not.
+                </FieldDescription>
+                <div className="flex flex-col gap-4">
+                  <RemovalField
+                    id="plan-containers"
+                    label="Stopped containers"
+                    daysLabel="stopped for at least"
+                    removal={containers}
+                    onChange={setContainers}
+                  >
+                    <FieldDescription>
+                      A container that stopped less than ten minutes ago always
+                      stays, even with 0 days: Kaze may have stopped it for a
+                      backup.
+                    </FieldDescription>
+                  </RemovalField>
+                  <RemovalField
+                    id="plan-images"
+                    label="Images no container uses"
+                    daysLabel="made at least"
+                    daysSuffix="days ago"
+                    removal={images}
+                    onChange={setImages}
+                  >
+                    <Field orientation="horizontal">
                       <Checkbox
-                        id={`plan-channel-${channel.id}`}
-                        checked={channelIds.includes(channel.id)}
+                        id="plan-all-images"
+                        checked={isAllImages}
+                        disabled={!images.isOn}
                         onCheckedChange={(checked) =>
-                          toggleChannel(channel.id, checked === true)
+                          setIsAllImages(checked === true)
                         }
                       />
-                      <FieldLabel
-                        htmlFor={`plan-channel-${channel.id}`}
-                        className="font-normal tracking-normal normal-case"
-                      >
-                        {channel.name}
-                      </FieldLabel>
+                      <FieldContent className="gap-0.5">
+                        <FieldLabel
+                          htmlFor="plan-all-images"
+                          className="font-normal tracking-normal normal-case"
+                        >
+                          Tagged ones too
+                        </FieldLabel>
+                        <FieldDescription>
+                          Off removes only images without a name. The images of
+                          the Compose projects on a server always stay.
+                        </FieldDescription>
+                      </FieldContent>
                     </Field>
-                  ))}
-                </FieldGroup>
-              )}
-            </FieldSet>
-          ) : null}
+                  </RemovalField>
+                  <RemovalField
+                    id="plan-build-cache"
+                    label="Build cache"
+                    daysLabel="unused for at least"
+                    removal={buildCache}
+                    onChange={setBuildCache}
+                  />
+                  <Field orientation="horizontal">
+                    <Checkbox
+                      id="plan-networks"
+                      checked={isNetworks}
+                      onCheckedChange={(checked) =>
+                        setIsNetworks(checked === true)
+                      }
+                    />
+                    <FieldLabel
+                      htmlFor="plan-networks"
+                      className="font-normal tracking-normal normal-case"
+                    >
+                      Networks no container uses
+                    </FieldLabel>
+                  </Field>
+                </div>
+                {hasRemoval ? null : (
+                  <p role="alert" className="text-sm text-destructive">
+                    Choose at least one thing to remove.
+                  </p>
+                )}
+              </FieldSet>
 
-          <Field orientation="horizontal">
-            <Checkbox
-              id="plan-enabled"
-              checked={isEnabled}
-              onCheckedChange={(checked) => setIsEnabled(checked === true)}
-            />
-            <FieldContent className="gap-0.5">
-              <FieldLabel
-                htmlFor="plan-enabled"
-                className="font-normal tracking-normal normal-case"
+              {channels ? (
+                <FieldSet>
+                  <FieldLegend variant="label">
+                    Tell when a run fails
+                  </FieldLegend>
+                  {channels.length === 0 ? (
+                    <FieldDescription>
+                      There are no alert channels yet. Runs still show on this
+                      page.
+                    </FieldDescription>
+                  ) : (
+                    <FieldGroup data-slot="checkbox-group" className="gap-3">
+                      {channels.map((channel) => (
+                        <Field key={channel.id} orientation="horizontal">
+                          <Checkbox
+                            id={`plan-channel-${channel.id}`}
+                            checked={channelIds.includes(channel.id)}
+                            onCheckedChange={(checked) =>
+                              toggleChannel(channel.id, checked === true)
+                            }
+                          />
+                          <FieldLabel
+                            htmlFor={`plan-channel-${channel.id}`}
+                            className="font-normal tracking-normal normal-case"
+                          >
+                            {channel.name}
+                          </FieldLabel>
+                        </Field>
+                      ))}
+                    </FieldGroup>
+                  )}
+                </FieldSet>
+              ) : null}
+
+              <Field orientation="horizontal">
+                <Checkbox
+                  id="plan-enabled"
+                  checked={isEnabled}
+                  onCheckedChange={(checked) => setIsEnabled(checked === true)}
+                />
+                <FieldContent className="gap-0.5">
+                  <FieldLabel
+                    htmlFor="plan-enabled"
+                    className="font-normal tracking-normal normal-case"
+                  >
+                    On
+                  </FieldLabel>
+                  <FieldDescription>
+                    A plan that is off is kept, and runs only when asked to.
+                  </FieldDescription>
+                </FieldContent>
+              </Field>
+            </FieldGroup>
+          </form>
+
+          <DialogFooter className="items-center">
+            {gap ? (
+              <p
+                id="plan-form-gap"
+                className="text-sm text-muted-foreground sm:mr-auto"
               >
-                On
-              </FieldLabel>
-              <FieldDescription>
-                A plan that is off is kept, and runs only when asked to.
-              </FieldDescription>
-            </FieldContent>
-          </Field>
-        </FieldGroup>
-      </form>
+                {gap}
+              </p>
+            ) : null}
+            <Button type="button" variant="outline" onClick={close}>
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              form="plan-form"
+              disabled={save.isPending || !isComplete}
+              aria-describedby={gap ? "plan-form-gap" : undefined}
+            >
+              {save.isPending ? <Spinner data-icon="inline-start" /> : null}
+              {plan ? "Save plan" : "Add plan"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
-      <DialogFooter>
-        <Button type="button" variant="outline" onClick={onDone}>
-          Cancel
-        </Button>
-        <Button
-          type="submit"
-          form="plan-form"
-          disabled={save.isPending || !isComplete}
-        >
-          {save.isPending ? <Spinner data-icon="inline-start" /> : null}
-          {plan ? "Save plan" : "Add plan"}
-        </Button>
-      </DialogFooter>
-    </DialogContent>
+      <AlertDialog open={isAskingToClose} onOpenChange={setIsAskingToClose}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Close without saving?</AlertDialogTitle>
+            <AlertDialogDescription>
+              The changes made in this form are lost.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep editing</AlertDialogCancel>
+            <AlertDialogAction variant="destructive" onClick={onDone}>
+              Close without saving
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
   )
 }
 
@@ -869,28 +970,63 @@ function PreviewPlan({
     retry: false,
   })
 
+  const [isOld, setIsOld] = useState(false)
+
+  const servers = preview.data?.servers ?? []
+  // A run goes only to the servers whose preview was seen.
+  const answered = servers.filter((server) => !server.error)
+  const leftOut = servers.filter((server) => server.error)
+  const total = answered.reduce((sum, server) => sum + server.max_size, 0)
+
   const run = useMutation({
-    mutationFn: () =>
+    mutationFn: (looked: CleanupPreviews) =>
       unwrap(
         api.POST("/cleanup-plans/{planId}/run", {
           params: { path: { planId: plan.id } },
+          body: {
+            plan_updated_at: looked.plan_updated_at,
+            server_ids: answered.map((server) => server.server_id),
+          },
         })
       ),
-    onSuccess: async (runs) => {
-      toast.success(
-        runs.length === 0
-          ? `${plan.name} already waits to run on its servers`
-          : runs.length === 1
-            ? `${plan.name} is running on ${runs[0].server_name}`
-            : `${plan.name} is running on ${runs.length} servers`
-      )
+    onSuccess: async (started) => {
+      const missed = started.left_out.length
+
+      toast.success(startedText(plan.name, started), {
+        description:
+          missed > 0
+            ? `${missed === 1 ? "1 server was" : `${missed} servers were`} left out: ${started.left_out
+                .map(
+                  (item) => `${item.server_name ?? "a server"} (${item.reason})`
+                )
+                .join(", ")}`
+            : undefined,
+      })
       onDone()
       await queryClient.invalidateQueries({ queryKey: ["cleanup", "runs"] })
     },
   })
 
-  const servers = preview.data ?? []
-  const total = servers.reduce((sum, server) => sum + server.max_size, 0)
+  function refresh() {
+    setIsOld(false)
+    run.reset()
+    void preview.refetch()
+  }
+
+  function cleanUpNow() {
+    if (!preview.data) {
+      return
+    }
+
+    // What the servers hold changes: an old preview is looked at again.
+    if (isPreviewOld(preview.data.looked_at, Date.now())) {
+      setIsOld(true)
+
+      return
+    }
+
+    run.mutate(preview.data)
+  }
 
   return (
     <DialogContent className="max-h-[90dvh] overflow-y-auto">
@@ -902,7 +1038,7 @@ function PreviewPlan({
       </DialogHeader>
 
       <div aria-live="polite" className="flex flex-col gap-4">
-        {preview.isPending ? (
+        {preview.isPending || preview.isRefetching ? (
           <p className="flex items-center gap-2 text-sm text-muted-foreground">
             <Spinner /> Looking at the servers
           </p>
@@ -918,16 +1054,47 @@ function PreviewPlan({
           </p>
         ) : (
           <>
-            {servers.length > 1 ? (
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-sm font-medium">
-                Up to {formatBytes(total)} on {servers.length} servers
+                {answered.length === 0
+                  ? "No server answered"
+                  : `Up to ${formatBytes(total)} on ${
+                      answered.length === 1
+                        ? "1 server"
+                        : `${answered.length} servers`
+                    }`}
               </p>
-            ) : null}
+              <p className="flex items-center gap-2 text-sm text-muted-foreground">
+                <span title={dateTime(preview.data.looked_at)}>
+                  Looked at {clockOf(preview.data.looked_at)}
+                </span>
+                <Button variant="outline" size="sm" onClick={refresh}>
+                  Refresh
+                </Button>
+              </p>
+            </div>
             {servers.map((server) => (
               <ServerPreview key={server.server_id} preview={server} />
             ))}
+            {leftOut.length > 0 && answered.length > 0 ? (
+              <p className="text-sm text-muted-foreground">
+                Clean up now leaves out{" "}
+                {leftOut.map((server) => server.server_name).join(", ")}: the
+                preview could not show what it would remove there.
+              </p>
+            ) : null}
           </>
         )}
+
+        {isOld ? (
+          <Alert>
+            <AlertTitle>This preview is more than five minutes old</AlertTitle>
+            <AlertDescription>
+              What the servers hold may have changed. Refresh it, check it, then
+              clean up.
+            </AlertDescription>
+          </Alert>
+        ) : null}
 
         {run.isError ? (
           <Alert variant="destructive">
@@ -942,8 +1109,14 @@ function PreviewPlan({
           Close
         </Button>
         <Button
-          disabled={!preview.isSuccess || servers.length === 0 || run.isPending}
-          onClick={() => run.mutate()}
+          disabled={
+            !preview.isSuccess ||
+            preview.isRefetching ||
+            answered.length === 0 ||
+            isOld ||
+            run.isPending
+          }
+          onClick={cleanUpNow}
         >
           {run.isPending ? <Spinner data-icon="inline-start" /> : null}
           Clean up now
@@ -951,6 +1124,14 @@ function PreviewPlan({
       </DialogFooter>
     </DialogContent>
   )
+}
+
+/** "14:05" for a time today, in the browser's time zone. */
+function clockOf(value: string): string {
+  return new Date(value).toLocaleTimeString(undefined, {
+    hour: "2-digit",
+    minute: "2-digit",
+  })
 }
 
 function ServerPreview({ preview }: { preview: CleanupPreview }) {
@@ -1082,7 +1263,13 @@ function Runs() {
       query.state.data?.pages[0]?.some(isBusy) ? RUNS_BUSY_MS : RUNS_IDLE_MS,
   })
 
+  const plans = useQuery(cleanupPlansQuery)
   const list = runs.data?.pages.flat() ?? []
+  const managed = new Set(
+    (plans.data?.plans ?? [])
+      .filter((plan) => plan.can_manage)
+      .map((plan) => plan.id)
+  )
 
   return (
     <section aria-labelledby="runs-heading" className="flex flex-col gap-4">
@@ -1125,7 +1312,17 @@ function Runs() {
               {runs.isPending ? (
                 <LoadingRows columns={4} label="Loading runs" />
               ) : (
-                list.map((run) => <RunRow key={run.id} run={run} />)
+                list.map((run) => (
+                  <RunRow
+                    key={run.id}
+                    run={run}
+                    canCancel={
+                      !run.started_at &&
+                      run.plan_id !== undefined &&
+                      managed.has(run.plan_id)
+                    }
+                  />
+                ))
               )}
             </TableBody>
           </Table>
@@ -1150,9 +1347,33 @@ function Runs() {
   )
 }
 
-function RunRow({ run }: { run: CleanupRun }) {
+function RunRow({ run, canCancel }: { run: CleanupRun; canCancel: boolean }) {
+  const queryClient = useQueryClient()
   const when = run.ended_at ?? run.started_at ?? run.requested_at
   const hasProblem = run.error !== undefined || run.failures.length > 0
+  const removedKinds = [
+    { label: "Containers", names: run.removed.containers },
+    { label: "Images", names: run.removed.images },
+    { label: "Networks", names: run.removed.networks },
+  ].filter((kind) => kind.names.length > 0)
+
+  const cancel = useMutation({
+    mutationFn: () =>
+      unwrap(
+        api.DELETE("/cleanup-runs/{runId}", {
+          params: { path: { runId: run.id } },
+        })
+      ),
+    onSuccess: async () => {
+      toast.success(`The run on ${run.server_name} was cancelled`)
+      await queryClient.invalidateQueries({ queryKey: ["cleanup", "runs"] })
+    },
+    onError: (error) => {
+      toast.error(`The run on ${run.server_name} was not cancelled`, {
+        description: messageOf(error),
+      })
+    },
+  })
 
   return (
     <TableRow>
@@ -1170,9 +1391,20 @@ function RunRow({ run }: { run: CleanupRun }) {
         )}
       </TableCell>
       <TableCell className="align-top whitespace-normal">
-        <span className="flex items-center gap-2">
+        <span className="flex flex-wrap items-center gap-2">
           {isBusy(run) && run.started_at ? <Spinner /> : null}
-          {run.error ? "Did not finish" : runText(run)}
+          {runText(run)}
+          {canCancel ? (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={cancel.isPending}
+              onClick={() => cancel.mutate()}
+            >
+              Cancel
+              <span className="sr-only"> the run on {run.server_name}</span>
+            </Button>
+          ) : null}
         </span>
         {hasProblem ? (
           <ul className="mt-1 flex flex-col gap-0.5 text-destructive">
@@ -1183,6 +1415,25 @@ function RunRow({ run }: { run: CleanupRun }) {
               </li>
             ))}
           </ul>
+        ) : null}
+        {removedKinds.length > 0 ? (
+          <details className="mt-1 text-sm">
+            <summary className="cursor-pointer text-muted-foreground underline-offset-4 hover:underline">
+              What it removed
+            </summary>
+            <dl className="mt-1 grid gap-1">
+              {removedKinds.map((kind) => (
+                <div key={kind.label}>
+                  <dt className="text-muted-foreground">
+                    {kind.label} ({kind.names.length})
+                  </dt>
+                  <dd className="font-mono text-xs break-all">
+                    {kind.names.join(", ")}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </details>
         ) : null}
         <p className="text-muted-foreground @xl/page:hidden">
           {run.plan_name}, {timeAgo(when)}

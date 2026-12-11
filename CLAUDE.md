@@ -21,7 +21,8 @@ Before any Go coding, review, debugging, troubleshooting, or setup task, load th
   `internal/uptime` (uptime checks and what they found), `internal/containerwatch` (following the
   containers of connected servers through Docker's events, for alerts), `internal/backup` (backup plans,
   destinations, runs and restores), `internal/bucket` (S3 storage and the backup file format),
-  `internal/schedule` (daily and weekly times, for cleanup and backups)
+  `internal/schedule` (daily and weekly times, for cleanup and backups), `internal/serverjob`
+  (keeping a cleanup apart from the backups, restores and Compose actions of the same server)
   — features, flat, one package each.
 - `internal/tunnel` (streams over one connection), `internal/hub` (connected agents, server side),
   `internal/agent` (the agent itself). A change to how a stream starts or what a stream type

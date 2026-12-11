@@ -23,6 +23,7 @@ import (
 	"github.com/kychongdev/kaze/internal/metrics"
 	"github.com/kychongdev/kaze/internal/preview"
 	"github.com/kychongdev/kaze/internal/reboot"
+	"github.com/kychongdev/kaze/internal/serverjob"
 	"github.com/kychongdev/kaze/internal/settings"
 	"github.com/kychongdev/kaze/internal/sshinstall"
 	"github.com/kychongdev/kaze/internal/store"
@@ -91,18 +92,23 @@ func (a *App) Serve(ctx context.Context, version string) error {
 	containers := containerwatch.New(a.fleet, agents, reboots, a.logger)
 	watcher := alerts.New(a.pool, a.sealer, a.fleet, agents, hostMetrics, mailer, a.cfg.PublicURL, a.logger,
 		alerts.WithContainers(containers), alerts.WithReboots(reboots))
-	projects := compose.New(a.pool, a.sealer, agents, dockerService, a.fleet, a.logger, compose.WithNotifier(watcher))
+	jobs := serverjob.New() // a cleanup runs only while no other job does
+	projects := compose.New(a.pool, a.sealer, agents, dockerService, a.fleet, a.logger,
+		compose.WithNotifier(watcher), compose.WithJobs(jobs))
 
 	if err := a.endInterruptedRuns(ctx, projects); err != nil {
 		return err
 	}
 
-	cleaner := cleanup.New(a.pool, a.fleet, agents, dockerService, projects, watcher, a.audit, a.logger)
+	backups := backup.New(a.pool, a.sealer, a.fleet, agents, dockerService, watcher, a.audit, a.logger,
+		backup.WithHelperImage(a.cfg.BackupImage), backup.WithJobs(jobs))
+
+	// The image backups mount volumes in stays, or every backup would
+	// pull it again.
+	cleaner := cleanup.New(a.pool, a.fleet, agents, dockerService, projects, watcher, a.audit, a.logger,
+		cleanup.WithJobs(jobs), cleanup.WithKeptImages(backups.HelperImage()))
 
 	checks := uptime.New(a.pool, a.logger)
-
-	backups := backup.New(a.pool, a.sealer, a.fleet, agents, dockerService, watcher, a.audit, a.logger,
-		backup.WithHelperImage(a.cfg.BackupImage))
 
 	if err := a.endInterruptedJobs(ctx, cleaner, backups); err != nil {
 		return err

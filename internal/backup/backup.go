@@ -26,6 +26,7 @@ import (
 	"github.com/kychongdev/kaze/internal/fleet"
 	"github.com/kychongdev/kaze/internal/hub"
 	"github.com/kychongdev/kaze/internal/secret"
+	"github.com/kychongdev/kaze/internal/serverjob"
 	"github.com/kychongdev/kaze/internal/store"
 	"github.com/kychongdev/kaze/internal/tunnel"
 )
@@ -109,6 +110,7 @@ type Service struct {
 	sweep       time.Duration
 	runLimit    time.Duration
 	helperImage string
+	jobs        *serverjob.Locks
 
 	// wake starts a sweep at once, after "Back up now".
 	wake chan struct{}
@@ -149,6 +151,12 @@ func WithHelperImage(image string) Option {
 	}
 }
 
+// WithJobs sets what keeps backups and restores apart from a cleanup of
+// the same server.
+func WithJobs(jobs *serverjob.Locks) Option {
+	return func(s *Service) { s.jobs = jobs }
+}
+
 // New returns a Service. notifier may be nil.
 func New(
 	pool *pgxpool.Pool,
@@ -186,6 +194,11 @@ func New(
 	}
 
 	return s
+}
+
+// HelperImage is the image the agent mounts volumes in.
+func (s *Service) HelperImage() string {
+	return s.helperImage
 }
 
 // TimeZone is the name of the time zone plans run in, such as "UTC".

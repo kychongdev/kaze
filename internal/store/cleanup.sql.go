@@ -28,6 +28,18 @@ func (q *Queries) AddCleanupPlanChannels(ctx context.Context, arg AddCleanupPlan
 	return err
 }
 
+const cancelWaitingCleanupRun = `-- name: CancelWaitingCleanupRun :execrows
+DELETE FROM cleanup_runs WHERE id = $1 AND started_at IS NULL
+`
+
+func (q *Queries) CancelWaitingCleanupRun(ctx context.Context, id uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, cancelWaitingCleanupRun, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const clearCleanupPlanChannels = `-- name: ClearCleanupPlanChannels :exec
 DELETE FROM cleanup_plan_channels WHERE plan_id = $1
 `
@@ -600,7 +612,7 @@ SET name             = $1,
     is_enabled       = $12,
     next_run_at      = $13,
     updated_at       = now()
-WHERE id = $14
+WHERE id = $14 AND updated_at = $15
 RETURNING id, name, server_id, group_id, frequency, weekday, minute_of_day, container_days, image_days, all_images, build_cache_days, networks, is_enabled, next_run_at, created_by, created_at, updated_at
 `
 
@@ -619,6 +631,7 @@ type UpdateCleanupPlanParams struct {
 	IsEnabled      bool
 	NextRunAt      time.Time
 	ID             uuid.UUID
+	ReadUpdatedAt  time.Time
 }
 
 func (q *Queries) UpdateCleanupPlan(ctx context.Context, arg UpdateCleanupPlanParams) (CleanupPlan, error) {
@@ -637,6 +650,7 @@ func (q *Queries) UpdateCleanupPlan(ctx context.Context, arg UpdateCleanupPlanPa
 		arg.IsEnabled,
 		arg.NextRunAt,
 		arg.ID,
+		arg.ReadUpdatedAt,
 	)
 	var i CleanupPlan
 	err := row.Scan(

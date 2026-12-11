@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -85,19 +86,24 @@ func TestCleanup_Plans(t *testing.T) {
 	require.Len(t, listed.Plans, 1)
 
 	// The preview looks at the one server of the group.
-	var previews []openapi.CleanupPreview
+	var preview openapi.CleanupPreviews
 
-	admin.post("/cleanup-plans/"+plan.Id.String()+"/preview", nil).expect(http.StatusOK).decode(&previews)
-	require.Len(t, previews, 1)
-	assert.Equal(t, h.server.ID, previews[0].ServerId)
-	assert.Nil(t, previews[0].Error)
-	assert.Empty(t, previews[0].Images)
+	admin.post("/cleanup-plans/"+plan.Id.String()+"/preview", nil).expect(http.StatusOK).decode(&preview)
+	require.Len(t, preview.Servers, 1)
+	assert.Equal(t, h.server.ID, preview.Servers[0].ServerId)
+	assert.Nil(t, preview.Servers[0].Error)
+	assert.Empty(t, preview.Servers[0].Images)
+	assert.True(t, preview.PlanUpdatedAt.Equal(plan.UpdatedAt))
 
 	// Clean up now: the run goes through the agent and is written down.
-	var queued []openapi.CleanupRun
+	var queued openapi.CleanupRunsStarted
 
-	admin.post("/cleanup-plans/"+plan.Id.String()+"/run", nil).expect(http.StatusAccepted).decode(&queued)
-	require.Len(t, queued, 1)
+	admin.post("/cleanup-plans/"+plan.Id.String()+"/run", map[string]any{
+		"plan_updated_at": preview.PlanUpdatedAt,
+		"server_ids":      []any{h.server.ID},
+	}).expect(http.StatusAccepted).decode(&queued)
+	require.Len(t, queued.Runs, 1)
+	assert.Empty(t, queued.LeftOut)
 
 	run := h.awaitCleanupRun(admin, plan.Id.String(), openapi.CleanupRunTriggerManual)
 	assert.Nil(t, run.Error)
@@ -173,11 +179,16 @@ func TestCleanup_Access(t *testing.T) {
 		assert.Equal(t, plan.Id == own.Id, plan.CanManage)
 	}
 
+	all["updated_at"] = everywhere.UpdatedAt
 	pruner.put("/cleanup-plans/"+everywhere.Id.String(), all).problem(http.StatusForbidden)
-	pruner.post("/cleanup-plans/"+everywhere.Id.String()+"/run", nil).problem(http.StatusForbidden)
+	pruner.post("/cleanup-plans/"+everywhere.Id.String()+"/run", map[string]any{
+		"plan_updated_at": everywhere.UpdatedAt,
+		"server_ids":      []any{h.server.ID},
+	}).problem(http.StatusForbidden)
 	pruner.delete("/cleanup-plans/" + everywhere.Id.String()).problem(http.StatusForbidden)
 
 	// Moving a plan to every server needs every group.
+	all["updated_at"] = own.UpdatedAt
 	pruner.put("/cleanup-plans/"+own.Id.String(), all).problem(http.StatusForbidden)
 
 	// Without system.prune: nothing.
@@ -185,4 +196,82 @@ func TestCleanup_Access(t *testing.T) {
 	viewer.get("/cleanup-plans").problem(http.StatusForbidden)
 	viewer.get("/cleanup-runs").problem(http.StatusForbidden)
 	viewer.post("/cleanup-plans", h.safePlan("No")).problem(http.StatusForbidden)
+}
+
+func TestCleanup_RunNowFollowsThePreview(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness(t)
+	_, admin := h.superadmin()
+
+	// A second server of the group, whose agent never connects.
+	offline := h.enrollServer("offline")
+
+	var plan openapi.CleanupPlan
+
+	admin.post("/cleanup-plans", h.safePlan("Now")).expect(http.StatusCreated).decode(&plan)
+
+	var preview openapi.CleanupPreviews
+
+	admin.post("/cleanup-plans/"+plan.Id.String()+"/preview", nil).expect(http.StatusOK).decode(&preview)
+	require.Len(t, preview.Servers, 2)
+
+	// Someone changes the plan after the preview: the preview no longer
+	// says what the run would remove.
+	changed := h.safePlan("Now, changed")
+	changed["updated_at"] = plan.UpdatedAt
+	admin.put("/cleanup-plans/"+plan.Id.String(), changed).expect(http.StatusOK).decode(&plan)
+
+	run := func(updatedAt time.Time, serverIDs ...any) *response {
+		return admin.post("/cleanup-plans/"+plan.Id.String()+"/run", map[string]any{
+			"plan_updated_at": updatedAt,
+			"server_ids":      serverIDs,
+		})
+	}
+
+	detail := run(preview.PlanUpdatedAt, h.server.ID).problem(http.StatusConflict)
+	assert.Contains(t, detail, "Look at the preview again")
+
+	// An edit made from the old form is refused too.
+	stale := h.safePlan("Now, from an old form")
+	stale["updated_at"] = preview.PlanUpdatedAt
+	admin.put("/cleanup-plans/"+plan.Id.String(), stale).problem(http.StatusConflict)
+
+	// A run goes only to the servers named that are online. While another
+	// job runs on the server, the run waits for it.
+	done, isStarted := h.jobs.Start(h.server.ID)
+	require.True(t, isStarted)
+
+	var started openapi.CleanupRunsStarted
+
+	run(plan.UpdatedAt, h.server.ID, offline.ServerID).expect(http.StatusAccepted).decode(&started)
+	require.Len(t, started.Runs, 1)
+	assert.Equal(t, h.server.ID, *started.Runs[0].ServerId)
+	assert.Equal(t, []uuid.UUID{h.server.ID}, started.WaitingServerIds)
+	require.Len(t, started.LeftOut, 1)
+	assert.Equal(t, offline.ServerID, started.LeftOut[0].ServerId)
+	assert.Equal(t, "The server is offline.", started.LeftOut[0].Reason)
+
+	// It stays waiting, and can be cancelled.
+	time.Sleep(2 * time.Second)
+
+	var runs []openapi.CleanupRun
+
+	admin.get("/cleanup-runs?plan_id=" + plan.Id.String()).expect(http.StatusOK).decode(&runs)
+	require.Len(t, runs, 1, "no run for the offline server")
+	assert.Nil(t, runs[0].StartedAt, "it waits for the other job")
+
+	admin.delete("/cleanup-runs/" + runs[0].Id.String()).expect(http.StatusNoContent)
+	admin.get("/cleanup-runs?plan_id=" + plan.Id.String()).expect(http.StatusOK).decode(&runs)
+	assert.Empty(t, runs)
+	h.awaitAudit(admin, "cleanup_run.cancel", openapi.Ok)
+
+	// Once the other job ends, a run starts.
+	run(plan.UpdatedAt, h.server.ID).expect(http.StatusAccepted)
+	done()
+
+	ended := h.awaitCleanupRun(admin, plan.Id.String(), openapi.CleanupRunTriggerManual)
+	assert.Nil(t, ended.Error)
+
+	admin.delete("/cleanup-runs/" + ended.Id.String()).problem(http.StatusConflict)
 }

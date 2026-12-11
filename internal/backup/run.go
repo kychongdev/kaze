@@ -269,8 +269,18 @@ func (s *Service) startWaiting(ctx context.Context) error {
 			continue
 		}
 
+		// A cleanup that runs on the server could remove the containers
+		// a backup stops: the run waits for it.
+		done, isStarted := s.jobs.Start(*row.ServerID)
+		if !isStarted {
+			s.release(*row.ServerID)
+
+			continue
+		}
+
 		s.workers.Go(func() {
 			defer s.release(*row.ServerID)
+			defer done()
 
 			s.runOne(ctx, row)
 		})
