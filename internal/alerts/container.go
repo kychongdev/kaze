@@ -154,20 +154,23 @@ func bytesWords(size uint64) string {
 		return fmt.Sprintf("%d B", size)
 	}
 
-	value := float64(size)
-	units := []string{"KiB", "MiB", "GiB", "TiB"}
-	index := -1
+	value := float64(size) / unit
+	name := "KiB"
 
-	for value >= unit && index < len(units)-1 {
+	for _, next := range []string{"MiB", "GiB", "TiB"} {
+		if value < unit {
+			break
+		}
+
 		value /= unit
-		index++
+		name = next
 	}
 
 	if value >= 100 || value == math.Trunc(value) {
-		return fmt.Sprintf("%.0f %s", value, units[index])
+		return fmt.Sprintf("%.0f %s", value, name)
 	}
 
-	return fmt.Sprintf("%.1f %s", value, units[index])
+	return fmt.Sprintf("%.1f %s", value, name)
 }
 
 func timesWords(count int) string {

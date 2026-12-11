@@ -116,3 +116,18 @@ func TestTruncate(t *testing.T) {
 	assert.Equal(t, "short", truncate("short", 10))
 	assert.Equal(t, "abcd…", truncate("abcdefgh", 5))
 }
+
+func TestBytesWords(t *testing.T) {
+	t.Parallel()
+
+	for size, want := range map[uint64]string{
+		512:               "512 B",
+		1024:              "1 KiB",
+		1536:              "1.5 KiB",
+		480 * 1024 * 1024: "480 MiB",
+		3 << 30:           "3 GiB",
+		5 << 50:           "5120 TiB",
+	} {
+		assert.Equal(t, want, bytesWords(size), size)
+	}
+}
