@@ -10,11 +10,12 @@ import {
   unwrap,
   type BackupDestination,
   type BackupDestinationRequest,
+  type BackupDestinationUpdate,
   type Group,
   type Me,
 } from "@/api/client"
 import { backupDestinationsQuery, groupsQuery } from "@/api/queries"
-import { LoadError, LoadingRows } from "@/components/states"
+import { LoadError, LoadingRows, RefreshFailed } from "@/components/states"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import {
   AlertDialog,
@@ -83,6 +84,14 @@ export function placeText(destination: BackupDestination): string {
   return `${prefix}${destination.bucket} on ${destination.endpoint}`
 }
 
+function backupCount(count: number): string {
+  if (count === 0) {
+    return "No backups stored"
+  }
+
+  return count === 1 ? "1 backup stored" : `${count} backups stored`
+}
+
 /**
  * The buckets backups go to. Each belongs to a group, and holds the key
  * its backups are encrypted with; Kaze shows the secret half once.
@@ -132,7 +141,11 @@ export function BackupDestinations({ me }: { me: Me }) {
         {list.length > 0 ? addButton : null}
       </div>
 
-      {destinations.isError ? (
+      {destinations.isRefetchError && destinations.data ? (
+        <RefreshFailed error={destinations.error} />
+      ) : null}
+
+      {destinations.isError && !destinations.data ? (
         <LoadError
           title="The destinations could not be loaded"
           error={destinations.error}
@@ -177,9 +190,16 @@ export function BackupDestinations({ me }: { me: Me }) {
                     <p className="font-normal break-all text-muted-foreground @xl/page:hidden">
                       {placeText(destination)}
                     </p>
+                    <p className="font-normal text-muted-foreground">
+                      {backupCount(destination.backups)}
+                    </p>
                   </TableCell>
                   <TableCell className="hidden align-top break-all whitespace-normal text-muted-foreground @xl/page:table-cell">
                     {placeText(destination)}
+                    <p className="mt-1 font-mono text-xs">
+                      <span className="sr-only">Public key: </span>
+                      {destination.recipient}
+                    </p>
                   </TableCell>
                   <TableCell className="hidden align-top text-muted-foreground @3xl/page:table-cell">
                     {groupName(destination.group_id)}
@@ -272,6 +292,9 @@ function DestinationForm({
   onDone: () => void
 }) {
   const queryClient = useQueryClient()
+  // The destination as the form opened it: a save says which version it
+  // changes, so a change made by someone else meanwhile is not overwritten.
+  const [read] = useState(destination)
   const groupItems = groups
     .filter((group) => can(me, "backup.manage", group.id))
     .map((group) => ({ value: group.id, label: group.name }))
@@ -286,6 +309,11 @@ function DestinationForm({
   const [prefix, setPrefix] = useState(destination?.prefix ?? "")
   const [accessKey, setAccessKey] = useState(destination?.access_key ?? "")
   const [secretKey, setSecretKey] = useState("")
+
+  const isMoved =
+    read !== undefined &&
+    read.backups > 0 &&
+    (endpoint.trim() !== read.endpoint || bucket.trim() !== read.bucket)
 
   const isComplete =
     groupId !== "" &&
@@ -309,11 +337,15 @@ function DestinationForm({
         secret_key: secretKey === "" ? undefined : secretKey,
       }
 
-      if (destination) {
+      if (read) {
+        const update: BackupDestinationUpdate = {
+          ...body,
+          updated_at: read.updated_at,
+        }
         const saved = await unwrap(
           api.PUT("/backup-destinations/{destinationId}", {
-            params: { path: { destinationId: destination.id } },
-            body,
+            params: { path: { destinationId: read.id } },
+            body: update,
           })
         )
 
@@ -323,16 +355,16 @@ function DestinationForm({
       return unwrap(api.POST("/backup-destinations", { body }))
     },
     onSuccess: async (saved) => {
-      await queryClient.invalidateQueries({ queryKey: ["backups"] })
-
+      // The key is shown straight from the answer: a slow or failed refetch
+      // of the list must not keep it from the screen.
       if (saved.key) {
         onCreated(saved.destination, saved.key)
-
-        return
+      } else {
+        toast.success(`${saved.destination.name} saved`)
+        onDone()
       }
 
-      toast.success(`${saved.destination.name} saved`)
-      onDone()
+      await queryClient.invalidateQueries({ queryKey: ["backups"] })
     },
   })
 
@@ -420,6 +452,20 @@ function DestinationForm({
               The host name, with a port if it needs one.
             </FieldDescription>
           </Field>
+
+          {isMoved ? (
+            <Alert>
+              <AlertTitle>The backups must be there too</AlertTitle>
+              <AlertDescription>
+                {read?.backups === 1
+                  ? "1 backup is"
+                  : `${read?.backups ?? 0} backups are`}{" "}
+                stored at this destination. It saves a new endpoint or bucket
+                only when the newest backup can be found there, so copy the
+                files over first.
+              </AlertDescription>
+            </Alert>
+          ) : null}
 
           <Field orientation="horizontal">
             <Checkbox
@@ -574,6 +620,12 @@ function ShowKey({
           </Button>
         </div>
         <p className="text-sm text-muted-foreground">
+          Its public half, which Kaze shows on the destination:{" "}
+          <code className="font-mono text-xs break-all">
+            {destination.recipient}
+          </code>
+        </p>
+        <p className="text-sm text-muted-foreground">
           To open a backup by hand:{" "}
           <code className="font-mono text-xs break-all">
             age -d -i key.txt backup.tar.zst.age | zstd -d | tar -x
@@ -612,6 +664,8 @@ function DeleteDestination({
   onDone: () => void
 }) {
   const queryClient = useQueryClient()
+  const [typed, setTyped] = useState("")
+  const isConfirmed = typed.trim() === destination.name
 
   const remove = useMutation({
     mutationFn: () =>
@@ -638,16 +692,32 @@ function DeleteDestination({
       <AlertDialogHeader>
         <AlertDialogTitle>Delete {destination.name}?</AlertDialogTitle>
         <AlertDialogDescription>
-          Kaze forgets the bucket, its key and its list of backups there. The
-          files stay in the bucket, and your copy of the key still opens them. A
+          Kaze forgets the bucket and its list of the{" "}
+          {destination.backups === 1
+            ? "1 backup"
+            : `${destination.backups} backups`}{" "}
+          there. Kaze&rsquo;s copy of the key goes with it: the files stay in
+          the bucket, but only your own copy of the key opens them after this. A
           destination a plan still uses cannot be deleted.
         </AlertDialogDescription>
       </AlertDialogHeader>
+      <Field>
+        <FieldLabel htmlFor="delete-destination-name">
+          Type {destination.name} to delete it
+        </FieldLabel>
+        <Input
+          id="delete-destination-name"
+          autoComplete="off"
+          spellCheck={false}
+          value={typed}
+          onChange={(event) => setTyped(event.target.value)}
+        />
+      </Field>
       <AlertDialogFooter>
         <AlertDialogCancel>Keep it</AlertDialogCancel>
         <AlertDialogAction
           variant="destructive"
-          disabled={remove.isPending}
+          disabled={remove.isPending || !isConfirmed}
           onClick={() => remove.mutate()}
         >
           Delete destination

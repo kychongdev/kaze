@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"net/http"
 
@@ -28,6 +30,7 @@ const (
 	detailBackupsNotYours     = "You may not manage backups in that group."
 	detailRestoreNotYours     = "You may not restore backups on that server."
 	detailPlanWaits           = "The plan waits for its server already. It runs when the server is online."
+	detailCommandNotYours     = "A plan that runs a command in a container needs the right to open a shell in the server's containers too."
 )
 
 // backupScopes is where the user may see, manage and restore backups.
@@ -158,10 +161,21 @@ func (s *Server) UpdateBackupDestination(
 		return nil, err
 	}
 
-	params := destinationParamsFrom(*request.Body)
+	body := *request.Body
+	params := destinationParamsFrom(openapi.BackupDestinationRequest{
+		GroupId:   body.GroupId,
+		Name:      body.Name,
+		Endpoint:  body.Endpoint,
+		Secure:    body.Secure,
+		Region:    body.Region,
+		Bucket:    body.Bucket,
+		Prefix:    body.Prefix,
+		AccessKey: body.AccessKey,
+		SecretKey: body.SecretKey,
+	})
 	auditBackupDestination(ctx, params)
 
-	destination, err := s.backups.UpdateDestination(ctx, request.DestinationId, params)
+	destination, err := s.backups.UpdateDestination(ctx, request.DestinationId, params, body.UpdatedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -239,7 +253,13 @@ func (s *Server) ListBackupPlans(
 	}
 
 	for _, plan := range plans {
-		response.Plans = append(response.Plans, toAPIBackupPlan(plan, scopes))
+		converted := toAPIBackupPlan(plan, scopes)
+
+		if plan.LastRun != nil {
+			converted.LastRun = new(s.toAPIBackupRun(*plan.LastRun, converted.CanManage))
+		}
+
+		response.Plans = append(response.Plans, converted)
 	}
 
 	return response, nil
@@ -259,6 +279,10 @@ func (s *Server) CreateBackupPlan(
 	}
 
 	if err := s.requireServerToManage(ctx, scopes, params.ServerID); err != nil {
+		return nil, err
+	}
+
+	if err := s.requireCommandRight(ctx, params.Mode, params.ServerID); err != nil {
 		return nil, err
 	}
 
@@ -284,19 +308,43 @@ func (s *Server) UpdateBackupPlan(
 		return nil, err
 	}
 
-	if _, err := s.requireBackupPlan(ctx, scopes, request.PlanId); err != nil {
+	current, err := s.requireBackupPlan(ctx, scopes, request.PlanId)
+	if err != nil {
 		return nil, err
 	}
 
-	params := backupParamsFrom(*request.Body)
+	body := *request.Body
+	params := backupParamsFrom(openapi.BackupPlanRequest{
+		Name:             body.Name,
+		ServerId:         body.ServerId,
+		DestinationId:    body.DestinationId,
+		Project:          body.Project,
+		Volumes:          body.Volumes,
+		Mode:             body.Mode,
+		CommandContainer: body.CommandContainer,
+		Command:          body.Command,
+		Frequency:        body.Frequency,
+		Weekday:          body.Weekday,
+		MinuteOfDay:      body.MinuteOfDay,
+		KeepDaily:        body.KeepDaily,
+		KeepWeekly:       body.KeepWeekly,
+		KeepMonthly:      body.KeepMonthly,
+		IsEnabled:        body.IsEnabled,
+		ChannelIds:       body.ChannelIds,
+	})
 	auditBackupPlan(ctx, params)
+	auditDetail(ctx, "command_changed", valueOr(params.Command, "") != valueOr(current.Command, ""))
 
 	// Moving a plan needs the right where it goes too.
 	if err := s.requireServerToManage(ctx, scopes, params.ServerID); err != nil {
 		return nil, err
 	}
 
-	plan, err := s.backups.UpdatePlan(ctx, request.PlanId, params)
+	if err := s.requireCommandRight(ctx, params.Mode, params.ServerID); err != nil {
+		return nil, err
+	}
+
+	plan, err := s.backups.UpdatePlan(ctx, request.PlanId, params, body.UpdatedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -339,7 +387,12 @@ func (s *Server) RunBackupPlan(
 		return nil, err
 	}
 
-	if _, err := s.requireBackupPlan(ctx, scopes, request.PlanId); err != nil {
+	plan, err := s.requireBackupPlan(ctx, scopes, request.PlanId)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := s.requireCommandRight(ctx, plan.Mode, plan.ServerID); err != nil {
 		return nil, err
 	}
 
@@ -352,7 +405,34 @@ func (s *Server) RunBackupPlan(
 		return nil, newProblem(http.StatusConflict, detailPlanWaits)
 	}
 
-	return openapi.RunBackupPlan202JSONResponse(toAPIBackupRun(run)), nil
+	return openapi.RunBackupPlan202JSONResponse(s.toAPIBackupRun(run, true)), nil
+}
+
+// requireCommandRight checks that a user may have a command run in the
+// containers of a server, for a plan that runs one: such a plan is a shell
+// in any container of the server.
+func (s *Server) requireCommandRight(ctx context.Context, mode string, serverID uuid.UUID) error {
+	if mode != backup.ModeCommand {
+		return nil
+	}
+
+	server, err := s.fleet.GetServer(ctx, serverID)
+	if err != nil {
+		return err
+	}
+
+	user, _ := currentUser(ctx)
+
+	scope, err := s.access.ScopeOf(ctx, subjectOf(user), access.ContainerExec)
+	if err != nil {
+		return err
+	}
+
+	if !scope.Contains(server.GroupID) {
+		return newProblem(http.StatusForbidden, detailCommandNotYours)
+	}
+
+	return nil
 }
 
 // requireBackupPlan checks that the user may manage an existing plan, and
@@ -425,7 +505,7 @@ func (s *Server) ListBackupRuns(
 
 	response := make(openapi.ListBackupRuns200JSONResponse, 0, len(runs))
 	for _, run := range runs {
-		response = append(response, toAPIBackupRun(run))
+		response = append(response, s.toAPIBackupRun(run, run.GroupID != nil && scopes.manage.Contains(*run.GroupID)))
 	}
 
 	return response, nil
@@ -629,9 +709,15 @@ func auditBackupPlan(ctx context.Context, params backup.PlanParams) {
 		auditDetail(ctx, "volumes", params.Volumes)
 	}
 
-	// The command itself may hold a password, such as PGPASSWORD=...
+	// The command itself may hold a password, such as PGPASSWORD=...: a
+	// hash of it says whether two entries ran the same command.
 	if params.Container != nil {
 		auditDetail(ctx, "command_container", *params.Container)
+	}
+
+	if params.Command != nil {
+		sum := sha256.Sum256([]byte(*params.Command))
+		auditDetail(ctx, "command_sha256", hex.EncodeToString(sum[:8]))
 	}
 }
 
@@ -648,12 +734,21 @@ func toAPIBackupDestination(destination backup.Destination, canManage bool) open
 		AccessKey: destination.AccessKey,
 		Recipient: destination.Recipient,
 		CanManage: canManage,
+		Backups:   destination.Backups,
 		CreatedAt: destination.CreatedAt,
 		UpdatedAt: destination.UpdatedAt,
 	}
 }
 
 func toAPIBackupPlan(plan backup.Plan, scopes backupScopes) openapi.BackupPlan {
+	canManage := scopes.manage.Contains(plan.GroupID)
+
+	// The command may hold a password: only those who may change it see it.
+	command := plan.Command
+	if !canManage {
+		command = nil
+	}
+
 	return openapi.BackupPlan{
 		Id:               plan.ID,
 		Name:             plan.Name,
@@ -665,7 +760,8 @@ func toAPIBackupPlan(plan backup.Plan, scopes backupScopes) openapi.BackupPlan {
 		Volumes:          plan.Volumes,
 		Mode:             openapi.BackupMode(plan.Mode),
 		CommandContainer: plan.Container,
-		Command:          plan.Command,
+		Command:          command,
+		HasCommand:       plan.Command != nil,
 		Frequency:        openapi.CleanupFrequency(plan.Frequency),
 		Weekday:          plan.Weekday,
 		MinuteOfDay:      plan.Minute,
@@ -675,28 +771,43 @@ func toAPIBackupPlan(plan backup.Plan, scopes backupScopes) openapi.BackupPlan {
 		IsEnabled:        plan.IsEnabled,
 		ChannelIds:       plan.ChannelIDs,
 		NextRunAt:        plan.NextRunAt,
-		CanManage:        scopes.manage.Contains(plan.GroupID),
+		LastBackupAt:     plan.LastBackupAt,
+		CanManage:        canManage,
 		CanRestore:       scopes.restore.Contains(plan.GroupID),
 		CreatedAt:        plan.CreatedAt,
 		UpdatedAt:        plan.UpdatedAt,
 	}
 }
 
-func toAPIBackupRun(run backup.Run) openapi.BackupRun {
-	return openapi.BackupRun{
-		Id:          run.ID,
-		PlanId:      run.PlanID,
-		PlanName:    run.PlanName,
-		ServerId:    run.ServerID,
-		ServerName:  run.ServerName,
-		Trigger:     openapi.BackupRunTrigger(run.Trigger),
-		RequestedAt: run.RequestedAt,
-		StartedAt:   run.StartedAt,
-		EndedAt:     run.EndedAt,
-		Size:        run.Size,
-		Failures:    run.Failures,
-		Error:       run.Error,
+// toAPIBackupRun converts a run. The output of a failed command, which
+// may hold secrets, is shown only to those who may manage the plan.
+func (s *Server) toAPIBackupRun(run backup.Run, canManage bool) openapi.BackupRun {
+	converted := openapi.BackupRun{
+		Id:                run.ID,
+		PlanId:            run.PlanID,
+		PlanName:          run.PlanName,
+		ServerId:          run.ServerID,
+		ServerName:        run.ServerName,
+		Trigger:           openapi.BackupRunTrigger(run.Trigger),
+		RequestedAt:       run.RequestedAt,
+		StartedAt:         run.StartedAt,
+		EndedAt:           run.EndedAt,
+		Size:              run.Size,
+		Volumes:           run.Volumes,
+		Failures:          run.Failures,
+		RetentionFailures: run.RetentionFailures,
+		Error:             run.Error,
 	}
+
+	if run.Error != nil && !canManage {
+		converted.Error = new(backup.WithoutCommandOutput(*run.Error))
+	}
+
+	if run.StartedAt == nil && run.ServerID != nil {
+		converted.WaitingFor = new(openapi.BackupRunWaitingFor(s.backups.WaitingFor(*run.ServerID)))
+	}
+
+	return converted
 }
 
 func toAPIBackup(item backup.Backup) openapi.Backup {

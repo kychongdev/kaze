@@ -18,6 +18,8 @@ import {
   type BackupMode,
   type BackupPlan,
   type BackupPlanRequest,
+  type BackupPlanUpdate,
+  type BackupRun,
   type Me,
   type Server,
 } from "@/api/client"
@@ -32,7 +34,7 @@ import {
 } from "@/api/queries"
 import { NotAllowed } from "@/components/not-allowed"
 import { PageHeader } from "@/components/page-header"
-import { LoadError, LoadingRows } from "@/components/states"
+import { LoadError, LoadingRows, RefreshFailed } from "@/components/states"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import {
   AlertDialog,
@@ -65,6 +67,7 @@ import {
   Field,
   FieldContent,
   FieldDescription,
+  FieldError,
   FieldGroup,
   FieldLabel,
   FieldLegend,
@@ -91,9 +94,16 @@ import {
 import { Textarea } from "@/components/ui/textarea"
 import { BackupDestinations } from "@/features/backup-destinations"
 import { Backups, Restores, Runs } from "@/features/backup-history"
-import { MODES, keepText, modeText, whatText } from "@/lib/backups"
+import {
+  MODES,
+  keepText,
+  modeText,
+  runOutcome,
+  runText,
+  whatText,
+} from "@/lib/backups"
 import { WEEKDAYS, clockText, minuteOf, scheduleText } from "@/lib/cleanup"
-import { dateTime, timeAgo } from "@/lib/format"
+import { timeAgo, zonedDateTime } from "@/lib/format"
 import { usePageTitle } from "@/lib/use-page-title"
 
 type PlanTask =
@@ -181,7 +191,8 @@ function Plans({ me }: { me: Me }) {
         {list.length > 0 ? addButton : null}
       </div>
 
-      {plans.isError ? (
+      {plans.isRefetchError ? <RefreshFailed error={plans.error} /> : null}
+      {plans.isError && !plans.data ? (
         <LoadError
           title="The plans could not be loaded"
           error={plans.error}
@@ -204,6 +215,9 @@ function Plans({ me }: { me: Me }) {
             <TableRow>
               <TableHead>Name</TableHead>
               <TableHead className="hidden @xl/page:table-cell">When</TableHead>
+              <TableHead className="hidden @2xl/page:table-cell">
+                Last run
+              </TableHead>
               <TableHead className="hidden @3xl/page:table-cell">
                 Backs up
               </TableHead>
@@ -214,7 +228,7 @@ function Plans({ me }: { me: Me }) {
           </TableHeader>
           <TableBody>
             {plans.isPending ? (
-              <LoadingRows columns={4} label="Loading plans" />
+              <LoadingRows columns={5} label="Loading plans" />
             ) : (
               list.map((plan) => (
                 <PlanRow
@@ -237,7 +251,11 @@ function Plans({ me }: { me: Me }) {
           <PlanForm
             key={task.kind === "edit" ? task.plan.id : "new"}
             me={me}
-            plan={task.kind === "edit" ? task.plan : undefined}
+            plan={
+              task.kind === "edit"
+                ? (list.find((item) => item.id === task.plan.id) ?? task.plan)
+                : undefined
+            }
             timeZone={timeZone}
             servers={servers.data ?? []}
             destinations={destinations.data ?? []}
@@ -306,17 +324,23 @@ function PlanRow({
         <p className="font-normal text-muted-foreground @3xl/page:hidden">
           {whatText(plan)}. {keepText(plan)}.
         </p>
+        <div className="font-normal @2xl/page:hidden">
+          <LastRun plan={plan} />
+        </div>
       </TableCell>
       <TableCell className="hidden align-top whitespace-normal @xl/page:table-cell">
         {scheduleText(plan)}
         {plan.is_enabled ? (
           <p
             className="text-muted-foreground"
-            title={dateTime(plan.next_run_at)}
+            title={zonedDateTime(plan.next_run_at)}
           >
             Next {timeAgo(plan.next_run_at)}
           </p>
         ) : null}
+      </TableCell>
+      <TableCell className="hidden align-top whitespace-normal @2xl/page:table-cell">
+        <LastRun plan={plan} />
       </TableCell>
       <TableCell className="hidden align-top whitespace-normal @3xl/page:table-cell">
         <span className="break-all">{whatText(plan)}</span>
@@ -358,12 +382,68 @@ function PlanRow({
   )
 }
 
-/** A count of backups to keep, as typed. */
+/**
+ * How a plan's last run went and when it last stored a backup, so a plan
+ * that fails every night does not look like a healthy one.
+ */
+function LastRun({ plan }: { plan: BackupPlan }) {
+  const last = plan.last_run
+
+  if (!last) {
+    return <span className="text-muted-foreground">Not run yet</span>
+  }
+
+  const outcome = runOutcome(last)
+
+  return (
+    <>
+      <span
+        className={
+          outcome === "failed"
+            ? "text-destructive"
+            : outcome === "partly"
+              ? "text-warning"
+              : undefined
+        }
+        title={last.ended_at ? zonedDateTime(last.ended_at) : undefined}
+      >
+        {outcomeWord(last)} {last.ended_at ? timeAgo(last.ended_at) : null}
+      </span>
+      <p className="text-muted-foreground">
+        {plan.last_backup_at ? (
+          <span title={zonedDateTime(plan.last_backup_at)}>
+            Last backup {timeAgo(plan.last_backup_at)}
+          </span>
+        ) : (
+          "No backup stored yet"
+        )}
+      </p>
+    </>
+  )
+}
+
+function outcomeWord(run: BackupRun): string {
+  switch (runOutcome(run)) {
+    case "failed":
+      return "Failed"
+    case "partly":
+      return runText(run).startsWith("Did not finish")
+        ? "Did not finish"
+        : "Partly failed"
+    default:
+      return "Succeeded"
+  }
+}
+
+/** A count of backups to keep, as typed: 0 to 100, as the server allows. */
 const isKeepValid = (value: string) =>
-  value !== "" &&
-  Number.isInteger(Number(value)) &&
-  Number(value) >= 0 &&
-  Number(value) <= 1000
+  /^\d+$/.test(value) && Number(value) <= 100
+
+/** A container name, as the server takes it. */
+const containerPattern = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,254}$/
+
+/** The most volumes a plan backs up. */
+const MAX_VOLUMES = 64
 
 function PlanForm({
   me,
@@ -384,6 +464,13 @@ function PlanForm({
   onDone: () => void
 }) {
   const queryClient = useQueryClient()
+  // The plan as it was when the form opened: saving sends when that was,
+  // and Kaze refuses it when someone changed the plan since.
+  const [read] = useState(plan)
+  const isChangedElsewhere =
+    read !== undefined &&
+    plan !== undefined &&
+    plan.updated_at !== read.updated_at
   const serverItems = servers
     .filter((server) => can(me, "backup.manage", server.group_id))
     .map((server) => ({ value: server.id, label: server.name }))
@@ -467,18 +554,68 @@ function PlanForm({
   }))
 
   const minute = minuteOf(clock)
-  const hasWhat = what === "volumes" ? volumes.length > 0 : project !== ""
-  const hasCommand =
-    mode !== "command" ||
-    (commandContainer.trim() !== "" && command.trim() !== "")
-  const isComplete =
-    name.trim() !== "" &&
-    serverId !== "" &&
-    destinationItems.some((item) => item.value === destinationId) &&
-    hasWhat &&
-    hasCommand &&
-    minute !== undefined &&
-    [keepDaily, keepWeekly, keepMonthly].every(isKeepValid)
+  const keeps = [keepDaily, keepWeekly, keepMonthly]
+  const mayRunCommand = server
+    ? can(me, "container.exec", server.group_id)
+    : false
+
+  // Why each part cannot be saved, in the server's words; "" when it can.
+  const problems = {
+    "plan-name":
+      name.trim() === "" ? "Enter a name of at most 64 characters." : "",
+    "plan-server": serverId === "" ? "Choose the server to back up." : "",
+    "plan-destination": !destinationItems.some(
+      (item) => item.value === destinationId
+    )
+      ? "Choose where the backups go."
+      : "",
+    "plan-what":
+      what === "volumes"
+        ? volumes.length === 0
+          ? "Choose the volumes to back up, or a Compose project."
+          : volumes.length > MAX_VOLUMES
+            ? `A plan backs up at most ${MAX_VOLUMES} volumes.`
+            : ""
+        : project === ""
+          ? "Enter the name of the Compose project."
+          : "",
+    "plan-mode":
+      mode === "command" && !mayRunCommand
+        ? "A plan that runs a command needs the right to open a shell in the server's containers."
+        : "",
+    "plan-command-container":
+      mode === "command" && !containerPattern.test(commandContainer.trim())
+        ? "Enter the container the command runs in."
+        : "",
+    "plan-command":
+      mode === "command" && command.trim() === ""
+        ? "Enter the command to run, of at most 4096 characters."
+        : "",
+    "plan-time": minute === undefined ? "Enter a time such as 02:30." : "",
+    "plan-keep-daily": !keeps.every(isKeepValid)
+      ? "A plan keeps at most 100 backups of each kind."
+      : keeps.every((keep) => Number(keep) === 0)
+        ? "Keep at least one backup."
+        : "",
+  }
+  type ProblemId = keyof typeof problems
+
+  // A reason shows once its field was left, or after a try to save.
+  const [touched, setTouched] = useState<ReadonlySet<string>>(new Set())
+  const [hasTried, setHasTried] = useState(false)
+  const problemOf = (id: ProblemId) =>
+    hasTried || touched.has(id) ? problems[id] : ""
+  const firstProblem = (Object.keys(problems) as ProblemId[]).find(
+    (id) => problems[id] !== ""
+  )
+
+  function markTouched(id: string) {
+    const key = id.startsWith("plan-keep-") ? "plan-keep-daily" : id
+
+    if (key in problems && !touched.has(key)) {
+      setTouched(new Set(touched).add(key))
+    }
+  }
 
   const save = useMutation({
     mutationFn: () => {
@@ -502,14 +639,18 @@ function PlanForm({
         channel_ids: channelIds,
       }
 
-      return plan
-        ? unwrap(
-            api.PUT("/backup-plans/{planId}", {
-              params: { path: { planId: plan.id } },
-              body,
-            })
-          )
-        : unwrap(api.POST("/backup-plans", { body }))
+      if (!read) {
+        return unwrap(api.POST("/backup-plans", { body }))
+      }
+
+      const update: BackupPlanUpdate = { ...body, updated_at: read.updated_at }
+
+      return unwrap(
+        api.PUT("/backup-plans/{planId}", {
+          params: { path: { planId: read.id } },
+          body: update,
+        })
+      )
     },
     onSuccess: async (saved) => {
       toast.success(plan ? `${saved.name} saved` : `${saved.name} created`)
@@ -521,9 +662,14 @@ function PlanForm({
   function submit(event: FormEvent) {
     event.preventDefault()
 
-    if (isComplete) {
+    if (firstProblem === undefined) {
       save.mutate()
+
+      return
     }
+
+    setHasTried(true)
+    document.getElementById(firstProblem)?.focus()
   }
 
   function chooseServer(id: string) {
@@ -552,12 +698,30 @@ function PlanForm({
         </DialogDescription>
       </DialogHeader>
 
-      <form id="plan-form" onSubmit={submit} noValidate>
+      <form
+        id="plan-form"
+        onSubmit={submit}
+        onBlur={(event) => markTouched(event.target.id)}
+        noValidate
+      >
         <FieldGroup className="gap-6">
           {save.isError ? (
-            <Alert variant="destructive">
+            <Alert
+              key={save.submittedAt}
+              ref={(node) => node?.scrollIntoView({ block: "nearest" })}
+              variant="destructive"
+            >
               <AlertTitle>The plan was not saved</AlertTitle>
               <AlertDescription>{messageOf(save.error)}</AlertDescription>
+            </Alert>
+          ) : null}
+          {isChangedElsewhere ? (
+            <Alert>
+              <AlertTitle>Someone changed this plan</AlertTitle>
+              <AlertDescription>
+                It changed since you opened the form, so saving is refused.
+                Close the form and open it again to see their change.
+              </AlertDescription>
             </Alert>
           ) : null}
 
@@ -570,8 +734,10 @@ function PlanForm({
               maxLength={64}
               placeholder="Nightly shop backup"
               value={name}
+              aria-invalid={problemOf("plan-name") !== "" || undefined}
               onChange={(event) => setName(event.target.value)}
             />
+            <FieldError>{problemOf("plan-name")}</FieldError>
           </Field>
 
           <div className="grid gap-6 sm:grid-cols-2">
@@ -582,6 +748,7 @@ function PlanForm({
               items={serverItems}
               value={serverId}
               onChange={chooseServer}
+              problem={problemOf("plan-server")}
             />
             <ChoiceField
               id="plan-destination"
@@ -590,6 +757,7 @@ function PlanForm({
               items={destinationItems}
               value={destinationId}
               onChange={setDestinationId}
+              problem={problemOf("plan-destination")}
               description={
                 server && destinationItems.length === 0
                   ? "The server's group has no destination yet. Add one below the plans first."
@@ -646,6 +814,7 @@ function PlanForm({
                 }
               />
             )}
+            <FieldError>{problemOf("plan-what")}</FieldError>
           </FieldSet>
 
           <Field>
@@ -671,6 +840,7 @@ function PlanForm({
             <FieldDescription>
               {MODES.find((item) => item.value === mode)?.help}
             </FieldDescription>
+            <FieldError>{problemOf("plan-mode")}</FieldError>
           </Field>
 
           {mode === "command" ? (
@@ -686,8 +856,12 @@ function PlanForm({
                   className="font-mono"
                   placeholder="shop-db-1"
                   value={commandContainer}
+                  aria-invalid={
+                    problemOf("plan-command-container") !== "" || undefined
+                  }
                   onChange={(event) => setCommandContainer(event.target.value)}
                 />
+                <FieldError>{problemOf("plan-command-container")}</FieldError>
               </Field>
               <Field>
                 <FieldLabel htmlFor="plan-command">Command</FieldLabel>
@@ -698,12 +872,15 @@ function PlanForm({
                   maxLength={4096}
                   placeholder="pg_dumpall -U postgres > /var/lib/postgresql/data/dump.sql"
                   value={command}
+                  aria-invalid={problemOf("plan-command") !== "" || undefined}
                   onChange={(event) => setCommand(event.target.value)}
                 />
                 <FieldDescription>
-                  Run with sh -c. The backup stops if it fails, and its output
-                  is shown in the run.
+                  Run with sh -c. The backup stops if it fails. Its output is
+                  shown in the run to those who may manage the plan, and left
+                  out of notifications, since it may hold a password.
                 </FieldDescription>
+                <FieldError>{problemOf("plan-command")}</FieldError>
               </Field>
             </>
           ) : null}
@@ -734,7 +911,7 @@ function PlanForm({
                 type="time"
                 className="appearance-none bg-background [&::-webkit-calendar-picker-indicator]:hidden [&::-webkit-calendar-picker-indicator]:appearance-none"
                 value={clock}
-                aria-invalid={minute === undefined || undefined}
+                aria-invalid={problemOf("plan-time") !== "" || undefined}
                 onChange={(event) => setClock(event.target.value)}
               />
               {timeZone ? (
@@ -769,6 +946,7 @@ function PlanForm({
                 onChange={setKeepMonthly}
               />
             </div>
+            <FieldError>{problemOf("plan-keep-daily")}</FieldError>
           </FieldSet>
 
           {channels ? (
@@ -829,11 +1007,7 @@ function PlanForm({
         <Button type="button" variant="outline" onClick={onDone}>
           Cancel
         </Button>
-        <Button
-          type="submit"
-          form="plan-form"
-          disabled={save.isPending || !isComplete}
-        >
+        <Button type="submit" form="plan-form" disabled={save.isPending}>
           {save.isPending ? <Spinner data-icon="inline-start" /> : null}
           {plan ? "Save plan" : "Add plan"}
         </Button>
@@ -852,6 +1026,7 @@ function ChoiceField({
   value,
   onChange,
   description,
+  problem,
 }: {
   id: string
   label: string
@@ -861,6 +1036,8 @@ function ChoiceField({
   value: string
   onChange: (value: string) => void
   description?: string
+  /** Why the choice cannot be saved; "" when it can. */
+  problem?: string
 }) {
   return (
     <Field>
@@ -875,7 +1052,11 @@ function ChoiceField({
         value={value}
         onValueChange={(next) => onChange(next as string)}
       >
-        <SelectTrigger id={id} className="w-full">
+        <SelectTrigger
+          id={id}
+          className="w-full"
+          aria-invalid={problem ? true : undefined}
+        >
           <SelectValue placeholder={placeholder} />
         </SelectTrigger>
         <SelectContent>
@@ -889,6 +1070,7 @@ function ChoiceField({
         </SelectContent>
       </Select>
       {description ? <FieldDescription>{description}</FieldDescription> : null}
+      <FieldError>{problem}</FieldError>
     </Field>
   )
 }
@@ -964,7 +1146,7 @@ function KeepField({
         type="number"
         inputMode="numeric"
         min={0}
-        max={1000}
+        max={100}
         aria-invalid={!isKeepValid(value) || undefined}
         value={value}
         onChange={(event) => onChange(event.target.value)}

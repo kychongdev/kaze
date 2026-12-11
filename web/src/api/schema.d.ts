@@ -2510,7 +2510,12 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Change where a destination points. An empty secret key keeps the stored one; the backup key never changes. */
+        /**
+         * Change where a destination points. An empty secret key keeps the
+         *     stored one; the backup key never changes. 409 when the destination
+         *     changed since `updated_at`. A destination with backups moves to
+         *     another endpoint or bucket only when its newest backup is there.
+         */
         put: operations["updateBackupDestination"];
         post?: never;
         /** Remove a destination and Kaze's record of its backups. The backups stay in the storage. 409 while plans use it. */
@@ -2530,7 +2535,11 @@ export interface paths {
         /** The plans of servers in the groups the user holds `backup.view` or `backup.manage` for. */
         get: operations["listBackupPlans"];
         put?: never;
-        /** Needs `backup.manage` for the group of the plan's server. The destination must be in that group. */
+        /**
+         * Needs `backup.manage` for the group of the plan's server, and
+         *     `container.exec` there for a plan that runs a command. The
+         *     destination must be in that group.
+         */
         post: operations["createBackupPlan"];
         delete?: never;
         options?: never;
@@ -2548,7 +2557,11 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Replace a plan's settings. Turning it off drops its waiting run. */
+        /**
+         * Replace a plan's settings. Turning it off drops its waiting run.
+         *     409 when the plan changed since `updated_at`. A plan that runs a
+         *     command needs `container.exec` for the server's group too.
+         */
         put: operations["updateBackupPlan"];
         post?: never;
         /** Remove a plan. Its runs and backups stay; retention no longer deletes the backups. */
@@ -2569,7 +2582,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Run a plan now, or as soon as its server is online. 409 when the plan waits for its server already. */
+        /**
+         * Run a plan now, or as soon as its server is online. 409 when the
+         *     plan waits for its server already. A plan that runs a command needs
+         *     `container.exec` for the server's group too.
+         */
         post: operations["runBackupPlan"];
         delete?: never;
         options?: never;
@@ -3996,9 +4013,18 @@ export interface components {
             /** @description The public half of the key backups are encrypted with (an age recipient). */
             recipient: string;
             can_manage: boolean;
+            /** @description How many backups Kaze has recorded in this destination. */
+            backups: number;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
+            updated_at: string;
+        };
+        BackupDestinationUpdate: components["schemas"]["BackupDestinationRequest"] & {
+            /**
+             * Format: date-time
+             * @description The destination's `updated_at` when it was read.
+             */
             updated_at: string;
         };
         BackupDestinationCreated: {
@@ -4054,7 +4080,10 @@ export interface components {
             volumes: string[];
             mode: components["schemas"]["BackupMode"];
             command_container?: string;
+            /** @description Only for those who may manage the plan; it may hold a password. */
             command?: string;
+            /** @description Whether the plan runs a command, also when `command` is left out. */
+            has_command: boolean;
             frequency: components["schemas"]["CleanupFrequency"];
             weekday?: number;
             minute_of_day: number;
@@ -4065,12 +4094,25 @@ export interface components {
             channel_ids: string[];
             /** Format: date-time */
             next_run_at: string;
+            last_run?: components["schemas"]["BackupRun"];
+            /**
+             * Format: date-time
+             * @description When the plan last stored a backup. Absent when it never did.
+             */
+            last_backup_at?: string;
             can_manage: boolean;
             /** @description Whether the user may restore into the plan's server. */
             can_restore: boolean;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
+            updated_at: string;
+        };
+        BackupPlanUpdate: components["schemas"]["BackupPlanRequest"] & {
+            /**
+             * Format: date-time
+             * @description The plan's `updated_at` when it was read.
+             */
             updated_at: string;
         };
         BackupPlans: {
@@ -4096,6 +4138,13 @@ export interface components {
              * @description Absent while the run waits for its server.
              */
             started_at?: string;
+            /**
+             * @description Why a waiting run has not started: its server is not online, or
+             *     it is and another backup, a restore, a cleanup or a Compose
+             *     action keeps it. Absent once the run started.
+             * @enum {string}
+             */
+            waiting_for?: "offline" | "busy";
             /** Format: date-time */
             ended_at?: string;
             /**
@@ -4103,9 +4152,17 @@ export interface components {
              * @description Bytes stored, over all volumes.
              */
             size: number;
-            /** @description Volumes that failed, and old backups that could not be deleted, in words. */
+            /** @description How many volumes the run asked the agent for; 0 before it asked. */
+            volumes: number;
+            /** @description Volumes that failed, in words. */
             failures: string[];
-            /** @description Why the run as a whole failed, in words. */
+            /** @description Old backups that could not be deleted, in words. */
+            retention_failures: string[];
+            /**
+             * @description Why the run as a whole failed, in words. The output of a failed
+             *     command before the backup is in it only for those who may manage
+             *     the plan.
+             */
             error?: string;
         };
         Backup: {
@@ -7978,7 +8035,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["BackupDestinationRequest"];
+                "application/json": components["schemas"]["BackupDestinationUpdate"];
             };
         };
         responses: {
@@ -8072,7 +8129,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["BackupPlanRequest"];
+                "application/json": components["schemas"]["BackupPlanUpdate"];
             };
         };
         responses: {

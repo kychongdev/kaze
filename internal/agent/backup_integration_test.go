@@ -3,8 +3,10 @@
 package agent
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
+	"io"
 	"log/slog"
 	"testing"
 	"time"
@@ -153,6 +155,82 @@ func TestBackupAndRestore(t *testing.T) { //nolint:paralleltest // each step use
 		result := agent.restore(ctx, over)
 		require.Empty(t, result.Error)
 		assert.Equal(t, "hello\nabsent\n", runIn(t, docker, "shop_db", "cat /v/a.txt; test -e /v/extra.txt || echo absent"))
+		assert.True(t, isRunning(t, docker, db), "started again")
+	}
+
+	// A backup cut short fails before the volume is touched.
+	{
+		open, err := bucket.Open(storage)
+		require.NoError(t, err)
+
+		whole, err := open.Get(ctx, "kaze/s1/shop_db/stop"+bucket.Extension)
+		require.NoError(t, err)
+
+		content, err := io.ReadAll(whole)
+		require.NoError(t, err)
+		require.NoError(t, whole.Close())
+
+		_, err = open.Put(ctx, "kaze/s1/shop_db/cut"+bucket.Extension, bytes.NewReader(content[:len(content)-20]))
+		require.NoError(t, err)
+
+		runIn(t, docker, "shop_db", "echo kept > /v/a.txt")
+
+		cut := restore
+		cut.Key, cut.Volume, cut.Overwrite = "kaze/s1/shop_db/cut"+bucket.Extension, "shop_db", true
+
+		result := agent.restore(ctx, cut)
+		assert.Contains(t, result.Error, "cannot be read to its end")
+		assert.Contains(t, result.Error, "The volume was not changed")
+		assert.Equal(t, "kept\n", runIn(t, docker, "shop_db", "cat /v/a.txt"))
+		assert.True(t, isRunning(t, docker, db), "never stopped")
+	}
+
+	// A restore that breaks after the volume was emptied leaves its
+	// containers stopped and says so. This backup reads whole, but Docker
+	// cannot unpack it: a file is put inside a file.
+	{
+		var packed bytes.Buffer
+
+		packer, err := bucket.Pack(&packed, recipient)
+		require.NoError(t, err)
+
+		files := tar.NewWriter(packer)
+		require.NoError(t, files.WriteHeader(&tar.Header{Name: "volume/", Typeflag: tar.TypeDir, Mode: 0o755}))
+		require.NoError(t, files.WriteHeader(&tar.Header{Name: "volume/a.txt", Typeflag: tar.TypeReg, Mode: 0o644, Size: 2}))
+		_, err = files.Write([]byte("x\n"))
+		require.NoError(t, err)
+		require.NoError(t, files.WriteHeader(&tar.Header{Name: "volume/a.txt/inside", Typeflag: tar.TypeReg, Mode: 0o644, Size: 2}))
+		_, err = files.Write([]byte("y\n"))
+		require.NoError(t, err)
+		require.NoError(t, files.Close())
+		require.NoError(t, packer.Close())
+
+		open, err := bucket.Open(storage)
+		require.NoError(t, err)
+
+		_, err = open.Put(ctx, "kaze/s1/shop_db/broken"+bucket.Extension, &packed)
+		require.NoError(t, err)
+
+		broken := restore
+		broken.Key, broken.Volume, broken.Overwrite = "kaze/s1/shop_db/broken"+bucket.Extension, "shop_db", true
+
+		result := agent.restore(ctx, broken)
+		assert.Contains(t, result.Error, "The volume holds part of the backup. Its containers were left stopped: shop-db-1. Restore again")
+		assert.False(t, isRunning(t, docker, db), "left stopped")
+
+		_, err = docker.ContainerStart(ctx, db, client.ContainerStartOptions{})
+		require.NoError(t, err)
+	}
+
+	// Containers a backup stopped start again when the agent comes back
+	// after dying before it started them.
+	{
+		stopped, err := agent.stopUsers(ctx, testHelperImage, []string{"shop_db"})
+		require.NoError(t, err)
+		require.Equal(t, []string{"shop-db-1"}, stopped.names)
+		assert.False(t, isRunning(t, docker, db))
+
+		agent.cleanUpAfterBackups(ctx)
 		assert.True(t, isRunning(t, docker, db), "started again")
 	}
 

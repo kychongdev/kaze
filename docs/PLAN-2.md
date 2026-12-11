@@ -351,6 +351,23 @@ Two new stream types, `backup` and `restore`. Like `upgrade`, they need no new p
 - Kaze's own database and bind mounts are left for later.
 - Tests use the `adobe/s3mock` image as the storage, because MinIO no longer publishes its Docker images.
 
+### Changed after review (2026-12-11)
+
+- **Restore.** Before it empties a volume that exists, the agent reads the whole backup once to its end (a second download), so a cut or broken backup leaves the volume as it was. If unpacking still fails after emptying, the containers stay stopped and the error says "The volume holds part of the backup. Its containers were left stopped: a, b. Restore again". A new volume that fails half way is named, to be removed or restored again.
+- **One job per server.** A backup run and a restore claim their server: a restore is refused while a backup or another restore runs there, and a run waits. A unique index on `backup_restores (server_id, volume) WHERE ended_at IS NULL` (migration 00016) keeps two restores of one volume apart. A "stop" backup and a replacing restore keep Compose off the server while they run: a Compose action is refused with "A backup or restore has stopped containers on this server", and a Compose hook waits.
+- **Agent crash.** Before it stops containers, the agent creates a helper container labelled with them. When the agent starts, it starts the containers listed on such helpers again and removes every helper left over.
+- **Commands.** A plan that runs a command needs the right to open a shell (`container.exec`) on the server to be made, changed or run by hand. Only managers see the command and the run's command output; alert channels get "exited with code N" without the output. The audit records `command_sha256` (the first 8 bytes of its SHA-256, in hex) and `command_changed`, never the command.
+- **A run cut short.** A run writes the keys it is about to upload before it asks the agent. If the agent does not answer, or Kaze restarts during the run, Kaze looks the keys up in storage and records those it finds. A run states "2 of 3 volumes stored"; failures to delete old backups are kept apart from the run's failures. A waiting run says whether its server is offline or busy with another job. A Compose project with more than 64 volumes is a failure, not a silent cut.
+- **Retention** works per plan, server, destination and volume, and deletes through each backup's own destination: moving a plan to another destination leaves the old backups listed and restorable.
+- **Destinations.** Changing the endpoint or bucket of a destination that has backups is refused unless the newest backup is found at the new place. The folder can change freely, because Kaze keeps each backup's full key. The delete dialog shows the number of backups, says Kaze's copy of the key goes with the destination, and asks for its name. The key of a new destination shows straight from the answer, with its public half (`age1pq1…`), which the list shows too.
+- **Plans** show their last run and when they last stored a backup. Saving a plan or a destination names the `updated_at` it was read with; a change made meanwhile is refused.
+- **Restore dialog.** It chooses no server unless the backup's own server is allowed. It says whether the volume exists on the chosen server, and which Compose project it belongs to. Replacing needs the volume name typed, cleared when the server or the volume changes, and Enter does not replace. The restores list says "Restored", and "Allowed to replace the volume" for a restore that asked for it.
+- Times in the backup lists name the browser's time zone.
+- **Storage settings, for the bucket owner:**
+  - Add a lifecycle rule that aborts unfinished multipart uploads after a few days. A run that is cut short can leave parts behind, and they are billed.
+  - A managed server holds the storage keys during a run, so a server taken over could read or delete backups. Turn on versioning or object lock on the bucket, so a deleted backup can be brought back.
+- **Not done:** carrying on a restore after its stream closes (it needs a protocol change); showing a new destination's key again later.
+
 Done when: a Compose project with a PostgreSQL volume is backed up every night to S3-compatible storage, the oldest backups are deleted as planned, and a backup is restored to a second server and the database works there.
 
 ## Phase 15: container alerts

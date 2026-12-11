@@ -3385,7 +3385,11 @@ paths:
     put:
       tags: [backups]
       operationId: updateBackupDestination
-      summary: Change where a destination points. An empty secret key keeps the stored one; the backup key never changes.
+      summary: |
+        Change where a destination points. An empty secret key keeps the
+        stored one; the backup key never changes. 409 when the destination
+        changed since `updated_at`. A destination with backups moves to
+        another endpoint or bucket only when its newest backup is there.
       x-kaze-access: permission:backup.manage
       x-kaze-audit: backup_destination.update
       requestBody:
@@ -3393,7 +3397,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/BackupDestinationRequest"
+              $ref: "#/components/schemas/BackupDestinationUpdate"
       responses:
         "200":
           description: Updated.
@@ -3433,7 +3437,10 @@ paths:
     post:
       tags: [backups]
       operationId: createBackupPlan
-      summary: Needs `backup.manage` for the group of the plan's server. The destination must be in that group.
+      summary: |
+        Needs `backup.manage` for the group of the plan's server, and
+        `container.exec` there for a plan that runs a command. The
+        destination must be in that group.
       x-kaze-access: permission:backup.manage
       x-kaze-audit: backup_plan.create
       requestBody:
@@ -3458,7 +3465,10 @@ paths:
     put:
       tags: [backups]
       operationId: updateBackupPlan
-      summary: Replace a plan's settings. Turning it off drops its waiting run.
+      summary: |
+        Replace a plan's settings. Turning it off drops its waiting run.
+        409 when the plan changed since `updated_at`. A plan that runs a
+        command needs `container.exec` for the server's group too.
       x-kaze-access: permission:backup.manage
       x-kaze-audit: backup_plan.update
       requestBody:
@@ -3466,7 +3476,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/BackupPlanRequest"
+              $ref: "#/components/schemas/BackupPlanUpdate"
       responses:
         "200":
           description: Updated.
@@ -3494,7 +3504,10 @@ paths:
     post:
       tags: [backups]
       operationId: runBackupPlan
-      summary: Run a plan now, or as soon as its server is online. 409 when the plan waits for its server already.
+      summary: |
+        Run a plan now, or as soon as its server is online. 409 when the
+        plan waits for its server already. A plan that runs a command needs
+        `container.exec` for the server's group too.
       x-kaze-access: permission:backup.manage
       x-kaze-audit: backup_plan.run
       responses:
@@ -6242,7 +6255,7 @@ components:
 
     BackupDestination:
       type: object
-      required: [id, group_id, name, endpoint, secure, region, bucket, prefix, access_key, recipient, can_manage, created_at, updated_at]
+      required: [id, group_id, name, endpoint, secure, region, bucket, prefix, access_key, recipient, can_manage, backups, created_at, updated_at]
       properties:
         id:
           type: string
@@ -6269,12 +6282,26 @@ components:
           description: The public half of the key backups are encrypted with (an age recipient).
         can_manage:
           type: boolean
+        backups:
+          type: integer
+          description: How many backups Kaze has recorded in this destination.
         created_at:
           type: string
           format: date-time
         updated_at:
           type: string
           format: date-time
+
+    BackupDestinationUpdate:
+      allOf:
+        - $ref: "#/components/schemas/BackupDestinationRequest"
+        - type: object
+          required: [updated_at]
+          properties:
+            updated_at:
+              type: string
+              format: date-time
+              description: The destination's `updated_at` when it was read.
 
     BackupDestinationCreated:
       type: object
@@ -6361,7 +6388,7 @@ components:
 
     BackupPlan:
       type: object
-      required: [id, name, server_id, server_name, group_id, destination_id, volumes, mode, frequency, minute_of_day, keep_daily, keep_weekly, keep_monthly, is_enabled, channel_ids, next_run_at, can_manage, can_restore, created_at, updated_at]
+      required: [id, name, server_id, server_name, group_id, destination_id, volumes, mode, has_command, frequency, minute_of_day, keep_daily, keep_weekly, keep_monthly, is_enabled, channel_ids, next_run_at, can_manage, can_restore, created_at, updated_at]
       properties:
         id:
           type: string
@@ -6391,6 +6418,10 @@ components:
           type: string
         command:
           type: string
+          description: Only for those who may manage the plan; it may hold a password.
+        has_command:
+          type: boolean
+          description: Whether the plan runs a command, also when `command` is left out.
         frequency:
           $ref: "#/components/schemas/CleanupFrequency"
         weekday:
@@ -6413,6 +6444,12 @@ components:
         next_run_at:
           type: string
           format: date-time
+        last_run:
+          $ref: "#/components/schemas/BackupRun"
+        last_backup_at:
+          type: string
+          format: date-time
+          description: When the plan last stored a backup. Absent when it never did.
         can_manage:
           type: boolean
         can_restore:
@@ -6424,6 +6461,17 @@ components:
         updated_at:
           type: string
           format: date-time
+
+    BackupPlanUpdate:
+      allOf:
+        - $ref: "#/components/schemas/BackupPlanRequest"
+        - type: object
+          required: [updated_at]
+          properties:
+            updated_at:
+              type: string
+              format: date-time
+              description: The plan's `updated_at` when it was read.
 
     BackupPlans:
       type: object
@@ -6439,7 +6487,7 @@ components:
 
     BackupRun:
       type: object
-      required: [id, plan_name, server_name, trigger, requested_at, size, failures]
+      required: [id, plan_name, server_name, trigger, requested_at, size, volumes, failures, retention_failures]
       properties:
         id:
           type: string
@@ -6464,6 +6512,13 @@ components:
           type: string
           format: date-time
           description: Absent while the run waits for its server.
+        waiting_for:
+          type: string
+          enum: [offline, busy]
+          description: |
+            Why a waiting run has not started: its server is not online, or
+            it is and another backup, a restore, a cleanup or a Compose
+            action keeps it. Absent once the run started.
         ended_at:
           type: string
           format: date-time
@@ -6471,14 +6526,25 @@ components:
           type: integer
           format: int64
           description: Bytes stored, over all volumes.
+        volumes:
+          type: integer
+          description: How many volumes the run asked the agent for; 0 before it asked.
         failures:
           type: array
-          description: Volumes that failed, and old backups that could not be deleted, in words.
+          description: Volumes that failed, in words.
+          items:
+            type: string
+        retention_failures:
+          type: array
+          description: Old backups that could not be deleted, in words.
           items:
             type: string
         error:
           type: string
-          description: Why the run as a whole failed, in words.
+          description: |
+            Why the run as a whole failed, in words. The output of a failed
+            command before the backup is in it only for those who may manage
+            the plan.
 
     Backup:
       type: object

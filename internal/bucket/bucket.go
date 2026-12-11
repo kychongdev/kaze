@@ -98,6 +98,21 @@ func (b *Bucket) Get(ctx context.Context, key string) (io.ReadCloser, error) {
 	return object, nil
 }
 
+// Size returns how big the object at key is, or ErrNotFound when it is not
+// there. An upload that did not complete leaves no object.
+func (b *Bucket) Size(ctx context.Context, key string) (int64, error) {
+	info, err := b.client.StatObject(ctx, b.name, key, minio.StatObjectOptions{})
+	if err != nil {
+		if minio.ToErrorResponse(err).Code == "NoSuchKey" {
+			return 0, ErrNotFound
+		}
+
+		return 0, fmt.Errorf("bucket: looking for %s: %w", key, err)
+	}
+
+	return info.Size, nil
+}
+
 // Delete removes the object at key. An object that is not there is no
 // error.
 func (b *Bucket) Delete(ctx context.Context, key string) error {

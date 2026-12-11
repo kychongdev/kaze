@@ -28,7 +28,7 @@ SET name       = @name,
     access_key = @access_key,
     secret_key = @secret_key,
     updated_at = now()
-WHERE id = @id
+WHERE id = @id AND updated_at = @read_updated_at
 RETURNING *;
 
 -- name: DeleteBackupDestination :execrows
@@ -36,6 +36,14 @@ DELETE FROM backup_destinations WHERE id = @id;
 
 -- name: CountPlansOfDestination :one
 SELECT count(*) FROM backup_plans WHERE destination_id = @destination_id;
+
+-- name: CountBackupsOfDestinations :many
+SELECT destination_id, count(*) AS backups FROM backups GROUP BY destination_id;
+
+-- name: GetNewestBackupOfDestination :one
+SELECT * FROM backups WHERE destination_id = @destination_id
+ORDER BY created_at DESC, id DESC
+LIMIT 1;
 
 -- name: CreateBackupPlan :one
 INSERT INTO backup_plans (
@@ -81,7 +89,7 @@ SET name              = @name,
     is_enabled        = @is_enabled,
     next_run_at       = @next_run_at,
     updated_at        = now()
-WHERE id = @id
+WHERE id = @id AND updated_at = @read_updated_at
 RETURNING *;
 
 -- name: DeleteBackupPlan :execrows
@@ -124,13 +132,35 @@ UPDATE backup_runs SET started_at = now()
 WHERE id = @id AND started_at IS NULL
 RETURNING *;
 
+-- name: SetBackupRunPlanned :exec
+-- Writes down what a run asks the agent for, before it asks.
+UPDATE backup_runs SET planned = @planned, destination_id = @destination_id WHERE id = @id;
+
 -- name: FinishBackupRun :exec
 UPDATE backup_runs
-SET ended_at = now(),
-    size     = @size,
-    failures = @failures,
-    error    = @error
+SET ended_at           = now(),
+    size               = @size,
+    failures           = @failures,
+    retention_failures = @retention_failures,
+    error              = @error
 WHERE id = @id;
+
+-- name: AddBackupRunSize :exec
+-- Adds the backups found in the storage after a run ended without the
+-- agent's answer.
+UPDATE backup_runs SET size = size + @size WHERE id = @id;
+
+-- name: ListLastBackupRuns :many
+-- The last run of each plan that ended.
+SELECT DISTINCT ON (plan_id) * FROM backup_runs
+WHERE plan_id IS NOT NULL AND ended_at IS NOT NULL
+ORDER BY plan_id, requested_at DESC, id DESC;
+
+-- name: ListLastBackupsOfPlans :many
+-- When each plan last stored a backup.
+SELECT plan_id::uuid AS plan_id, max(created_at)::timestamptz AS created_at
+FROM backups WHERE plan_id IS NOT NULL
+GROUP BY plan_id;
 
 -- name: DeleteWaitingBackupRun :exec
 DELETE FROM backup_runs WHERE id = @id AND started_at IS NULL;
@@ -138,11 +168,12 @@ DELETE FROM backup_runs WHERE id = @id AND started_at IS NULL;
 -- name: DeleteWaitingBackupRunsOfPlan :exec
 DELETE FROM backup_runs WHERE plan_id = @plan_id AND started_at IS NULL;
 
--- name: EndInterruptedBackupRuns :execrows
+-- name: EndInterruptedBackupRuns :many
 UPDATE backup_runs
 SET ended_at = now(),
     error    = @error
-WHERE started_at IS NOT NULL AND ended_at IS NULL;
+WHERE started_at IS NOT NULL AND ended_at IS NULL
+RETURNING *;
 
 -- name: ListBackupRuns :many
 -- Newest first. Runs of servers or groups that were deleted are shown to
@@ -186,10 +217,16 @@ ORDER BY created_at DESC, id DESC
 LIMIT @max_rows;
 
 -- name: ListBackupsOfPlanVolume :many
--- Every backup of one volume of a plan, newest first, for retention.
+-- Every backup of one volume of a plan, made from one server into one
+-- destination, newest first, for retention. Those a plan made before it
+-- moved stay as they are.
 SELECT * FROM backups
-WHERE plan_id = @plan_id AND volume = @volume
+WHERE plan_id = @plan_id AND server_id = @server_id
+  AND destination_id = @destination_id AND volume = @volume
 ORDER BY created_at DESC, id DESC;
+
+-- name: ListBackupKeysOfRun :many
+SELECT object_key FROM backups WHERE run_id = @run_id;
 
 -- name: ListVolumesOfPlanBackups :many
 SELECT DISTINCT volume FROM backups WHERE plan_id = @plan_id ORDER BY volume;
@@ -230,10 +267,6 @@ SELECT * FROM backup_restores
 WHERE (@all_groups::boolean OR group_id = ANY (@group_ids::uuid[]))
 ORDER BY started_at DESC, id DESC
 LIMIT @max_rows;
-
--- name: CountRunningRestoresOfVolume :one
-SELECT count(*) FROM backup_restores
-WHERE server_id = @server_id AND volume = @volume AND ended_at IS NULL;
 
 -- name: DeleteOldBackupRestores :execrows
 DELETE FROM backup_restores WHERE started_at < @before AND ended_at IS NOT NULL;

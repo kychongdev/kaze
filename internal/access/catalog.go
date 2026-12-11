@@ -164,7 +164,7 @@ var catalog = []Info{
 	{Name: CheckManage, Area: areaUptime, Description: "Create, change and delete uptime checks; Kaze calls the address typed in"},
 
 	{Name: BackupView, Area: areaBackups, Description: "See backup plans, destinations, runs and backups"},
-	{Name: BackupManage, Area: areaBackups, Description: "Create and change backup plans and destinations; holds the storage keys"},
+	{Name: BackupManage, Area: areaBackups, Description: "Create and change backup plans and destinations; holds the storage keys. A plan that runs a command in a container also needs Open a shell inside a container"},
 	{Name: BackupRestore, Area: areaBackups, Description: "Restore a backup into a volume, also over the files of an existing one"},
 
 	{Name: AuditView, Area: areaAudit, Description: "Read audit entries for the group's servers"},

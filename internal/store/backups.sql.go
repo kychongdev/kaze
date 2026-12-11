@@ -82,6 +82,22 @@ func (q *Queries) AddBackupPlanChannels(ctx context.Context, arg AddBackupPlanCh
 	return err
 }
 
+const addBackupRunSize = `-- name: AddBackupRunSize :exec
+UPDATE backup_runs SET size = size + $1 WHERE id = $2
+`
+
+type AddBackupRunSizeParams struct {
+	Size int64
+	ID   uuid.UUID
+}
+
+// Adds the backups found in the storage after a run ended without the
+// agent's answer.
+func (q *Queries) AddBackupRunSize(ctx context.Context, arg AddBackupRunSizeParams) error {
+	_, err := q.db.Exec(ctx, addBackupRunSize, arg.Size, arg.ID)
+	return err
+}
+
 const clearBackupPlanChannels = `-- name: ClearBackupPlanChannels :exec
 DELETE FROM backup_plan_channels WHERE plan_id = $1
 `
@@ -91,29 +107,41 @@ func (q *Queries) ClearBackupPlanChannels(ctx context.Context, planID uuid.UUID)
 	return err
 }
 
+const countBackupsOfDestinations = `-- name: CountBackupsOfDestinations :many
+SELECT destination_id, count(*) AS backups FROM backups GROUP BY destination_id
+`
+
+type CountBackupsOfDestinationsRow struct {
+	DestinationID uuid.UUID
+	Backups       int64
+}
+
+func (q *Queries) CountBackupsOfDestinations(ctx context.Context) ([]CountBackupsOfDestinationsRow, error) {
+	rows, err := q.db.Query(ctx, countBackupsOfDestinations)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CountBackupsOfDestinationsRow{}
+	for rows.Next() {
+		var i CountBackupsOfDestinationsRow
+		if err := rows.Scan(&i.DestinationID, &i.Backups); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const countPlansOfDestination = `-- name: CountPlansOfDestination :one
 SELECT count(*) FROM backup_plans WHERE destination_id = $1
 `
 
 func (q *Queries) CountPlansOfDestination(ctx context.Context, destinationID uuid.UUID) (int64, error) {
 	row := q.db.QueryRow(ctx, countPlansOfDestination, destinationID)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
-}
-
-const countRunningRestoresOfVolume = `-- name: CountRunningRestoresOfVolume :one
-SELECT count(*) FROM backup_restores
-WHERE server_id = $1 AND volume = $2 AND ended_at IS NULL
-`
-
-type CountRunningRestoresOfVolumeParams struct {
-	ServerID *uuid.UUID
-	Volume   string
-}
-
-func (q *Queries) CountRunningRestoresOfVolume(ctx context.Context, arg CountRunningRestoresOfVolumeParams) (int64, error) {
-	row := q.db.QueryRow(ctx, countRunningRestoresOfVolume, arg.ServerID, arg.Volume)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -354,19 +382,50 @@ func (q *Queries) EndInterruptedBackupRestores(ctx context.Context, error *strin
 	return result.RowsAffected(), nil
 }
 
-const endInterruptedBackupRuns = `-- name: EndInterruptedBackupRuns :execrows
+const endInterruptedBackupRuns = `-- name: EndInterruptedBackupRuns :many
 UPDATE backup_runs
 SET ended_at = now(),
     error    = $1
 WHERE started_at IS NOT NULL AND ended_at IS NULL
+RETURNING id, plan_id, plan_name, server_id, server_name, group_id, trigger, user_id, requested_at, started_at, ended_at, size, failures, error, planned, destination_id, retention_failures
 `
 
-func (q *Queries) EndInterruptedBackupRuns(ctx context.Context, error *string) (int64, error) {
-	result, err := q.db.Exec(ctx, endInterruptedBackupRuns, error)
+func (q *Queries) EndInterruptedBackupRuns(ctx context.Context, error *string) ([]BackupRun, error) {
+	rows, err := q.db.Query(ctx, endInterruptedBackupRuns, error)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	return result.RowsAffected(), nil
+	defer rows.Close()
+	items := []BackupRun{}
+	for rows.Next() {
+		var i BackupRun
+		if err := rows.Scan(
+			&i.ID,
+			&i.PlanID,
+			&i.PlanName,
+			&i.ServerID,
+			&i.ServerName,
+			&i.GroupID,
+			&i.Trigger,
+			&i.UserID,
+			&i.RequestedAt,
+			&i.StartedAt,
+			&i.EndedAt,
+			&i.Size,
+			&i.Failures,
+			&i.Error,
+			&i.Planned,
+			&i.DestinationID,
+			&i.RetentionFailures,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const finishBackupRestore = `-- name: FinishBackupRestore :one
@@ -408,24 +467,27 @@ func (q *Queries) FinishBackupRestore(ctx context.Context, arg FinishBackupResto
 
 const finishBackupRun = `-- name: FinishBackupRun :exec
 UPDATE backup_runs
-SET ended_at = now(),
-    size     = $1,
-    failures = $2,
-    error    = $3
-WHERE id = $4
+SET ended_at           = now(),
+    size               = $1,
+    failures           = $2,
+    retention_failures = $3,
+    error              = $4
+WHERE id = $5
 `
 
 type FinishBackupRunParams struct {
-	Size     int64
-	Failures json.RawMessage
-	Error    *string
-	ID       uuid.UUID
+	Size              int64
+	Failures          json.RawMessage
+	RetentionFailures json.RawMessage
+	Error             *string
+	ID                uuid.UUID
 }
 
 func (q *Queries) FinishBackupRun(ctx context.Context, arg FinishBackupRunParams) error {
 	_, err := q.db.Exec(ctx, finishBackupRun,
 		arg.Size,
 		arg.Failures,
+		arg.RetentionFailures,
 		arg.Error,
 		arg.ID,
 	)
@@ -552,7 +614,7 @@ func (q *Queries) GetBackupRestore(ctx context.Context, id uuid.UUID) (BackupRes
 }
 
 const getBackupRun = `-- name: GetBackupRun :one
-SELECT id, plan_id, plan_name, server_id, server_name, group_id, trigger, user_id, requested_at, started_at, ended_at, size, failures, error FROM backup_runs WHERE id = $1
+SELECT id, plan_id, plan_name, server_id, server_name, group_id, trigger, user_id, requested_at, started_at, ended_at, size, failures, error, planned, destination_id, retention_failures FROM backup_runs WHERE id = $1
 `
 
 func (q *Queries) GetBackupRun(ctx context.Context, id uuid.UUID) (BackupRun, error) {
@@ -573,6 +635,34 @@ func (q *Queries) GetBackupRun(ctx context.Context, id uuid.UUID) (BackupRun, er
 		&i.Size,
 		&i.Failures,
 		&i.Error,
+		&i.Planned,
+		&i.DestinationID,
+		&i.RetentionFailures,
+	)
+	return i, err
+}
+
+const getNewestBackupOfDestination = `-- name: GetNewestBackupOfDestination :one
+SELECT id, destination_id, plan_id, run_id, server_id, server_name, group_id, volume, object_key, size, created_at FROM backups WHERE destination_id = $1
+ORDER BY created_at DESC, id DESC
+LIMIT 1
+`
+
+func (q *Queries) GetNewestBackupOfDestination(ctx context.Context, destinationID uuid.UUID) (Backup, error) {
+	row := q.db.QueryRow(ctx, getNewestBackupOfDestination, destinationID)
+	var i Backup
+	err := row.Scan(
+		&i.ID,
+		&i.DestinationID,
+		&i.PlanID,
+		&i.RunID,
+		&i.ServerID,
+		&i.ServerName,
+		&i.GroupID,
+		&i.Volume,
+		&i.ObjectKey,
+		&i.Size,
+		&i.CreatedAt,
 	)
 	return i, err
 }
@@ -617,6 +707,30 @@ func (q *Queries) ListBackupDestinations(ctx context.Context, arg ListBackupDest
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listBackupKeysOfRun = `-- name: ListBackupKeysOfRun :many
+SELECT object_key FROM backups WHERE run_id = $1
+`
+
+func (q *Queries) ListBackupKeysOfRun(ctx context.Context, runID *uuid.UUID) ([]string, error) {
+	rows, err := q.db.Query(ctx, listBackupKeysOfRun, runID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var object_key string
+		if err := rows.Scan(&object_key); err != nil {
+			return nil, err
+		}
+		items = append(items, object_key)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -760,7 +874,7 @@ func (q *Queries) ListBackupRestores(ctx context.Context, arg ListBackupRestores
 }
 
 const listBackupRuns = `-- name: ListBackupRuns :many
-SELECT id, plan_id, plan_name, server_id, server_name, group_id, trigger, user_id, requested_at, started_at, ended_at, size, failures, error FROM backup_runs
+SELECT id, plan_id, plan_name, server_id, server_name, group_id, trigger, user_id, requested_at, started_at, ended_at, size, failures, error, planned, destination_id, retention_failures FROM backup_runs
 WHERE ($1::boolean OR group_id = ANY ($2::uuid[]))
   AND ($3::uuid IS NULL OR plan_id = $3::uuid)
   AND ($4::timestamptz IS NULL
@@ -811,6 +925,9 @@ func (q *Queries) ListBackupRuns(ctx context.Context, arg ListBackupRunsParams) 
 			&i.Size,
 			&i.Failures,
 			&i.Error,
+			&i.Planned,
+			&i.DestinationID,
+			&i.RetentionFailures,
 		); err != nil {
 			return nil, err
 		}
@@ -886,18 +1003,28 @@ func (q *Queries) ListBackups(ctx context.Context, arg ListBackupsParams) ([]Bac
 
 const listBackupsOfPlanVolume = `-- name: ListBackupsOfPlanVolume :many
 SELECT id, destination_id, plan_id, run_id, server_id, server_name, group_id, volume, object_key, size, created_at FROM backups
-WHERE plan_id = $1 AND volume = $2
+WHERE plan_id = $1 AND server_id = $2
+  AND destination_id = $3 AND volume = $4
 ORDER BY created_at DESC, id DESC
 `
 
 type ListBackupsOfPlanVolumeParams struct {
-	PlanID *uuid.UUID
-	Volume string
+	PlanID        *uuid.UUID
+	ServerID      *uuid.UUID
+	DestinationID uuid.UUID
+	Volume        string
 }
 
-// Every backup of one volume of a plan, newest first, for retention.
+// Every backup of one volume of a plan, made from one server into one
+// destination, newest first, for retention. Those a plan made before it
+// moved stay as they are.
 func (q *Queries) ListBackupsOfPlanVolume(ctx context.Context, arg ListBackupsOfPlanVolumeParams) ([]Backup, error) {
-	rows, err := q.db.Query(ctx, listBackupsOfPlanVolume, arg.PlanID, arg.Volume)
+	rows, err := q.db.Query(ctx, listBackupsOfPlanVolume,
+		arg.PlanID,
+		arg.ServerID,
+		arg.DestinationID,
+		arg.Volume,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -999,6 +1126,83 @@ func (q *Queries) ListDueBackupPlans(ctx context.Context, now time.Time) ([]Back
 	return items, nil
 }
 
+const listLastBackupRuns = `-- name: ListLastBackupRuns :many
+SELECT DISTINCT ON (plan_id) id, plan_id, plan_name, server_id, server_name, group_id, trigger, user_id, requested_at, started_at, ended_at, size, failures, error, planned, destination_id, retention_failures FROM backup_runs
+WHERE plan_id IS NOT NULL AND ended_at IS NOT NULL
+ORDER BY plan_id, requested_at DESC, id DESC
+`
+
+// The last run of each plan that ended.
+func (q *Queries) ListLastBackupRuns(ctx context.Context) ([]BackupRun, error) {
+	rows, err := q.db.Query(ctx, listLastBackupRuns)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []BackupRun{}
+	for rows.Next() {
+		var i BackupRun
+		if err := rows.Scan(
+			&i.ID,
+			&i.PlanID,
+			&i.PlanName,
+			&i.ServerID,
+			&i.ServerName,
+			&i.GroupID,
+			&i.Trigger,
+			&i.UserID,
+			&i.RequestedAt,
+			&i.StartedAt,
+			&i.EndedAt,
+			&i.Size,
+			&i.Failures,
+			&i.Error,
+			&i.Planned,
+			&i.DestinationID,
+			&i.RetentionFailures,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listLastBackupsOfPlans = `-- name: ListLastBackupsOfPlans :many
+SELECT plan_id::uuid AS plan_id, max(created_at)::timestamptz AS created_at
+FROM backups WHERE plan_id IS NOT NULL
+GROUP BY plan_id
+`
+
+type ListLastBackupsOfPlansRow struct {
+	PlanID    uuid.UUID
+	CreatedAt time.Time
+}
+
+// When each plan last stored a backup.
+func (q *Queries) ListLastBackupsOfPlans(ctx context.Context) ([]ListLastBackupsOfPlansRow, error) {
+	rows, err := q.db.Query(ctx, listLastBackupsOfPlans)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListLastBackupsOfPlansRow{}
+	for rows.Next() {
+		var i ListLastBackupsOfPlansRow
+		if err := rows.Scan(&i.PlanID, &i.CreatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listVolumesOfPlanBackups = `-- name: ListVolumesOfPlanBackups :many
 SELECT DISTINCT volume FROM backups WHERE plan_id = $1 ORDER BY volume
 `
@@ -1024,7 +1228,7 @@ func (q *Queries) ListVolumesOfPlanBackups(ctx context.Context, planID *uuid.UUI
 }
 
 const listWaitingBackupRuns = `-- name: ListWaitingBackupRuns :many
-SELECT id, plan_id, plan_name, server_id, server_name, group_id, trigger, user_id, requested_at, started_at, ended_at, size, failures, error FROM backup_runs WHERE started_at IS NULL ORDER BY requested_at, id
+SELECT id, plan_id, plan_name, server_id, server_name, group_id, trigger, user_id, requested_at, started_at, ended_at, size, failures, error, planned, destination_id, retention_failures FROM backup_runs WHERE started_at IS NULL ORDER BY requested_at, id
 `
 
 func (q *Queries) ListWaitingBackupRuns(ctx context.Context) ([]BackupRun, error) {
@@ -1051,6 +1255,9 @@ func (q *Queries) ListWaitingBackupRuns(ctx context.Context) ([]BackupRun, error
 			&i.Size,
 			&i.Failures,
 			&i.Error,
+			&i.Planned,
+			&i.DestinationID,
+			&i.RetentionFailures,
 		); err != nil {
 			return nil, err
 		}
@@ -1066,7 +1273,7 @@ const queueBackupRun = `-- name: QueueBackupRun :one
 INSERT INTO backup_runs (id, plan_id, plan_name, server_id, server_name, group_id, trigger, user_id)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 ON CONFLICT (plan_id) WHERE started_at IS NULL DO NOTHING
-RETURNING id, plan_id, plan_name, server_id, server_name, group_id, trigger, user_id, requested_at, started_at, ended_at, size, failures, error
+RETURNING id, plan_id, plan_name, server_id, server_name, group_id, trigger, user_id, requested_at, started_at, ended_at, size, failures, error, planned, destination_id, retention_failures
 `
 
 type QueueBackupRunParams struct {
@@ -1108,6 +1315,9 @@ func (q *Queries) QueueBackupRun(ctx context.Context, arg QueueBackupRunParams) 
 		&i.Size,
 		&i.Failures,
 		&i.Error,
+		&i.Planned,
+		&i.DestinationID,
+		&i.RetentionFailures,
 	)
 	return i, err
 }
@@ -1123,6 +1333,22 @@ type SetBackupPlanNextRunParams struct {
 
 func (q *Queries) SetBackupPlanNextRun(ctx context.Context, arg SetBackupPlanNextRunParams) error {
 	_, err := q.db.Exec(ctx, setBackupPlanNextRun, arg.NextRunAt, arg.ID)
+	return err
+}
+
+const setBackupRunPlanned = `-- name: SetBackupRunPlanned :exec
+UPDATE backup_runs SET planned = $1, destination_id = $2 WHERE id = $3
+`
+
+type SetBackupRunPlannedParams struct {
+	Planned       json.RawMessage
+	DestinationID *uuid.UUID
+	ID            uuid.UUID
+}
+
+// Writes down what a run asks the agent for, before it asks.
+func (q *Queries) SetBackupRunPlanned(ctx context.Context, arg SetBackupRunPlannedParams) error {
+	_, err := q.db.Exec(ctx, setBackupRunPlanned, arg.Planned, arg.DestinationID, arg.ID)
 	return err
 }
 
@@ -1186,7 +1412,7 @@ func (q *Queries) StartBackupRestore(ctx context.Context, arg StartBackupRestore
 const startBackupRun = `-- name: StartBackupRun :one
 UPDATE backup_runs SET started_at = now()
 WHERE id = $1 AND started_at IS NULL
-RETURNING id, plan_id, plan_name, server_id, server_name, group_id, trigger, user_id, requested_at, started_at, ended_at, size, failures, error
+RETURNING id, plan_id, plan_name, server_id, server_name, group_id, trigger, user_id, requested_at, started_at, ended_at, size, failures, error, planned, destination_id, retention_failures
 `
 
 // Takes a waiting run. Nothing comes back when it was taken or dropped.
@@ -1208,6 +1434,9 @@ func (q *Queries) StartBackupRun(ctx context.Context, id uuid.UUID) (BackupRun, 
 		&i.Size,
 		&i.Failures,
 		&i.Error,
+		&i.Planned,
+		&i.DestinationID,
+		&i.RetentionFailures,
 	)
 	return i, err
 }
@@ -1223,20 +1452,21 @@ SET name       = $1,
     access_key = $7,
     secret_key = $8,
     updated_at = now()
-WHERE id = $9
+WHERE id = $9 AND updated_at = $10
 RETURNING id, group_id, name, endpoint, secure, region, bucket, prefix, access_key, secret_key, identity, recipient, created_by, created_at, updated_at
 `
 
 type UpdateBackupDestinationParams struct {
-	Name      string
-	Endpoint  string
-	Secure    bool
-	Region    string
-	Bucket    string
-	Prefix    string
-	AccessKey string
-	SecretKey []byte
-	ID        uuid.UUID
+	Name          string
+	Endpoint      string
+	Secure        bool
+	Region        string
+	Bucket        string
+	Prefix        string
+	AccessKey     string
+	SecretKey     []byte
+	ID            uuid.UUID
+	ReadUpdatedAt time.Time
 }
 
 // The identity never changes: the backups already made need it.
@@ -1251,6 +1481,7 @@ func (q *Queries) UpdateBackupDestination(ctx context.Context, arg UpdateBackupD
 		arg.AccessKey,
 		arg.SecretKey,
 		arg.ID,
+		arg.ReadUpdatedAt,
 	)
 	var i BackupDestination
 	err := row.Scan(
@@ -1292,7 +1523,7 @@ SET name              = $1,
     is_enabled        = $15,
     next_run_at       = $16,
     updated_at        = now()
-WHERE id = $17
+WHERE id = $17 AND updated_at = $18
 RETURNING id, name, server_id, destination_id, project, volumes, mode, command_container, command, frequency, weekday, minute_of_day, keep_daily, keep_weekly, keep_monthly, is_enabled, next_run_at, created_by, created_at, updated_at
 `
 
@@ -1314,6 +1545,7 @@ type UpdateBackupPlanParams struct {
 	IsEnabled        bool
 	NextRunAt        time.Time
 	ID               uuid.UUID
+	ReadUpdatedAt    time.Time
 }
 
 func (q *Queries) UpdateBackupPlan(ctx context.Context, arg UpdateBackupPlanParams) (BackupPlan, error) {
@@ -1335,6 +1567,7 @@ func (q *Queries) UpdateBackupPlan(ctx context.Context, arg UpdateBackupPlanPara
 		arg.IsEnabled,
 		arg.NextRunAt,
 		arg.ID,
+		arg.ReadUpdatedAt,
 	)
 	var i BackupPlan
 	err := row.Scan(

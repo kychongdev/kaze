@@ -21,7 +21,10 @@ import (
 
 	"github.com/kychongdev/kaze/internal/api/openapi"
 	"github.com/kychongdev/kaze/internal/backup"
+	"github.com/kychongdev/kaze/internal/bucket"
+	"github.com/kychongdev/kaze/internal/store"
 	"github.com/kychongdev/kaze/internal/tests3"
+	"github.com/kychongdev/kaze/internal/tunnel"
 )
 
 // inVolume runs a shell command in a container with the volume at /v, on
@@ -389,4 +392,289 @@ func TestBackups_Access(t *testing.T) {
 	// Without backup.view at all, the endpoints refuse.
 	_, nobody := h.member(admin, "nobody@example.com", "server.view")
 	nobody.get("/backup-plans").problem(http.StatusForbidden)
+}
+
+// TestBackups_Review covers what the review of volume backups asked for:
+// restores and runs kept apart, commands only for those who may run them,
+// saves of stale forms refused, retention and destinations that move, and
+// backups found after a run was cut short.
+func TestBackups_Review(t *testing.T) { //nolint:maintidx // one story, step by step
+	t.Parallel()
+
+	h := newHarness(t)
+	_, admin := h.superadmin()
+	ctx := t.Context()
+
+	s3, err := tests3.Start(ctx)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = s3.Stop() })
+
+	for _, name := range []string{"kaze-backups", "kaze-other"} {
+		_, err = s3.Bucket(ctx, name)
+		require.NoError(t, err)
+	}
+
+	volume := "rv-" + strings.ReplaceAll(uuid.NewString()[:8], "-", "")
+	_, err = h.rawDocker.VolumeCreate(ctx, dockerclient.VolumeCreateOptions{Name: volume})
+	require.NoError(t, err)
+	h.inVolume(volume, "echo orders > /v/data.txt")
+
+	// The app: a running container that uses the volume, for the command.
+	app := volume + "-app"
+	_, err = h.rawDocker.ContainerCreate(ctx, dockerclient.ContainerCreateOptions{
+		Name:   app,
+		Config: &container.Config{Image: testImage, Cmd: []string{"sleep", "3600"}},
+		HostConfig: &container.HostConfig{
+			Mounts: []mount.Mount{{Type: mount.TypeVolume, Source: volume, Target: "/v"}},
+		},
+	})
+	require.NoError(t, err)
+	h.removeContainerLater(app)
+	_, err = h.rawDocker.ContainerStart(ctx, app, dockerclient.ContainerStartOptions{})
+	require.NoError(t, err)
+
+	destinationOf := func(name, bucketName string) map[string]any {
+		return map[string]any{
+			"group_id":   h.group.ID,
+			"name":       name,
+			"endpoint":   "http://" + s3.Endpoint(),
+			"region":     "us-east-1",
+			"bucket":     bucketName,
+			"prefix":     "kaze",
+			"access_key": "test-access",
+			"secret_key": "test-secret",
+		}
+	}
+
+	var first, second openapi.BackupDestinationCreated
+
+	admin.post("/backup-destinations", destinationOf("First", "kaze-backups")).expect(http.StatusCreated).decode(&first)
+	admin.post("/backup-destinations", destinationOf("Second", "kaze-other")).expect(http.StatusCreated).decode(&second)
+
+	planBody := map[string]any{
+		"name":              "Dump",
+		"server_id":         h.server.ID,
+		"destination_id":    first.Destination.Id,
+		"volumes":           []string{volume},
+		"mode":              "command",
+		"command_container": app,
+		"command":           "sleep 3; echo dumped > /v/dump.txt",
+		"frequency":         "daily",
+		"minute_of_day":     0,
+		"keep_daily":        1,
+		"keep_weekly":       0,
+		"keep_monthly":      0,
+		"is_enabled":        true,
+		"channel_ids":       []any{},
+	}
+
+	// A plan that runs a command needs the right to run one.
+	_, manager := h.member(admin, "manager@example.com", "server.view", "backup.view", "backup.manage")
+	detail := manager.post("/backup-plans", planBody).problem(http.StatusForbidden)
+	assert.Contains(t, detail, "open a shell")
+
+	var plan openapi.BackupPlan
+
+	admin.post("/backup-plans", planBody).expect(http.StatusCreated).decode(&plan)
+	planID := plan.Id.String()
+
+	manager.post("/backup-plans/"+planID+"/run", nil).problem(http.StatusForbidden)
+
+	// Those who may only see the plan do not see the command.
+	_, viewer := h.member(admin, "viewer@example.com", "server.view", "backup.view")
+
+	var seen openapi.BackupPlans
+
+	viewer.get("/backup-plans").expect(http.StatusOK).decode(&seen)
+	require.Len(t, seen.Plans, 1)
+	assert.Nil(t, seen.Plans[0].Command)
+	assert.True(t, seen.Plans[0].HasCommand)
+
+	// While the run copies the volume, a restore onto the server waits.
+	var run openapi.BackupRun
+
+	admin.post("/backup-plans/"+planID+"/run", nil).expect(http.StatusAccepted).decode(&run)
+
+	require.Eventually(t, func() bool {
+		var runs []openapi.BackupRun
+
+		admin.get("/backup-runs?plan_id=" + planID).expect(http.StatusOK).decode(&runs)
+
+		return len(runs) > 0 && runs[0].StartedAt != nil
+	}, waitFor, waitCheck)
+
+	var backups []openapi.Backup
+
+	run = h.awaitBackupRun(admin, planID, run.Id)
+	require.Nil(t, run.Error)
+	assert.Equal(t, 1, run.Volumes)
+
+	admin.get("/backups?plan_id=" + planID).expect(http.StatusOK).decode(&backups)
+	require.Len(t, backups, 1)
+
+	restoreBody := map[string]any{"server_id": h.server.ID, "volume": volume, "overwrite": true}
+
+	admin.post("/backup-plans/"+planID+"/run", nil).expect(http.StatusAccepted).decode(&run)
+
+	require.Eventually(t, func() bool {
+		var runs []openapi.BackupRun
+
+		admin.get("/backup-runs?plan_id=" + planID).expect(http.StatusOK).decode(&runs)
+
+		return runs[0].Id == run.Id && runs[0].StartedAt != nil
+	}, waitFor, waitCheck)
+
+	detail = admin.post("/backups/"+backups[0].Id.String()+"/restore", restoreBody).problem(http.StatusBadRequest)
+	assert.Contains(t, detail, "A backup or another restore is running on this server")
+
+	h.awaitBackupRun(admin, planID, run.Id)
+
+	// A restore into the volume that another Kaze started is going on:
+	// a second one cannot start.
+	queries := store.New(h.pool)
+	_, err = queries.StartBackupRestore(ctx, store.StartBackupRestoreParams{
+		ID: uuid.Must(uuid.NewV7()), FromVolume: volume, FromServer: "local",
+		ServerID: &h.server.ID, ServerName: "local", GroupID: &h.group.ID, Volume: volume, Overwrite: true,
+	})
+	require.NoError(t, err)
+
+	detail = admin.post("/backups/"+backups[0].Id.String()+"/restore", restoreBody).problem(http.StatusBadRequest)
+	assert.Contains(t, detail, "A restore into this volume is going on")
+
+	// A form opened before a change is refused.
+	stale := maps.Clone(planBody)
+	stale["updated_at"] = plan.UpdatedAt
+	stale["keep_daily"] = 2
+	admin.put("/backup-plans/"+planID, stale).expect(http.StatusOK).decode(&plan)
+	admin.put("/backup-plans/"+planID, stale).problem(http.StatusConflict)
+
+	staleDestination := destinationOf("First", "kaze-backups")
+	staleDestination["updated_at"] = first.Destination.UpdatedAt.Add(-time.Second)
+	admin.put("/backup-destinations/"+first.Destination.Id.String(), staleDestination).problem(http.StatusConflict)
+
+	// A destination with backups does not move to a bucket that does not
+	// have them. A new folder is fine: each backup keeps its whole key.
+	moved := destinationOf("First", "kaze-other")
+	moved["updated_at"] = first.Destination.UpdatedAt
+	detail = admin.put("/backup-destinations/"+first.Destination.Id.String(), moved).problem(http.StatusBadRequest)
+	assert.Contains(t, detail, "is not at the new place")
+
+	refoldered := destinationOf("First", "kaze-backups")
+	refoldered["prefix"] = "elsewhere"
+	refoldered["updated_at"] = first.Destination.UpdatedAt
+
+	var changed openapi.BackupDestination
+
+	admin.put("/backup-destinations/"+first.Destination.Id.String(), refoldered).expect(http.StatusOK).decode(&changed)
+
+	// Moving the plan to the second destination leaves the backups in
+	// the first listed and in the storage: retention keeps to the
+	// destination it works in.
+	toSecond := maps.Clone(planBody)
+	toSecond["destination_id"] = second.Destination.Id
+	toSecond["keep_daily"] = 2
+	// Off, so the days the clock moves on do not queue scheduled runs
+	// that race the runs asked for here.
+	toSecond["is_enabled"] = false
+	toSecond["updated_at"] = plan.UpdatedAt
+	admin.put("/backup-plans/"+planID, toSecond).expect(http.StatusOK).decode(&plan)
+
+	firstKeys, err := s3.Keys(ctx, "kaze-backups", "kaze/")
+	require.NoError(t, err)
+
+	for range 2 {
+		h.clock.Advance(24 * time.Hour)
+		admin.post("/backup-plans/"+planID+"/run", nil).expect(http.StatusAccepted).decode(&run)
+		run = h.awaitBackupRun(admin, planID, run.Id)
+		require.Nil(t, run.Error)
+	}
+
+	var all []openapi.Backup
+
+	admin.get("/backups?plan_id=" + planID).expect(http.StatusOK).decode(&all)
+
+	inFirst := 0
+
+	for _, item := range all {
+		if item.DestinationId == first.Destination.Id {
+			inFirst++
+		}
+	}
+
+	assert.Equal(t, len(firstKeys), inFirst, "the backups in the first destination stay listed")
+
+	stillThere, err := s3.Keys(ctx, "kaze-backups", "kaze/")
+	require.NoError(t, err)
+	assert.Equal(t, firstKeys, stillThere)
+
+	var destinations []openapi.BackupDestination
+
+	admin.get("/backup-destinations").expect(http.StatusOK).decode(&destinations)
+
+	for _, destination := range destinations {
+		if destination.Id == first.Destination.Id {
+			assert.Equal(t, inFirst, destination.Backups)
+		}
+	}
+
+	// A run cut short by a restart of Kaze: the volumes it had uploaded
+	// are found in the storage and recorded.
+	cutKey := "kaze/" + h.server.ID.String() + "/" + volume + "/cut" + bucket.Extension
+	open := storageOf(t, s3, "kaze-other")
+	_, err = open.Put(ctx, cutKey, strings.NewReader("stored"))
+	require.NoError(t, err)
+
+	cutRun := uuid.Must(uuid.NewV7())
+	_, err = h.pool.Exec(ctx, `
+		INSERT INTO backup_runs (id, plan_id, plan_name, server_id, server_name, group_id, trigger, started_at, planned, destination_id)
+		VALUES ($1, $2, 'Dump', $3, 'local', $4, 'manual', now(), $5, $6)`,
+		cutRun, plan.Id, h.server.ID, h.group.ID,
+		`[{"volume": "`+volume+`", "key": "`+cutKey+`"}, {"volume": "other", "key": "kaze/never-uploaded"}]`,
+		second.Destination.Id)
+	require.NoError(t, err)
+
+	require.NoError(t, h.backups.EndInterrupted(ctx))
+	h.backups.RecoverInterrupted(ctx)
+
+	var recovered []openapi.Backup
+
+	admin.get("/backups?plan_id=" + planID).expect(http.StatusOK).decode(&recovered)
+
+	found := false
+
+	for _, item := range recovered {
+		if item.Key == cutKey {
+			found = true
+		}
+	}
+
+	assert.True(t, found, "the uploaded volume of the cut run is recorded")
+
+	var runs []openapi.BackupRun
+
+	admin.get("/backup-runs?plan_id=" + planID).expect(http.StatusOK).decode(&runs)
+
+	for _, item := range runs {
+		if item.Id == cutRun {
+			require.NotNil(t, item.Error)
+			assert.Equal(t, int64(len("stored")), item.Size)
+			assert.Equal(t, 2, item.Volumes)
+		}
+	}
+}
+
+// storageOf opens a bucket of the S3 mock.
+func storageOf(t *testing.T, s3 *tests3.Server, name string) *bucket.Bucket {
+	t.Helper()
+
+	open, err := bucket.Open(tunnel.Storage{
+		Endpoint:  s3.Endpoint(),
+		Region:    "us-east-1",
+		Bucket:    name,
+		AccessKey: "test-access",
+		SecretKey: "test-secret",
+	})
+	require.NoError(t, err)
+
+	return open
 }

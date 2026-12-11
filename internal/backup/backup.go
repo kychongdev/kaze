@@ -50,6 +50,9 @@ var (
 	ErrInvalid = errors.New("backup: invalid settings")
 	// ErrInUse is returned when a destination that plans use is deleted.
 	ErrInUse = errors.New("backup: the destination has plans")
+	// ErrChanged is returned when a plan or destination changed since the
+	// settings saved over it were read.
+	ErrChanged = errors.New("backup: changed since it was read")
 )
 
 // InvalidError says what is wrong, in words for the dashboard. It matches
@@ -116,8 +119,12 @@ type Service struct {
 	wake chan struct{}
 
 	runningMu sync.Mutex
-	running   map[uuid.UUID]bool
-	workers   sync.WaitGroup
+	// running holds the servers that have a backup run or a restore.
+	running map[uuid.UUID]bool
+	// interrupted are the runs EndInterrupted ended, whose stored backups
+	// Run looks for.
+	interrupted []store.BackupRun
+	workers     sync.WaitGroup
 
 	sweptMu sync.Mutex
 	swept   chan struct{}
@@ -222,6 +229,9 @@ type Destination struct {
 	Recipient string
 	CreatedAt time.Time
 	UpdatedAt time.Time
+	// Backups is how many backups Kaze has recorded in it. Set by
+	// ListDestinations.
+	Backups int
 }
 
 // DestinationParams are a destination's settings.
@@ -257,9 +267,21 @@ func (s *Service) ListDestinations(ctx context.Context, allGroups bool, groupIDs
 		return nil, fmt.Errorf("listing backup destinations: %w", err)
 	}
 
+	counts, err := s.queries.CountBackupsOfDestinations(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("counting backups of destinations: %w", err)
+	}
+
+	backups := make(map[uuid.UUID]int, len(counts))
+	for _, count := range counts {
+		backups[count.DestinationID] = int(count.Backups)
+	}
+
 	destinations := make([]Destination, 0, len(rows))
 	for _, row := range rows {
-		destinations = append(destinations, toDestination(row))
+		destination := toDestination(row)
+		destination.Backups = backups[row.ID]
+		destinations = append(destinations, destination)
 	}
 
 	return destinations, nil
@@ -338,11 +360,17 @@ func (s *Service) CreateDestination(ctx context.Context, params DestinationParam
 
 // UpdateDestination changes where a destination points, after checking
 // the storage. The key backups are encrypted with stays: the backups made
-// need it. A destination stays in its group.
-func (s *Service) UpdateDestination(ctx context.Context, id uuid.UUID, params DestinationParams) (Destination, error) {
+// need it. A destination stays in its group. readUpdatedAt is its
+// UpdatedAt when the settings were read: one changed since is refused with
+// ErrChanged.
+func (s *Service) UpdateDestination(ctx context.Context, id uuid.UUID, params DestinationParams, readUpdatedAt time.Time) (Destination, error) {
 	current, err := s.queries.GetBackupDestination(ctx, id)
 	if err != nil {
 		return Destination{}, notFoundOr(err, "getting backup destination")
+	}
+
+	if !current.UpdatedAt.Equal(readUpdatedAt) {
+		return Destination{}, ErrChanged
 	}
 
 	params, err = checkDestination(params)
@@ -371,21 +399,26 @@ func (s *Service) UpdateDestination(ctx context.Context, id uuid.UUID, params De
 		return Destination{}, err
 	}
 
+	if err := s.checkBackupsFollow(ctx, current, params); err != nil {
+		return Destination{}, err
+	}
+
 	row, err := s.queries.UpdateBackupDestination(ctx, store.UpdateBackupDestinationParams{
-		ID:        id,
-		Name:      params.Name,
-		Endpoint:  params.Endpoint,
-		Secure:    params.Secure,
-		Region:    params.Region,
-		Bucket:    params.Bucket,
-		Prefix:    params.Prefix,
-		AccessKey: params.AccessKey,
-		SecretKey: sealedSecret,
+		ID:            id,
+		Name:          params.Name,
+		Endpoint:      params.Endpoint,
+		Secure:        params.Secure,
+		Region:        params.Region,
+		Bucket:        params.Bucket,
+		Prefix:        params.Prefix,
+		AccessKey:     params.AccessKey,
+		SecretKey:     sealedSecret,
+		ReadUpdatedAt: readUpdatedAt,
 	})
 
 	switch {
 	case store.IsNotFound(err):
-		return Destination{}, ErrNotFound
+		return Destination{}, ErrChanged
 	case store.IsUniqueViolation(err):
 		return Destination{}, invalid("The group has a destination with this name already.")
 	case err != nil:
@@ -393,6 +426,41 @@ func (s *Service) UpdateDestination(ctx context.Context, id uuid.UUID, params De
 	}
 
 	return toDestination(row), nil
+}
+
+// checkBackupsFollow refuses moving a destination that has backups to
+// another storage or bucket, unless its newest backup is there: Kaze
+// reads every backup from where the destination points now. A new folder
+// is fine, since each backup keeps its whole key.
+func (s *Service) checkBackupsFollow(ctx context.Context, current store.BackupDestination, params DestinationParams) error {
+	if current.Endpoint == params.Endpoint && current.Bucket == params.Bucket {
+		return nil
+	}
+
+	newest, err := s.queries.GetNewestBackupOfDestination(ctx, current.ID)
+	if store.IsNotFound(err) {
+		return nil
+	}
+
+	if err != nil {
+		return fmt.Errorf("getting the newest backup of a destination: %w", err)
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
+	defer cancel()
+
+	storage, err := bucket.Open(params.storage())
+	if err != nil {
+		return invalid("The storage settings cannot be used: " + err.Error())
+	}
+
+	if _, err := storage.Size(ctx, newest.ObjectKey); err != nil {
+		return invalid("The destination has backups in " + current.Bucket + " at " + current.Endpoint +
+			", and Kaze reads them from where it points. Copy them to the new bucket first, keeping their keys, " +
+			"or make a new destination. The newest backup, " + newest.ObjectKey + ", is not at the new place.")
+	}
+
+	return nil
 }
 
 // DeleteDestination removes a destination and Kaze's record of its

@@ -181,20 +181,23 @@ type BackupRestore struct {
 }
 
 type BackupRun struct {
-	ID          uuid.UUID
-	PlanID      *uuid.UUID
-	PlanName    string
-	ServerID    *uuid.UUID
-	ServerName  string
-	GroupID     *uuid.UUID
-	Trigger     string
-	UserID      *uuid.UUID
-	RequestedAt time.Time
-	StartedAt   *time.Time
-	EndedAt     *time.Time
-	Size        int64
-	Failures    json.RawMessage
-	Error       *string
+	ID                uuid.UUID
+	PlanID            *uuid.UUID
+	PlanName          string
+	ServerID          *uuid.UUID
+	ServerName        string
+	GroupID           *uuid.UUID
+	Trigger           string
+	UserID            *uuid.UUID
+	RequestedAt       time.Time
+	StartedAt         *time.Time
+	EndedAt           *time.Time
+	Size              int64
+	Failures          json.RawMessage
+	Error             *string
+	Planned           json.RawMessage
+	DestinationID     *uuid.UUID
+	RetentionFailures json.RawMessage
 }
 
 type CleanupPlan struct {

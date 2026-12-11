@@ -127,6 +127,8 @@ var knownProblems = []struct {
 	{err: compose.ErrInvalidName, status: http.StatusBadRequest, detail: "A project name is lower-case letters, digits, dashes and underscores, starting with a letter or a digit, at most 63 characters."},
 	{err: compose.ErrBusy, status: http.StatusConflict, detail: "Another action is running for this project. Try again when it is done."},
 	{err: compose.ErrCleaning, status: http.StatusConflict, detail: "A cleanup is running on this server. Try again when it is done."},
+	{err: backup.ErrChanged, status: http.StatusConflict, detail: "Someone changed this since you opened it. Close the form and open it again to see their change."},
+	{err: compose.ErrContainersStopped, status: http.StatusConflict, detail: "A backup or restore has stopped containers on this server. Try again when it is done."},
 	{err: compose.ErrConnectionLost, status: http.StatusBadGateway, detail: "The connection to the server's agent was lost before the command ended. It may still be running on the server."},
 	{err: compose.ErrHookNotFound, status: http.StatusNotFound, detail: "No such hook."},
 	{err: compose.ErrHookNameTaken, status: http.StatusConflict, detail: "Another hook of this project already has this name."},

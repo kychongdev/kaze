@@ -49,6 +49,10 @@ type Plan struct {
 	NextRunAt  time.Time
 	CreatedAt  time.Time
 	UpdatedAt  time.Time
+	// LastRun is the plan's last run that ended, and LastBackupAt when it
+	// last stored a backup. ListPlans sets them; nil when there is none.
+	LastRun      *Run
+	LastBackupAt *time.Time
 }
 
 // PlanParams are a plan's settings.
@@ -112,14 +116,54 @@ func (s *Service) ListPlans(ctx context.Context, allGroups bool, groupIDs []uuid
 		channels[link.PlanID] = append(channels[link.PlanID], link.ChannelID)
 	}
 
+	lastRuns, lastBackups, err := s.lastOfPlans(ctx)
+	if err != nil {
+		return nil, err
+	}
+
 	plans := make([]Plan, 0, len(rows))
 	for _, row := range rows {
 		plan := toPlan(row.BackupPlan, channels[row.BackupPlan.ID])
 		plan.GroupID, plan.ServerName = row.GroupID, row.ServerName
+
+		if run, isFound := lastRuns[plan.ID]; isFound {
+			plan.LastRun = &run
+		}
+
+		if at, isFound := lastBackups[plan.ID]; isFound {
+			plan.LastBackupAt = &at
+		}
+
 		plans = append(plans, plan)
 	}
 
 	return plans, nil
+}
+
+// lastOfPlans returns the last run that ended of each plan, and when each
+// last stored a backup.
+func (s *Service) lastOfPlans(ctx context.Context) (map[uuid.UUID]Run, map[uuid.UUID]time.Time, error) {
+	runRows, err := s.queries.ListLastBackupRuns(ctx)
+	if err != nil {
+		return nil, nil, fmt.Errorf("listing the last runs of backup plans: %w", err)
+	}
+
+	backupRows, err := s.queries.ListLastBackupsOfPlans(ctx)
+	if err != nil {
+		return nil, nil, fmt.Errorf("listing the last backups of plans: %w", err)
+	}
+
+	runs := make(map[uuid.UUID]Run, len(runRows))
+	for _, row := range runRows {
+		runs[*row.PlanID] = toRun(row)
+	}
+
+	backups := make(map[uuid.UUID]time.Time, len(backupRows))
+	for _, row := range backupRows {
+		backups[row.PlanID] = row.CreatedAt
+	}
+
+	return runs, backups, nil
 }
 
 // GetPlan returns one plan.
@@ -192,8 +236,9 @@ func (s *Service) CreatePlan(ctx context.Context, params PlanParams, createdBy *
 }
 
 // UpdatePlan replaces a plan's settings. Turning it off drops its waiting
-// run.
-func (s *Service) UpdatePlan(ctx context.Context, id uuid.UUID, params PlanParams) (Plan, error) {
+// run. readUpdatedAt is the plan's UpdatedAt when the settings were read:
+// a plan changed since is refused with ErrChanged.
+func (s *Service) UpdatePlan(ctx context.Context, id uuid.UUID, params PlanParams, readUpdatedAt time.Time) (Plan, error) {
 	params, err := s.checkPlan(ctx, params)
 	if err != nil {
 		return Plan{}, err
@@ -224,10 +269,11 @@ func (s *Service) UpdatePlan(ctx context.Context, id uuid.UUID, params PlanParam
 			KeepMonthly:      int16(params.KeepMonthly), // #nosec G115 -- checked to be at most maxKeep
 			IsEnabled:        params.IsEnabled,
 			NextRunAt:        NextRun(params, s.now(), s.location),
+			ReadUpdatedAt:    readUpdatedAt,
 		})
 		if err != nil {
 			if store.IsNotFound(err) {
-				return ErrNotFound
+				return s.changedOrGone(ctx, queries, id)
 			}
 
 			return referenceErrorOr(err, "updating backup plan")
@@ -250,6 +296,16 @@ func (s *Service) UpdatePlan(ctx context.Context, id uuid.UUID, params PlanParam
 	}
 
 	return s.GetPlan(ctx, id)
+}
+
+// changedOrGone is ErrNotFound for a plan that is gone, and ErrChanged
+// for one an update found changed.
+func (s *Service) changedOrGone(ctx context.Context, queries *store.Queries, id uuid.UUID) error {
+	if _, err := queries.GetBackupPlan(ctx, id); store.IsNotFound(err) {
+		return ErrNotFound
+	}
+
+	return ErrChanged
 }
 
 // DeletePlan removes a plan and its waiting run. Its past runs and its

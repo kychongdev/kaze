@@ -226,6 +226,10 @@ func (a *Agent) run(ctx context.Context) error {
 		slog.String("version", a.version),
 	)
 
+	// A backup or restore cut short by the agent dying left containers
+	// stopped; they start again before anything else.
+	a.cleanUpAfterBackups(ctx)
+
 	// The server is measured whether Kaze is reachable or not: what is
 	// measured while it is not is sent once it is.
 	var sampling sync.WaitGroup

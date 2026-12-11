@@ -46,6 +46,25 @@ export function dateTime(value: string | undefined): string {
   return absolute.format(time)
 }
 
+const zoneName = new Intl.DateTimeFormat("en", { timeZoneName: "short" })
+
+/**
+ * "8 Dec 2026, 10:30 GMT+1": dateTime with the browser's time zone named,
+ * for times shown next to times in Kaze's own zone.
+ */
+export function zonedDateTime(value: string | undefined): string {
+  const text = dateTime(value)
+  if (text === "") {
+    return ""
+  }
+
+  const zone = zoneName
+    .formatToParts(Date.parse(value ?? ""))
+    .find((part) => part.type === "timeZoneName")?.value
+
+  return zone ? `${text} ${zone}` : text
+}
+
 /** The first 12 characters of a Docker ID, the way the Docker CLI shows it. */
 export function shortId(id: string | undefined): string {
   return (id ?? "").replace(/^sha256:/, "").slice(0, 12)

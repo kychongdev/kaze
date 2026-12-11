@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -25,6 +26,12 @@ const (
 	// helperLabel marks the containers a backup or restore makes, so they
 	// can be told from the server's own.
 	helperLabel = "dev.kaze.backup-helper"
+	// stoppedLabel, on a helper container that is never started, names the
+	// containers a backup or restore stopped, so that an agent that died
+	// meanwhile starts them again when it comes back.
+	stoppedLabel = "dev.kaze.stopped"
+	// labelOn is the value of a label that is set.
+	labelOn = "true"
 	// helperMount is where a helper container has the volume.
 	helperMount = "/volume"
 	// stopSeconds is how long a container gets to stop before a backup.
@@ -129,7 +136,7 @@ func (a *Agent) backup(ctx context.Context, header tunnel.BackupHeader) (result 
 
 	switch header.Mode {
 	case tunnel.BackupStopContainers:
-		stopped, err := a.stopUsers(ctx, names)
+		stopped, err := a.stopUsers(ctx, header.HelperImage, names)
 
 		defer func() {
 			if err := a.startAgain(context.WithoutCancel(ctx), stopped); err != nil {
@@ -228,6 +235,15 @@ func (a *Agent) restore(ctx context.Context, header tunnel.RestoreHeader) tunnel
 		return tunnel.RestoreResult{Error: err.Error()}
 	}
 
+	// Before a volume is emptied, the whole backup is read once: one that
+	// is cut short or broken fails while the volume is still whole. It
+	// costs a second download.
+	if exists {
+		if err := checkWhole(ctx, header); err != nil {
+			return tunnel.RestoreResult{Error: err.Error() + ". The volume was not changed"}
+		}
+	}
+
 	// The backup is opened before anything in the volume changes: a wrong
 	// key or a missing backup leaves the volume as it was.
 	content, counted, err := openBackup(ctx, header)
@@ -241,8 +257,8 @@ func (a *Agent) restore(ctx context.Context, header tunnel.RestoreHeader) tunnel
 		err = a.replaceContents(ctx, header, content)
 	} else if _, err = a.docker.VolumeCreate(ctx, client.VolumeCreateOptions{Name: header.Volume}); err != nil {
 		err = dockerSaid("making the volume", err)
-	} else {
-		err = a.copyIn(ctx, header, content)
+	} else if err = a.copyIn(ctx, header, content); err != nil {
+		err = fmt.Errorf("%w. The new volume %s holds part of the backup: remove it, or restore again", err, header.Volume)
 	}
 
 	if err != nil {
@@ -301,12 +317,55 @@ func openBackup(ctx context.Context, header tunnel.RestoreHeader) (io.ReadCloser
 	return &closeBoth{ReadCloser: content, other: object}, counted, nil
 }
 
+// checkWhole reads a backup to its end, decrypted, decompressed and its
+// tar walked, and fails when any of that does.
+func checkWhole(ctx context.Context, header tunnel.RestoreHeader) error {
+	content, _, err := openBackup(ctx, header)
+	if err != nil {
+		return err
+	}
+
+	defer func() { _ = content.Close() }()
+
+	files := tar.NewReader(content)
+
+	for {
+		_, err := files.Next()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+
+		if err == nil {
+			_, err = io.Copy(io.Discard, files) // #nosec G110 -- reading the whole backup is the point, and nothing of it is kept
+		}
+
+		if err != nil {
+			if ctx.Err() != nil {
+				return errors.New("reading the backup was cancelled")
+			}
+
+			return fmt.Errorf("the backup cannot be read to its end: %w", err)
+		}
+	}
+}
+
 // replaceContents stops the containers that use the volume, empties it,
-// unpacks the backup into it and starts the containers again.
+// unpacks the backup into it and starts the containers again. When that
+// fails once the volume is being emptied, the containers stay stopped:
+// their volume holds part of the backup, and an app started on it could
+// write over what is left or take it as whole.
 func (a *Agent) replaceContents(ctx context.Context, header tunnel.RestoreHeader, content io.Reader) (err error) {
-	stopped, err := a.stopUsers(ctx, []string{header.Volume})
+	stopped, err := a.stopUsers(ctx, header.HelperImage, []string{header.Volume})
+	isEmptied := false
 
 	defer func() {
+		if isEmptied && err != nil {
+			a.forgetStopped(context.WithoutCancel(ctx), stopped)
+			err = fmt.Errorf("%w. The volume holds part of the backup. %s Restore again", err, stopped.leftStopped())
+
+			return
+		}
+
 		if startErr := a.startAgain(context.WithoutCancel(ctx), stopped); startErr != nil && err == nil {
 			err = startErr
 		}
@@ -315,6 +374,8 @@ func (a *Agent) replaceContents(ctx context.Context, header tunnel.RestoreHeader
 	if err != nil {
 		return err
 	}
+
+	isEmptied = true
 
 	if err := a.emptyVolume(ctx, header.HelperImage, header.Volume); err != nil {
 		return err
@@ -395,7 +456,7 @@ func (a *Agent) makeHelper(ctx context.Context, image, volume string, isReadOnly
 		Config: &container.Config{
 			Image:           image,
 			Cmd:             command,
-			Labels:          map[string]string{helperLabel: "true"},
+			Labels:          map[string]string{helperLabel: labelOn},
 			NetworkDisabled: true,
 		},
 		HostConfig: &container.HostConfig{
@@ -468,51 +529,144 @@ func (a *Agent) volumeExists(ctx context.Context, name string) error {
 	return nil
 }
 
+// stoppedSet is the containers a backup or restore stopped, and the
+// marker that names them in Docker until they are started again.
+type stoppedSet struct {
+	ids    []string
+	names  []string
+	marker string
+}
+
+// leftStopped says which containers were left stopped, as a sentence.
+func (s stoppedSet) leftStopped() string {
+	if len(s.names) == 0 {
+		return "No container used it."
+	}
+
+	return "Its containers were left stopped: " + strings.Join(s.names, ", ") + "."
+}
+
 // stopUsers stops the running containers that use any of the volumes and
 // returns them, also when stopping one failed, so they can be started
-// again.
-func (a *Agent) stopUsers(ctx context.Context, volumes []string) ([]string, error) {
+// again. Before it stops any, it leaves a marker that names them, so an
+// agent that dies before starting them starts them when it is back.
+func (a *Agent) stopUsers(ctx context.Context, image string, volumes []string) (stoppedSet, error) {
 	listed, err := a.docker.ContainerList(ctx, client.ContainerListOptions{
 		Filters: make(client.Filters).Add("volume", volumes...).Add("status", "running"),
 	})
 	if err != nil {
-		return nil, dockerSaid("listing the containers that use the volumes", err)
+		return stoppedSet{}, dockerSaid("listing the containers that use the volumes", err)
 	}
 
-	stopped := make([]string, 0, len(listed.Items))
-	timeout := stopSeconds
+	var users []container.Summary
 
 	for _, item := range listed.Items {
-		if item.Labels[helperLabel] != "" {
-			continue
+		if item.Labels[helperLabel] == "" {
+			users = append(users, item)
 		}
+	}
 
+	var stopped stoppedSet
+
+	if len(users) == 0 {
+		return stopped, nil
+	}
+
+	ids := make([]string, 0, len(users))
+	for _, item := range users {
+		ids = append(ids, item.ID)
+	}
+
+	if stopped.marker, err = a.markStopped(ctx, image, ids); err != nil {
+		return stopped, err
+	}
+
+	timeout := stopSeconds
+
+	for _, item := range users {
 		if _, err := a.docker.ContainerStop(ctx, item.ID, client.ContainerStopOptions{Timeout: &timeout}); err != nil {
 			return stopped, dockerSaid("stopping "+containerName(item), err)
 		}
 
-		stopped = append(stopped, item.ID)
+		stopped.ids = append(stopped.ids, item.ID)
+		stopped.names = append(stopped.names, containerName(item))
 	}
 
 	return stopped, nil
 }
 
-// startAgain starts the containers stopUsers stopped.
-func (a *Agent) startAgain(ctx context.Context, ids []string) error {
+// markStopped makes a helper container, never started, whose label names
+// the containers about to be stopped.
+func (a *Agent) markStopped(ctx context.Context, image string, ids []string) (string, error) {
+	created, err := a.docker.ContainerCreate(ctx, client.ContainerCreateOptions{
+		Config: &container.Config{
+			Image:           image,
+			Cmd:             []string{"true"},
+			Labels:          map[string]string{helperLabel: labelOn, stoppedLabel: strings.Join(ids, ",")},
+			NetworkDisabled: true,
+		},
+	})
+	if err != nil {
+		return "", dockerSaid("noting the containers to stop", err)
+	}
+
+	return created.ID, nil
+}
+
+// startAgain starts the containers stopUsers stopped, and removes their
+// marker.
+func (a *Agent) startAgain(ctx context.Context, stopped stoppedSet) error {
 	var failed []string
 
-	for _, id := range ids {
+	for _, id := range stopped.ids {
 		if _, err := a.docker.ContainerStart(ctx, id, client.ContainerStartOptions{}); err != nil {
 			a.logger.WarnContext(ctx, "starting a container again after a backup", slog.String("container", id), slog.Any("error", err))
 			failed = append(failed, shortID(id))
 		}
 	}
 
+	a.forgetStopped(ctx, stopped)
+
 	if len(failed) > 0 {
 		return errors.New("these containers did not start again: " + strings.Join(failed, ", "))
 	}
 
 	return nil
+}
+
+// forgetStopped removes the marker of stopped containers, leaving them as
+// they are.
+func (a *Agent) forgetStopped(ctx context.Context, stopped stoppedSet) {
+	if stopped.marker != "" {
+		a.removeHelper(ctx, stopped.marker)
+	}
+}
+
+// cleanUpAfterBackups starts the containers a backup or restore stopped
+// when the agent died before starting them, and removes the helper
+// containers left behind. It runs when the agent starts, before any
+// backup or restore.
+func (a *Agent) cleanUpAfterBackups(ctx context.Context) {
+	listed, err := a.docker.ContainerList(ctx, client.ContainerListOptions{
+		All:     true,
+		Filters: make(client.Filters).Add("label", helperLabel),
+	})
+	if err != nil {
+		a.logger.WarnContext(ctx, "looking for backup helper containers", slog.Any("error", err))
+
+		return
+	}
+
+	for _, item := range listed.Items {
+		if ids := item.Labels[stoppedLabel]; ids != "" {
+			stopped := stoppedSet{ids: strings.Split(ids, ",")}
+			if err := a.startAgain(ctx, stopped); err != nil {
+				a.logger.WarnContext(ctx, "starting containers a backup stopped", slog.Any("error", err))
+			}
+		}
+
+		a.removeHelper(ctx, item.ID)
+	}
 }
 
 // runBackupCommand runs the command a plan asks for before its backup,

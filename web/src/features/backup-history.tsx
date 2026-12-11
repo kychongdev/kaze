@@ -20,8 +20,8 @@ import {
   type Me,
   type Server,
 } from "@/api/client"
-import { serversQuery } from "@/api/queries"
-import { LoadError, LoadingRows } from "@/components/states"
+import { serversQuery, volumesQuery } from "@/api/queries"
+import { LoadError, LoadingRows, RefreshFailed } from "@/components/states"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -65,7 +65,7 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { restoreText, runText } from "@/lib/backups"
-import { dateTime, timeAgo } from "@/lib/format"
+import { timeAgo, zonedDateTime } from "@/lib/format"
 import { formatBytes } from "@/lib/metrics"
 
 const PAGE_SIZE = 50
@@ -153,7 +153,11 @@ export function Backups({ me }: { me: Me }) {
         Backups
       </h2>
 
-      {backups.isError ? (
+      {backups.isRefetchError && backups.data ? (
+        <RefreshFailed error={backups.error} />
+      ) : null}
+
+      {backups.isError && !backups.data ? (
         <LoadError
           title="The backups could not be loaded"
           error={backups.error}
@@ -213,7 +217,7 @@ export function Backups({ me }: { me: Me }) {
                     </TableCell>
                     <TableCell
                       className="hidden align-top text-muted-foreground @xl/page:table-cell"
-                      title={dateTime(backup.created_at)}
+                      title={zonedDateTime(backup.created_at)}
                     >
                       {timeAgo(backup.created_at)}
                     </TableCell>
@@ -260,6 +264,7 @@ export function Backups({ me }: { me: Me }) {
             me={me}
             backup={restoring}
             servers={servers.data ?? []}
+            serversError={servers.isError ? servers.error : undefined}
             onDone={() => setRestoring(null)}
           />
         ) : null}
@@ -272,11 +277,13 @@ function RestoreForm({
   me,
   backup,
   servers,
+  serversError,
   onDone,
 }: {
   me: Me
   backup: Backup
   servers: Server[]
+  serversError: unknown
   onDone: () => void
 }) {
   const queryClient = useQueryClient()
@@ -287,16 +294,30 @@ function RestoreForm({
       label:
         server.status === "online" ? server.name : `${server.name} (offline)`,
     }))
+  // Only the backup's own server is chosen for you: a restore onto another
+  // server is a choice to make, not a default.
   const [serverId, setServerId] = useState(() =>
     serverItems.some((item) => item.value === backup.server_id)
       ? (backup.server_id ?? "")
-      : (serverItems[0]?.value ?? "")
+      : ""
   )
   const [volume, setVolume] = useState(backup.volume)
   const [isOverwrite, setIsOverwrite] = useState(false)
+  const [typed, setTyped] = useState("")
+
+  const target = servers.find((server) => server.id === serverId)
+  const serverName = target?.name ?? "the server"
+  const volumes = useQuery({
+    ...volumesQuery(serverId),
+    enabled: target !== undefined && can(me, "volume.view", target.group_id),
+    retry: false,
+  })
+  const existing = volumes.data?.find((item) => item.name === volume)
+  const project = existing?.labels["com.docker.compose.project"]
 
   const isVolumeValid = VOLUME_NAME.test(volume)
-  const isComplete = serverId !== "" && isVolumeValid
+  const isConfirmed = !isOverwrite || typed === volume
+  const isComplete = serverId !== "" && isVolumeValid && isConfirmed
 
   const restore = useMutation({
     mutationFn: () =>
@@ -318,9 +339,21 @@ function RestoreForm({
   function submit(event: FormEvent) {
     event.preventDefault()
 
-    if (isComplete) {
+    // Enter in a field never replaces a volume: that takes the button.
+    if (isComplete && !isOverwrite) {
       restore.mutate()
     }
+  }
+
+  // A different server or volume needs the name typed again.
+  function changeServer(value: string) {
+    setServerId(value)
+    setTyped("")
+  }
+
+  function changeVolume(value: string) {
+    setVolume(value)
+    setTyped("")
   }
 
   return (
@@ -328,8 +361,8 @@ function RestoreForm({
       <DialogHeader className="pr-10">
         <DialogTitle>Restore {backup.volume}</DialogTitle>
         <DialogDescription>
-          The backup from {dateTime(backup.created_at)} on {backup.server_name}.
-          A volume that does not exist is made.
+          The backup from {zonedDateTime(backup.created_at)} on{" "}
+          {backup.server_name}. A volume that does not exist is made.
         </DialogDescription>
       </DialogHeader>
 
@@ -347,7 +380,7 @@ function RestoreForm({
             <Select
               items={serverItems}
               value={serverId}
-              onValueChange={(value) => setServerId(value as string)}
+              onValueChange={(value) => changeServer(value as string)}
             >
               <SelectTrigger id="restore-server" className="w-full">
                 <SelectValue placeholder="Choose a server" />
@@ -362,9 +395,19 @@ function RestoreForm({
                 </SelectGroup>
               </SelectContent>
             </Select>
-            {serverItems.length === 0 ? (
+            {serversError ? (
+              <FieldDescription className="text-destructive">
+                The servers could not be loaded: {messageOf(serversError)}
+              </FieldDescription>
+            ) : serverItems.length === 0 ? (
               <FieldDescription>
                 You may not restore onto any server.
+              </FieldDescription>
+            ) : serverId === "" ? (
+              <FieldDescription>
+                {backup.server_id
+                  ? "Choose where the backup goes."
+                  : `${backup.server_name} is gone. Choose where the backup goes.`}
               </FieldDescription>
             ) : null}
           </Field>
@@ -378,20 +421,33 @@ function RestoreForm({
               className="font-mono"
               aria-invalid={!isVolumeValid || undefined}
               value={volume}
-              onChange={(event) => setVolume(event.target.value)}
+              onChange={(event) => changeVolume(event.target.value)}
             />
             <FieldDescription>
               {isVolumeValid
                 ? "Another name restores next to the volume, so you can look before you replace it."
                 : "Letters, digits, dots, dashes and underscores, starting with a letter or digit."}
             </FieldDescription>
+            {serverId !== "" && isVolumeValid ? (
+              <VolumeState
+                isUnknown={!volumes.isSuccess}
+                isPending={volumes.isFetching && !volumes.data}
+                exists={existing !== undefined}
+                project={project}
+                volume={volume}
+                serverName={serverName}
+              />
+            ) : null}
           </Field>
 
           <Field orientation="horizontal">
             <Checkbox
               id="restore-overwrite"
               checked={isOverwrite}
-              onCheckedChange={(checked) => setIsOverwrite(checked === true)}
+              onCheckedChange={(checked) => {
+                setIsOverwrite(checked === true)
+                setTyped("")
+              }}
             />
             <FieldContent className="gap-0.5">
               <FieldLabel
@@ -407,16 +463,33 @@ function RestoreForm({
           </Field>
 
           {isOverwrite ? (
-            <Alert variant="destructive">
-              <AlertTitle>
-                Everything in {volume || "the volume"} is lost
-              </AlertTitle>
-              <AlertDescription>
-                The containers that use it stop, its files are deleted and the
-                backup is unpacked in their place. Then the containers start
-                again. This cannot be undone.
-              </AlertDescription>
-            </Alert>
+            <>
+              <Alert variant="destructive">
+                <AlertTitle>
+                  Everything in {volume || "the volume"} on {serverName} is lost
+                </AlertTitle>
+                <AlertDescription>
+                  The server first reads the whole backup to be sure it is
+                  sound. Then the containers that use the volume stop, its files
+                  are deleted and the backup is unpacked in their place, and the
+                  containers start again. If the unpacking fails, they stay
+                  stopped. This cannot be undone.
+                </AlertDescription>
+              </Alert>
+              <Field>
+                <FieldLabel htmlFor="restore-confirm">
+                  Type {volume || "the volume name"} to replace it
+                </FieldLabel>
+                <Input
+                  id="restore-confirm"
+                  autoComplete="off"
+                  spellCheck={false}
+                  className="font-mono"
+                  value={typed}
+                  onChange={(event) => setTyped(event.target.value)}
+                />
+              </Field>
+            </>
           ) : null}
         </FieldGroup>
       </form>
@@ -425,17 +498,77 @@ function RestoreForm({
         <Button type="button" variant="outline" onClick={onDone}>
           Cancel
         </Button>
-        <Button
-          type="submit"
-          form="restore-form"
-          variant={isOverwrite ? "destructive" : "default"}
-          disabled={restore.isPending || !isComplete}
-        >
-          {restore.isPending ? <Spinner data-icon="inline-start" /> : null}
-          {isOverwrite ? "Replace and restore" : "Restore"}
-        </Button>
+        {isOverwrite ? (
+          <Button
+            type="button"
+            variant="destructive"
+            disabled={restore.isPending || !isComplete}
+            onClick={() => restore.mutate()}
+          >
+            {restore.isPending ? <Spinner data-icon="inline-start" /> : null}
+            Replace and restore
+          </Button>
+        ) : (
+          <Button
+            type="submit"
+            form="restore-form"
+            disabled={restore.isPending || !isComplete}
+          >
+            {restore.isPending ? <Spinner data-icon="inline-start" /> : null}
+            Restore
+          </Button>
+        )}
       </DialogFooter>
     </DialogContent>
+  )
+}
+
+/** Whether the volume is on the server, as far as Kaze can tell. */
+function VolumeState({
+  isUnknown,
+  isPending,
+  exists,
+  project,
+  volume,
+  serverName,
+}: {
+  isUnknown: boolean
+  isPending: boolean
+  exists: boolean
+  project?: string
+  volume: string
+  serverName: string
+}) {
+  if (isPending) {
+    return (
+      <FieldDescription className="flex items-center gap-2">
+        <Spinner /> Looking for {volume} on {serverName}
+      </FieldDescription>
+    )
+  }
+
+  if (isUnknown) {
+    return (
+      <FieldDescription>
+        Kaze could not tell whether {volume} is on {serverName}.
+      </FieldDescription>
+    )
+  }
+
+  if (!exists) {
+    return (
+      <FieldDescription>
+        {serverName} has no volume {volume}: the restore makes it.
+      </FieldDescription>
+    )
+  }
+
+  return (
+    <FieldDescription className="text-warning">
+      {serverName} has a volume {volume}
+      {project ? `, used by the Compose project ${project}` : ""}. Without
+      replacing, the restore fails.
+    </FieldDescription>
   )
 }
 
@@ -465,7 +598,11 @@ export function Restores() {
         Restores
       </h2>
 
-      {restores.isError ? (
+      {restores.isRefetchError && restores.data ? (
+        <RefreshFailed error={restores.error} />
+      ) : null}
+
+      {restores.isError && !restores.data ? (
         <LoadError
           title="The restores could not be loaded"
           error={restores.error}
@@ -503,12 +640,12 @@ export function Restores() {
                     <span className="flex items-center gap-2">
                       {isRestoring(restore) ? <Spinner /> : null}
                       {restoreText(restore)}
-                      {restore.overwrite ? (
-                        <span className="text-muted-foreground">
-                          (replaced)
-                        </span>
-                      ) : null}
                     </span>
+                    {restore.overwrite ? (
+                      <p className="text-muted-foreground">
+                        Allowed to replace the volume
+                      </p>
+                    ) : null}
                     {restore.error ? (
                       <p className="mt-1 break-words text-destructive">
                         {restore.error}
@@ -526,7 +663,7 @@ export function Restores() {
                   </TableCell>
                   <TableCell
                     className="hidden align-top text-muted-foreground @xl/page:table-cell"
-                    title={dateTime(restore.started_at)}
+                    title={zonedDateTime(restore.started_at)}
                   >
                     {timeAgo(restore.started_at)}
                   </TableCell>
@@ -566,7 +703,11 @@ export function Runs() {
         Runs
       </h2>
 
-      {runs.isError ? (
+      {runs.isRefetchError && runs.data ? (
+        <RefreshFailed error={runs.error} />
+      ) : null}
+
+      {runs.isError && !runs.data ? (
         <LoadError
           title="The runs could not be loaded"
           error={runs.error}
@@ -621,6 +762,7 @@ export function Runs() {
 function RunRow({ run }: { run: BackupRun }) {
   const when = run.ended_at ?? run.started_at ?? run.requested_at
   const hasProblem = run.error !== undefined || run.failures.length > 0
+  const retention = run.retention_failures
 
   return (
     <TableRow>
@@ -645,6 +787,18 @@ function RunRow({ run }: { run: BackupRun }) {
             ))}
           </ul>
         ) : null}
+        {retention.length > 0 ? (
+          <div className="mt-1 text-warning">
+            <p>Old backups were not all deleted:</p>
+            <ul className="flex flex-col gap-0.5">
+              {retention.map((failure) => (
+                <li key={failure} className="break-words">
+                  {failure}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
         <p className="text-muted-foreground @xl/page:hidden">
           {run.server_name}, {timeAgo(when)}
         </p>
@@ -654,7 +808,7 @@ function RunRow({ run }: { run: BackupRun }) {
       </TableCell>
       <TableCell
         className="hidden align-top text-muted-foreground @xl/page:table-cell"
-        title={dateTime(when)}
+        title={zonedDateTime(when)}
       >
         {timeAgo(when)}
       </TableCell>

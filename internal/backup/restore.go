@@ -13,6 +13,7 @@ import (
 
 	"github.com/kychongdev/kaze/internal/audit"
 	"github.com/kychongdev/kaze/internal/fleet"
+	"github.com/kychongdev/kaze/internal/serverjob"
 	"github.com/kychongdev/kaze/internal/store"
 	"github.com/kychongdev/kaze/internal/tunnel"
 )
@@ -148,11 +149,9 @@ func (s *Service) StartRestore(ctx context.Context, params RestoreParams, userID
 		return Restore{}, err
 	}
 
-	// A restore stops the containers of its volume: a cleanup must not
-	// remove them meanwhile.
-	done, isStarted := s.jobs.Start(server.ID)
-	if !isStarted {
-		return Restore{}, invalid("A cleanup is running on this server. Try again when it is done.")
+	done, err := s.holdForRestore(server.ID, params.Overwrite)
+	if err != nil {
+		return Restore{}, err
 	}
 
 	isHandedOn := false
@@ -162,15 +161,6 @@ func (s *Service) StartRestore(ctx context.Context, params RestoreParams, userID
 			done()
 		}
 	}()
-
-	busy, err := s.queries.CountRunningRestoresOfVolume(ctx, store.CountRunningRestoresOfVolumeParams{ServerID: &server.ID, Volume: params.Volume})
-	if err != nil {
-		return Restore{}, fmt.Errorf("looking for restores going on: %w", err)
-	}
-
-	if busy > 0 {
-		return Restore{}, invalid("A restore into this volume is going on. Wait for it to end.")
-	}
 
 	_, storage, identity, err := s.openDestination(ctx, backup.DestinationID)
 	if err != nil {
@@ -189,6 +179,10 @@ func (s *Service) StartRestore(ctx context.Context, params RestoreParams, userID
 		Overwrite:  params.Overwrite,
 		UserID:     userID,
 	})
+	if store.IsUniqueViolation(err) {
+		return Restore{}, invalid("A restore into this volume is going on. Wait for it to end.")
+	}
+
 	if err != nil {
 		return Restore{}, fmt.Errorf("writing down a restore: %w", err)
 	}
@@ -212,6 +206,33 @@ func (s *Service) StartRestore(ctx context.Context, params RestoreParams, userID
 	})
 
 	return restore, nil
+}
+
+// holdForRestore keeps a server for a restore: no backup run copies a
+// volume while it is written, and no cleanup runs. A restore that
+// replaces a volume stops its containers, so it keeps Compose actions off
+// the server too. Call done when the restore ends.
+func (s *Service) holdForRestore(serverID uuid.UUID, stopsContainers bool) (done func(), err error) {
+	if !s.claim(serverID, false) {
+		return nil, invalid("A backup or another restore is running on this server. Try again when it is done.")
+	}
+
+	ended, isStarted := s.startJob(serverID, stopsContainers)
+	if !isStarted {
+		s.release(serverID)
+
+		if s.jobs.HeldBy(serverID) == serverjob.Cleanup {
+			return nil, invalid("A cleanup is running on this server. Try again when it is done.")
+		}
+
+		return nil, invalid("A Compose action is running on this server, and replacing a volume stops its containers. Try again when it is done.")
+	}
+
+	return func() {
+		ended()
+		s.release(serverID)
+		s.wakeUp()
+	}, nil
 }
 
 // canRestoreOn says why a server cannot take a restore now.

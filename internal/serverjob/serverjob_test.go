@@ -87,3 +87,36 @@ func TestLocks_Nil(t *testing.T) {
 	done()
 	assert.False(t, locks.IsBusy(uuid.New()))
 }
+
+func TestLocks_Stopping(t *testing.T) {
+	t.Parallel()
+
+	locks := New()
+	server := uuid.New()
+
+	compose, isStarted := locks.Start(server)
+	require.True(t, isStarted)
+
+	_, isStarted = locks.StartStopping(server)
+	assert.False(t, isStarted, "a backup that stops containers waits for a Compose action")
+
+	compose()
+
+	stopping, isStarted := locks.StartStopping(server)
+	require.True(t, isStarted)
+	assert.Equal(t, Stopping, locks.HeldBy(server))
+
+	_, isStarted = locks.Start(server)
+	assert.False(t, isStarted, "no Compose action while containers are stopped")
+
+	_, isStarted = locks.StartCleanup(server)
+	assert.False(t, isStarted)
+
+	stopping()
+	assert.Equal(t, None, locks.HeldBy(server))
+
+	cleanup, isStarted := locks.StartCleanup(server)
+	require.True(t, isStarted)
+	assert.Equal(t, Cleanup, locks.HeldBy(server))
+	cleanup()
+}

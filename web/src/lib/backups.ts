@@ -74,22 +74,68 @@ export function keepText(
   return `Keeps ${parts.length > 0 ? `${parts.join(", ")} and ${last}` : last}`
 }
 
+/**
+ * The failures of a run that are about one volume: "db: no such volume".
+ * Others, such as volumes of a project left out, name no single volume.
+ */
+export function volumeFailures(run: Pick<BackupRun, "failures">): string[] {
+  return run.failures.filter((failure) =>
+    /^[a-zA-Z0-9][a-zA-Z0-9_.-]*: /.test(failure)
+  )
+}
+
+/** How a run went: "ok", "partly" when some volumes failed, or "failed". */
+export type RunOutcome = "waiting" | "running" | "ok" | "partly" | "failed"
+
+export function runOutcome(run: BackupRun): RunOutcome {
+  if (!run.started_at) {
+    return "waiting"
+  }
+
+  if (!run.ended_at) {
+    return "running"
+  }
+
+  const failed = volumeFailures(run).length
+
+  if (run.error) {
+    return run.size > 0 ? "partly" : "failed"
+  }
+
+  if (failed > 0 && run.size === 0) {
+    return "failed"
+  }
+
+  return failed > 0 || run.failures.length > 0 ? "partly" : "ok"
+}
+
 /** Where a run is, or what it stored, in a sentence. */
 export function runText(run: BackupRun): string {
   if (!run.started_at) {
-    return "Waiting for the server to be online"
+    return run.waiting_for === "busy"
+      ? "Waiting for another backup, a restore, a cleanup or a Compose action on the server to end"
+      : "Waiting for the server to be online"
   }
 
   if (!run.ended_at) {
     return "Backing up"
   }
 
+  const failed = volumeFailures(run).length
+  const stored = Math.max(0, run.volumes - failed)
+
   if (run.error) {
-    return "Did not finish"
+    return run.size > 0
+      ? `Did not finish; stored ${formatBytes(run.size)}`
+      : "Did not finish"
   }
 
-  if (run.size === 0 && run.failures.length > 0) {
+  if (run.size === 0 && failed > 0) {
     return "Nothing was backed up"
+  }
+
+  if (failed > 0 && run.volumes > 0) {
+    return `${stored} of ${run.volumes} volumes stored, ${formatBytes(run.size)}`
   }
 
   return `Stored ${formatBytes(run.size)}`
@@ -105,5 +151,7 @@ export function restoreText(restore: BackupRestore): string {
     return "Failed"
   }
 
+  // Whether a volume was really replaced is not recorded: "overwrite" only
+  // says replacing was allowed, so the words do not claim it.
   return `Restored ${formatBytes(restore.size)}`
 }

@@ -106,6 +106,9 @@ export const cleanupPlansQuery = queryOptions({
 export const backupPlansQuery = queryOptions({
   queryKey: ["backups", "plans"],
   queryFn: () => unwrap(api.GET("/backup-plans")),
+  // Often enough that a form open for a while learns of another's change,
+  // and a plan's last run shows soon after it ends.
+  refetchInterval: 15_000,
 })
 
 export const backupDestinationsQuery = queryOptions({

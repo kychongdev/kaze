@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -74,11 +75,21 @@ type Run struct {
 	EndedAt   *time.Time
 	// Size is the bytes stored, over all volumes.
 	Size int64
-	// Failures say which volumes failed, and old backups that could not
-	// be deleted.
+	// Volumes is how many volumes the run asked the agent for; 0 before
+	// it asked.
+	Volumes int
+	// Failures say which volumes failed.
 	Failures []string
+	// RetentionFailures say which old backups could not be deleted.
+	RetentionFailures []string
 	// Error says why the run as a whole failed.
 	Error *string
+}
+
+// planned is one volume a run asks the agent for, and where it goes.
+type planned struct {
+	Volume string `json:"volume"`
+	Key    string `json:"key"`
 }
 
 // RunFilter narrows down ListRuns.
@@ -94,6 +105,7 @@ type RunFilter struct {
 func (s *Service) Run(ctx context.Context) {
 	defer s.workers.Wait()
 
+	s.RecoverInterrupted(ctx)
 	s.sweepOnce(ctx)
 	s.prune(ctx)
 
@@ -154,12 +166,19 @@ func (s *Service) sweepOnce(ctx context.Context) {
 }
 
 // EndInterrupted ends the runs and restores that were going on when Kaze
-// stopped. Call it when Kaze starts, before Run.
+// stopped. Call it when Kaze starts, before Run: Run then looks in the
+// storage for the backups those runs had stored.
 func (s *Service) EndInterrupted(ctx context.Context) error {
 	reason := reasonStopped
-	if _, err := s.queries.EndInterruptedBackupRuns(ctx, &reason); err != nil {
+
+	rows, err := s.queries.EndInterruptedBackupRuns(ctx, &reason)
+	if err != nil {
 		return fmt.Errorf("ending interrupted backup runs: %w", err)
 	}
+
+	s.runningMu.Lock()
+	s.interrupted = append(s.interrupted, rows...)
+	s.runningMu.Unlock()
 
 	reason = "Kaze stopped during the restore. The volume may hold part of the backup."
 	if _, err := s.queries.EndInterruptedBackupRestores(ctx, &reason); err != nil {
@@ -219,12 +238,18 @@ func (s *Service) RunNow(ctx context.Context, planID uuid.UUID, userID *uuid.UUI
 		return run, isQueued, err
 	}
 
+	s.wakeUp()
+
+	return run, true, nil
+}
+
+// wakeUp starts a sweep of the waiting runs at once: after "Back up now",
+// and when a run or restore ends, since a run may wait for that server.
+func (s *Service) wakeUp() {
 	select {
 	case s.wake <- struct{}{}:
 	default:
 	}
-
-	return run, true, nil
 }
 
 func (s *Service) queue(ctx context.Context, plan Plan, trigger string, userID *uuid.UUID) (Run, bool, error) {
@@ -250,7 +275,7 @@ func (s *Service) queue(ctx context.Context, plan Plan, trigger string, userID *
 }
 
 // startWaiting starts the waiting runs of servers that are online and
-// have no run going on.
+// have no run or restore going on.
 func (s *Service) startWaiting(ctx context.Context) error {
 	rows, err := s.queries.ListWaitingBackupRuns(ctx)
 	if err != nil {
@@ -265,13 +290,18 @@ func (s *Service) startWaiting(ctx context.Context) error {
 			continue
 		}
 
-		if s.agents.Status(*row.ServerID) != hub.StatusOnline || !s.claim(*row.ServerID) {
+		if s.agents.Status(*row.ServerID) != hub.StatusOnline {
 			continue
 		}
 
-		// A cleanup that runs on the server could remove the containers
-		// a backup stops: the run waits for it.
-		done, isStarted := s.jobs.Start(*row.ServerID)
+		plan, isWanted := s.planOf(ctx, row)
+		if !isWanted || !s.claim(*row.ServerID, true) {
+			continue
+		}
+
+		// A cleanup could remove the containers a backup stops, and a
+		// Compose action would start them again: the run waits for them.
+		done, isStarted := s.startJob(*row.ServerID, plan.Mode == ModeStop)
 		if !isStarted {
 			s.release(*row.ServerID)
 
@@ -279,29 +309,81 @@ func (s *Service) startWaiting(ctx context.Context) error {
 		}
 
 		s.workers.Go(func() {
+			defer s.wakeUp()
 			defer s.release(*row.ServerID)
 			defer done()
 
-			s.runOne(ctx, row)
+			s.runOne(ctx, row, plan)
 		})
 	}
 
 	return nil
 }
 
-// claim marks a server as being backed up. It is false when it is
-// already, or when as many plans as may be are running.
-func (s *Service) claim(serverID uuid.UUID) bool {
+// planOf returns the plan of a waiting run, and drops the run when its
+// plan does not want it anymore.
+func (s *Service) planOf(ctx context.Context, waiting store.BackupRun) (Plan, bool) {
+	plan, err := s.GetPlan(ctx, *waiting.PlanID)
+	if errors.Is(err, ErrNotFound) {
+		s.drop(ctx, waiting.ID)
+
+		return Plan{}, false
+	}
+
+	if err != nil {
+		if ctx.Err() == nil {
+			s.logger.ErrorContext(ctx, "getting the plan of a backup run", slog.Any("error", err))
+		}
+
+		return Plan{}, false
+	}
+
+	if plan.ServerID != *waiting.ServerID || !plan.IsEnabled && waiting.Trigger == TriggerSchedule {
+		s.drop(ctx, waiting.ID)
+
+		return Plan{}, false
+	}
+
+	return plan, true
+}
+
+// startJob marks a backup or restore as running on a server for the jobs
+// of other services. One that stops containers keeps Compose actions off
+// the server too.
+func (s *Service) startJob(serverID uuid.UUID, stopsContainers bool) (done func(), isStarted bool) {
+	if stopsContainers {
+		return s.jobs.StartStopping(serverID)
+	}
+
+	return s.jobs.Start(serverID)
+}
+
+// claim marks a server as having a backup run or a restore. It is false
+// when it has one already, or, for a run, when as many as may be are
+// running. A server has one at a time: a backup must not copy a volume
+// that a restore writes, nor start containers a restore stopped.
+func (s *Service) claim(serverID uuid.UUID, isRun bool) bool {
 	s.runningMu.Lock()
 	defer s.runningMu.Unlock()
 
-	if s.running[serverID] || len(s.running) >= maxWorkers {
+	if s.running[serverID] || isRun && len(s.running) >= maxWorkers {
 		return false
 	}
 
 	s.running[serverID] = true
 
 	return true
+}
+
+// WaitingFor says why a waiting run of a server has not started:
+// "offline" when the server is not online, "busy" when it is and a run,
+// restore, cleanup or Compose action keeps it.
+func (s *Service) WaitingFor(serverID uuid.UUID) string {
+	if s.agents.Status(serverID) != hub.StatusOnline {
+		return "offline"
+	}
+
+	return "busy"
 }
 
 func (s *Service) release(serverID uuid.UUID) {
@@ -317,29 +399,8 @@ func (s *Service) drop(ctx context.Context, runID uuid.UUID) {
 	}
 }
 
-// runOne runs a waiting run, if its plan still wants it.
-func (s *Service) runOne(ctx context.Context, waiting store.BackupRun) {
-	plan, err := s.GetPlan(ctx, *waiting.PlanID)
-	if errors.Is(err, ErrNotFound) {
-		s.drop(ctx, waiting.ID)
-
-		return
-	}
-
-	if err != nil {
-		if ctx.Err() == nil {
-			s.logger.ErrorContext(ctx, "getting the plan of a backup run", slog.Any("error", err))
-		}
-
-		return
-	}
-
-	if plan.ServerID != *waiting.ServerID || !plan.IsEnabled && waiting.Trigger == TriggerSchedule {
-		s.drop(ctx, waiting.ID)
-
-		return
-	}
-
+// runOne runs a waiting run of plan.
+func (s *Service) runOne(ctx context.Context, waiting store.BackupRun, plan Plan) {
 	row, err := s.queries.StartBackupRun(ctx, waiting.ID)
 	if err != nil {
 		if !store.IsNotFound(err) && ctx.Err() == nil {
@@ -351,9 +412,9 @@ func (s *Service) runOne(ctx context.Context, waiting store.BackupRun) {
 
 	run := toRun(row)
 
-	made, failures, runErr := s.execute(ctx, plan, run)
-	failures = append(failures, s.applyRetention(ctx, plan, made)...)
+	made, failures, runErr := s.execute(ctx, plan, &run)
 	run.Failures = failures
+	run.RetentionFailures = s.applyRetention(ctx, plan, made)
 
 	s.finish(ctx, &run, made, runErr)
 	s.record(ctx, plan, run, len(made))
@@ -362,7 +423,7 @@ func (s *Service) runOne(ctx context.Context, waiting store.BackupRun) {
 
 // notify tells the plan's channels about a run that failed.
 func (s *Service) notify(ctx context.Context, plan Plan, run Run) {
-	if s.notifier == nil || run.Error == nil && len(run.Failures) == 0 || len(plan.ChannelIDs) == 0 {
+	if s.notifier == nil || run.Error == nil && len(run.Failures)+len(run.RetentionFailures) == 0 || len(plan.ChannelIDs) == 0 {
 		return
 	}
 
@@ -382,21 +443,29 @@ type made struct {
 }
 
 // execute asks the agent to copy the plan's volumes, and writes down each
-// backup it stored. Volumes that failed are in the run's failures.
-func (s *Service) execute(ctx context.Context, plan Plan, run Run) (stored []made, failures []string, err error) {
+// backup it stored. Volumes that failed are in the run's failures. When
+// the agent's answer does not come, the backups it had stored are found
+// in the storage.
+func (s *Service) execute(ctx context.Context, plan Plan, run *Run) (stored []made, failures []string, err error) {
 	ctx, cancel := context.WithTimeout(ctx, s.runLimit)
 	defer cancel()
 
-	header, err := s.headerFor(ctx, plan)
+	header, failures, err := s.headerFor(ctx, plan)
 	if err != nil {
-		return nil, nil, err
+		return nil, failures, err
 	}
+
+	asked := s.writePlanned(ctx, plan, run, header)
 
 	result, err := askAgent(ctx, func() (net.Conn, error) {
 		return s.agents.OpenBackup(ctx, plan.ServerID, header)
 	}, tunnel.ReadBackupResult)
 	if err != nil {
-		return nil, nil, err
+		if asked {
+			stored = s.findStored(ctx, runOf(*run, plan))
+		}
+
+		return stored, failures, err
 	}
 
 	for i, volume := range result.Volumes {
@@ -412,8 +481,12 @@ func (s *Service) execute(ctx context.Context, plan Plan, run Run) (stored []mad
 
 		backup := made{volume: volume.Volume, key: header.Volumes[i].Key, size: volume.Size}
 
-		if err := s.addBackup(ctx, plan, run, backup); err != nil {
-			return stored, failures, err
+		if err := s.addBackup(ctx, runOf(*run, plan), backup); err != nil {
+			s.logger.ErrorContext(ctx, "writing down a backup", slog.Any("error", err))
+
+			failures = append(failures, volume.Volume+": stored, but Kaze could not record it. Kaze's log says why.")
+
+			continue
 		}
 
 		stored = append(stored, backup)
@@ -426,25 +499,52 @@ func (s *Service) execute(ctx context.Context, plan Plan, run Run) (stored []mad
 	return stored, failures, nil
 }
 
-// headerFor is what the agent is asked to do for a plan.
-func (s *Service) headerFor(ctx context.Context, plan Plan) (tunnel.BackupHeader, error) {
+// writePlanned writes down on the run what it asks the agent for, so the
+// backups can be found when the answer never comes. It is false when that
+// failed.
+func (s *Service) writePlanned(ctx context.Context, plan Plan, run *Run, header tunnel.BackupHeader) bool {
+	volumes := make([]planned, 0, len(header.Volumes))
+	for _, volume := range header.Volumes {
+		volumes = append(volumes, planned{Volume: volume.Volume, Key: volume.Key})
+	}
+
+	encoded, _ := json.Marshal(volumes) //nolint:errchkjson // strings
+	run.Volumes = len(volumes)
+
+	err := s.queries.SetBackupRunPlanned(ctx, store.SetBackupRunPlannedParams{
+		ID:            run.ID,
+		Planned:       encoded,
+		DestinationID: &plan.DestinationID,
+	})
+	if err != nil {
+		s.logger.ErrorContext(ctx, "writing down what a backup run asks for", slog.Any("error", err))
+
+		return false
+	}
+
+	return true
+}
+
+// headerFor is what the agent is asked to do for a plan. The failures say
+// which volumes were left out.
+func (s *Service) headerFor(ctx context.Context, plan Plan) (tunnel.BackupHeader, []string, error) {
 	version, isConnected := s.agents.Protocol(plan.ServerID)
 
 	switch {
 	case !isConnected:
-		return tunnel.BackupHeader{}, docker.ErrOffline
+		return tunnel.BackupHeader{}, nil, docker.ErrOffline
 	case version < tunnel.ProtocolBackups:
-		return tunnel.BackupHeader{}, errTooOld
+		return tunnel.BackupHeader{}, nil, errTooOld
 	}
 
 	destination, storage, _, err := s.openDestination(ctx, plan.DestinationID)
 	if err != nil {
-		return tunnel.BackupHeader{}, err
+		return tunnel.BackupHeader{}, nil, err
 	}
 
-	volumes, err := s.volumesOf(ctx, plan)
+	volumes, failures, err := s.volumesOf(ctx, plan)
 	if err != nil {
-		return tunnel.BackupHeader{}, err
+		return tunnel.BackupHeader{}, nil, err
 	}
 
 	stamp := s.now().UTC().Format(stampFormat)
@@ -466,7 +566,7 @@ func (s *Service) headerFor(ctx context.Context, plan Plan) (tunnel.BackupHeader
 		})
 	}
 
-	return header, nil
+	return header, failures, nil
 }
 
 // askAgent opens a stream with open and waits for the agent's answer,
@@ -496,15 +596,38 @@ func askAgent[R any](ctx context.Context, open func() (net.Conn, error), read fu
 	return result, nil
 }
 
-func (s *Service) addBackup(ctx context.Context, plan Plan, run Run, backup made) error {
+// runPlace is what a backup is written down with: the run that made it,
+// and the plan, server and destination of that run.
+type runPlace struct {
+	runID         uuid.UUID
+	planID        *uuid.UUID
+	serverID      *uuid.UUID
+	serverName    string
+	groupID       *uuid.UUID
+	destinationID uuid.UUID
+	planned       []planned
+}
+
+func runOf(run Run, plan Plan) runPlace {
+	return runPlace{
+		runID:         run.ID,
+		planID:        &plan.ID,
+		serverID:      &plan.ServerID,
+		serverName:    plan.ServerName,
+		groupID:       &plan.GroupID,
+		destinationID: plan.DestinationID,
+	}
+}
+
+func (s *Service) addBackup(ctx context.Context, place runPlace, backup made) error {
 	_, err := s.queries.AddBackup(context.WithoutCancel(ctx), store.AddBackupParams{
 		ID:            uuid.Must(uuid.NewV7()),
-		DestinationID: plan.DestinationID,
-		PlanID:        &plan.ID,
-		RunID:         &run.ID,
-		ServerID:      &plan.ServerID,
-		ServerName:    plan.ServerName,
-		GroupID:       &plan.GroupID,
+		DestinationID: place.destinationID,
+		PlanID:        place.planID,
+		RunID:         &place.runID,
+		ServerID:      place.serverID,
+		ServerName:    place.serverName,
+		GroupID:       place.groupID,
 		Volume:        backup.volume,
 		ObjectKey:     backup.key,
 		Size:          backup.size,
@@ -517,15 +640,16 @@ func (s *Service) addBackup(ctx context.Context, plan Plan, run Run, backup made
 }
 
 // volumesOf returns the volumes a plan copies: those it names, or those of
-// its Compose project now.
-func (s *Service) volumesOf(ctx context.Context, plan Plan) ([]string, error) {
+// its Compose project now. A project with more volumes than a run copies
+// has the others named in the failures.
+func (s *Service) volumesOf(ctx context.Context, plan Plan) ([]string, []string, error) {
 	if plan.Project == nil {
-		return plan.Volumes, nil
+		return plan.Volumes, nil, nil
 	}
 
 	all, err := s.volumes.ListVolumes(ctx, plan.ServerID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	var names []string
@@ -537,14 +661,18 @@ func (s *Service) volumesOf(ctx context.Context, plan Plan) ([]string, error) {
 	}
 
 	if len(names) == 0 {
-		return nil, &agentError{message: "The Compose project " + *plan.Project + " has no volumes on this server."}
+		return nil, nil, &agentError{message: "The Compose project " + *plan.Project + " has no volumes on this server."}
 	}
 
 	if len(names) > maxVolumes {
-		names = names[:maxVolumes]
+		left := names[maxVolumes:]
+		failure := fmt.Sprintf("The project has %d volumes and a run backs up at most %d; %d were not backed up: %s.",
+			len(names), maxVolumes, len(left), strings.Join(left, ", "))
+
+		return names[:maxVolumes], []string{failure}, nil
 	}
 
-	return names, nil
+	return names, nil, nil
 }
 
 // applyRetention deletes the backups of each volume the run copied that
@@ -571,7 +699,12 @@ func (s *Service) applyRetention(ctx context.Context, plan Plan, stored []made) 
 	var failures []string
 
 	for _, backup := range stored {
-		rows, err := s.queries.ListBackupsOfPlanVolume(ctx, store.ListBackupsOfPlanVolumeParams{PlanID: &plan.ID, Volume: backup.volume})
+		rows, err := s.queries.ListBackupsOfPlanVolume(ctx, store.ListBackupsOfPlanVolumeParams{
+			PlanID:        &plan.ID,
+			ServerID:      &plan.ServerID,
+			DestinationID: plan.DestinationID,
+			Volume:        backup.volume,
+		})
 		if err != nil {
 			s.logger.ErrorContext(ctx, "listing backups for retention", slog.Any("error", err))
 
@@ -625,19 +758,15 @@ func (s *Service) finish(ctx context.Context, run *Run, stored []made, runErr er
 		run.Error = &reason
 	}
 
-	failures, _ := json.Marshal(run.Failures) //nolint:errchkjson // strings
-	if run.Failures == nil {
-		failures = []byte("[]")
-	}
-
 	ended := s.now()
 	run.EndedAt = &ended
 
 	err := s.queries.FinishBackupRun(context.WithoutCancel(ctx), store.FinishBackupRunParams{
-		ID:       run.ID,
-		Size:     run.Size,
-		Failures: failures,
-		Error:    run.Error,
+		ID:                run.ID,
+		Size:              run.Size,
+		Failures:          jsonList(run.Failures),
+		RetentionFailures: jsonList(run.RetentionFailures),
+		Error:             run.Error,
 	})
 	if err != nil {
 		s.logger.ErrorContext(ctx, "writing down a backup run failed", slog.Any("error", err))
@@ -697,11 +826,11 @@ func (s *Service) record(ctx context.Context, plan Plan, run Run, volumes int) {
 		"trigger":  run.Trigger,
 		"volumes":  volumes,
 		"size":     run.Size,
-		"failures": len(run.Failures),
+		"failures": len(run.Failures) + len(run.RetentionFailures),
 	}
 
 	if run.Error != nil {
-		detail["error"] = *run.Error
+		detail["error"] = WithoutCommandOutput(*run.Error)
 	}
 
 	s.audit.Record(context.WithoutCancel(ctx), audit.Entry{
@@ -715,18 +844,53 @@ func (s *Service) record(ctx context.Context, plan Plan, run Run, volumes int) {
 	})
 }
 
-// failureMessage says what went wrong in a run, for a notification.
+// failureMessage says what went wrong in a run, for a notification. The
+// output of a failed command is left out: it may hold secrets, and the
+// channels may reach people who may not see the plan.
 func failureMessage(run Run) string {
 	if run.Error != nil {
-		return *run.Error
+		return WithoutCommandOutput(*run.Error)
 	}
 
-	message := run.Failures[0]
-	if len(run.Failures) > 1 {
-		message += " (and " + strconv.Itoa(len(run.Failures)-1) + " more)"
+	all := append(append([]string{}, run.Failures...), run.RetentionFailures...)
+
+	message := all[0]
+	if len(all) > 1 {
+		message += " (and " + strconv.Itoa(len(all)-1) + " more)"
 	}
 
 	return message
+}
+
+// commandFailed starts the words of a command before a backup that
+// failed; its output follows after commandOutputSep.
+const (
+	commandFailed    = "The command before the backup exited with code "
+	commandOutputSep = ": "
+)
+
+// WithoutCommandOutput is a run's error without the output of the command
+// before the backup, which may hold secrets: "The command before the
+// backup exited with code 1".
+func WithoutCommandOutput(message string) string {
+	rest, isCommand := strings.CutPrefix(message, commandFailed)
+	if !isCommand {
+		return message
+	}
+
+	code, _, _ := strings.Cut(rest, commandOutputSep)
+
+	return commandFailed + code
+}
+
+func jsonList(items []string) json.RawMessage {
+	if items == nil {
+		return json.RawMessage("[]")
+	}
+
+	encoded, _ := json.Marshal(items) //nolint:errchkjson // strings
+
+	return encoded
 }
 
 func (s *Service) prune(ctx context.Context) {
@@ -802,11 +966,21 @@ func toRun(row store.BackupRun) Run {
 		Error:       row.Error,
 	}
 
-	// Written by finish; a run that never ended has the default.
+	// Written by finish; a run that never ended has the defaults.
 	_ = json.Unmarshal(row.Failures, &run.Failures)
+	_ = json.Unmarshal(row.RetentionFailures, &run.RetentionFailures)
+
+	var asked []planned
+
+	_ = json.Unmarshal(row.Planned, &asked)
+	run.Volumes = len(asked)
 
 	if run.Failures == nil {
 		run.Failures = []string{}
+	}
+
+	if run.RetentionFailures == nil {
+		run.RetentionFailures = []string{}
 	}
 
 	return run

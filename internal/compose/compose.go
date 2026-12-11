@@ -63,6 +63,9 @@ var (
 	ErrBusy = errors.New("compose: another action is running for this project")
 	// ErrCleaning is returned while a cleanup runs on the server.
 	ErrCleaning = errors.New("compose: a cleanup is running on the server")
+	// ErrContainersStopped is returned while a backup or restore keeps
+	// containers of the server stopped.
+	ErrContainersStopped = errors.New("compose: a backup or restore keeps containers stopped")
 	// ErrConnectionLost is returned when the agent went away before the
 	// command ended. The command may still be running on the server.
 	ErrConnectionLost = errors.New("compose: connection to the agent was lost")
@@ -503,8 +506,9 @@ func (s *Service) seal(files Files) (composeEnc, envEnc []byte, err error) {
 }
 
 // lock marks a project busy for the length of one action. It returns
-// ErrBusy when another action runs for it, and ErrCleaning while a
-// cleanup runs on the server.
+// ErrBusy when another action runs for it, ErrCleaning while a cleanup
+// runs on the server, and ErrContainersStopped while a backup or restore
+// keeps containers of the server stopped.
 func (s *Service) lock(serverID uuid.UUID, name string) (unlock func(), err error) {
 	unlockProject, err := s.lockProject(serverID, name)
 	if err != nil {
@@ -514,6 +518,10 @@ func (s *Service) lock(serverID uuid.UUID, name string) (unlock func(), err erro
 	done, isStarted := s.jobs.Start(serverID)
 	if !isStarted {
 		unlockProject()
+
+		if s.jobs.HeldBy(serverID) == serverjob.Stopping {
+			return nil, ErrContainersStopped
+		}
 
 		return nil, ErrCleaning
 	}

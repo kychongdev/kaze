@@ -5,6 +5,7 @@ import {
   keepText,
   modeText,
   restoreText,
+  runOutcome,
   runText,
   whatText,
 } from "@/lib/backups"
@@ -16,7 +17,9 @@ const run: BackupRun = {
   trigger: "schedule",
   requested_at: "2026-12-10T03:00:00Z",
   size: 0,
+  volumes: 0,
   failures: [],
+  retention_failures: [],
 }
 
 describe("plans", () => {
@@ -69,6 +72,44 @@ describe("runs and restores", () => {
         failures: ["db: no such volume"],
       })
     ).toBe("Nothing was backed up")
+    expect(
+      runText({
+        ...run,
+        started_at: run.requested_at,
+        ended_at: run.requested_at,
+        size: 4096,
+        volumes: 3,
+        failures: ["db: no such volume"],
+      })
+    ).toBe("2 of 3 volumes stored, 4 KiB")
+    expect(runText({ ...run, waiting_for: "busy" })).toMatch(
+      /^Waiting for another backup/
+    )
+  })
+
+  it("tells a run that partly failed from one that failed", () => {
+    const ended = {
+      ...run,
+      started_at: run.requested_at,
+      ended_at: run.requested_at,
+    }
+
+    expect(runOutcome({ ...ended, size: 10, volumes: 1 })).toBe("ok")
+    expect(
+      runOutcome({ ...ended, size: 10, volumes: 2, failures: ["b: gone"] })
+    ).toBe("partly")
+    expect(runOutcome({ ...ended, volumes: 1, failures: ["b: gone"] })).toBe(
+      "failed"
+    )
+    expect(runOutcome({ ...ended, error: "The command failed" })).toBe("failed")
+    expect(
+      runOutcome({
+        ...ended,
+        size: 10,
+        volumes: 1,
+        retention_failures: ["An old backup of b was not deleted"],
+      })
+    ).toBe("ok")
   })
 
   it("says how a restore went", () => {
