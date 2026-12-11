@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -249,7 +250,9 @@ func pruneBuildCache(ctx context.Context, docker *client.Client, age time.Durati
 		return 0, 0, err
 	}
 
-	return len(report.Report.CachesDeleted), int64(report.Report.SpaceReclaimed), nil //nolint:gosec // a disk's bytes fit
+	reclaimed := int64(min(report.Report.SpaceReclaimed, uint64(math.MaxInt64))) // #nosec G115 -- capped just here
+
+	return len(report.Report.CachesDeleted), reclaimed, nil
 }
 
 func buildCachePruneOptions(age time.Duration) client.BuildCachePruneOptions {

@@ -257,6 +257,10 @@ func (s *keptShell) run() {
 		code, hasCode = s.process.ExitCode()
 	}
 
+	// The shell is forgotten before the stream hears how it ended, so
+	// whoever reads the exit no longer finds the shell in the list.
+	s.keeper.remove(s)
+
 	s.mu.Lock()
 	s.isDone = true
 
@@ -278,7 +282,6 @@ func (s *keptShell) run() {
 
 	s.mu.Unlock()
 
-	s.keeper.remove(s)
 	// A shell that ended by itself may leave programs in the background
 	// holding its terminal; End takes care of them.
 	s.endOnce.Do(s.process.End)
