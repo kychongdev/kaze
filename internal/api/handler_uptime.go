@@ -55,16 +55,17 @@ func (s *Server) ListUptimeChecks(
 		return nil, err
 	}
 
-	summaries, err := s.uptime.Summaries(ctx)
+	summaries, err := s.uptime.Summaries(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
 
 	response := make(openapi.ListUptimeChecks200JSONResponse, 0, len(checks))
+	now := time.Now()
 
 	for _, check := range checks {
 		if view.Contains(check.GroupID) || manage.Contains(check.GroupID) {
-			response = append(response, toAPIUptimeCheck(check, summaries[check.ID], manage.Contains(check.GroupID)))
+			response = append(response, toAPIUptimeCheck(check, summaries[check.ID], manage.Contains(check.GroupID), now))
 		}
 	}
 
@@ -95,7 +96,7 @@ func (s *Server) CreateUptimeCheck(
 
 	auditTarget(ctx, auditKindUptimeCheck, check.ID)
 
-	return openapi.CreateUptimeCheck201JSONResponse(toAPIUptimeCheck(check, uptime.Summary{}, true)), nil
+	return openapi.CreateUptimeCheck201JSONResponse(toAPIUptimeCheck(check, uptime.Summary{}, true, time.Now())), nil
 }
 
 // GetUptimeCheck returns a check with its latest outages and failures.
@@ -108,7 +109,7 @@ func (s *Server) GetUptimeCheck(
 		return nil, err
 	}
 
-	summaries, err := s.uptime.Summaries(ctx)
+	summaries, err := s.uptime.Summaries(ctx, &check.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -124,7 +125,7 @@ func (s *Server) GetUptimeCheck(
 	}
 
 	response := openapi.GetUptimeCheck200JSONResponse{
-		Check:    toAPIUptimeCheck(check, summaries[check.ID], canManage),
+		Check:    toAPIUptimeCheck(check, summaries[check.ID], canManage, time.Now()),
 		Outages:  make([]openapi.UptimeOutage, 0, len(outages)),
 		Failures: make([]openapi.UptimeResult, 0, len(failures)),
 	}
@@ -187,7 +188,27 @@ func (s *Server) UpdateUptimeCheck(
 		return nil, err
 	}
 
-	params := checkParamsFrom(*request.Body)
+	body := *request.Body
+
+	params := checkParamsFrom(openapi.UptimeCheckRequest{
+		GroupId:         body.GroupId,
+		Name:            body.Name,
+		Kind:            body.Kind,
+		Url:             body.Url,
+		MustContain:     body.MustContain,
+		Host:            body.Host,
+		Port:            body.Port,
+		StatusMin:       body.StatusMin,
+		StatusMax:       body.StatusMax,
+		TimeoutSeconds:  body.TimeoutSeconds,
+		IntervalSeconds: body.IntervalSeconds,
+		FailuresToDown:  body.FailuresToDown,
+		IsEnabled:       body.IsEnabled,
+	})
+	if body.Method != nil {
+		params.Method = string(*body.Method)
+	}
+
 	auditUptimeCheck(ctx, params)
 
 	// Moving a check needs the right to manage checks where it goes too.
@@ -200,12 +221,12 @@ func (s *Server) UpdateUptimeCheck(
 		return nil, newProblem(http.StatusForbidden, detailCheckNotYour)
 	}
 
-	check, err := s.uptime.UpdateCheck(ctx, request.CheckId, params)
+	check, err := s.uptime.UpdateCheck(ctx, request.CheckId, params, body.UpdatedAt)
 	if err != nil {
 		return nil, err
 	}
 
-	return openapi.UpdateUptimeCheck200JSONResponse(toAPIUptimeCheck(check, uptime.Summary{}, true)), nil
+	return openapi.UpdateUptimeCheck200JSONResponse(toAPIUptimeCheck(check, uptime.Summary{}, true, time.Now())), nil
 }
 
 // DeleteUptimeCheck removes a check.
@@ -301,7 +322,7 @@ func auditUptimeCheck(ctx context.Context, params uptime.Params) {
 	}
 }
 
-func toAPIUptimeCheck(check uptime.Check, summary uptime.Summary, canManage bool) openapi.UptimeCheck {
+func toAPIUptimeCheck(check uptime.Check, summary uptime.Summary, canManage bool, now time.Time) openapi.UptimeCheck {
 	converted := openapi.UptimeCheck{
 		Id:              check.ID,
 		GroupId:         check.GroupID,
@@ -318,6 +339,10 @@ func toAPIUptimeCheck(check uptime.Check, summary uptime.Summary, canManage bool
 		Uptime24h:       summary.Uptime24h,
 		Uptime30d:       summary.Uptime30d,
 		ResponseMs24h:   toMillis(summary.ResponseTime24h),
+		Calls24h:        summary.Calls24h,
+		Calls30d:        summary.Calls30d,
+		FailuresInRow:   summary.FailuresInRow,
+		IsStale:         check.IsStale(summary.Last, now),
 		CanManage:       canManage,
 		CreatedAt:       check.CreatedAt,
 		UpdatedAt:       check.UpdatedAt,
@@ -343,6 +368,10 @@ func toAPIUptimeCheck(check uptime.Check, summary uptime.Summary, canManage bool
 
 	if summary.Last != nil {
 		converted.LastResult = new(toAPIUptimeResult(*summary.Last))
+	}
+
+	if problem := uptime.CertProblem(summary.Last); problem != "" {
+		converted.CertProblem = &problem
 	}
 
 	return converted

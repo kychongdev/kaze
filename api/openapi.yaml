@@ -3273,8 +3273,13 @@ paths:
     put:
       tags: [uptime]
       operationId: updateUptimeCheck
-      summary: Replace a check's settings. Its kind stays. What it found so far is forgotten, and an open outage ends.
-      description: Moving a check to another group needs `check.manage` there too.
+      summary: Replace a check's settings. Its kind stays.
+      description: |
+        A change to what is called, or how, forgets what the check found so
+        far and ends an open outage; a new name or group alone keeps it.
+        Moving a check to another group needs `check.manage` there too.
+        Refused with 409 when the check was changed since the `updated_at`
+        the request names.
       x-kaze-access: permission:check.manage
       x-kaze-audit: uptime_check.update
       requestBody:
@@ -3282,7 +3287,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/UptimeCheckRequest"
+              $ref: "#/components/schemas/UptimeCheckUpdate"
       responses:
         "200":
           description: Updated.
@@ -6052,7 +6057,7 @@ components:
 
     UptimeCheck:
       type: object
-      required: [id, group_id, name, kind, target, timeout_seconds, interval_seconds, failures_to_down, is_enabled, can_manage, created_at, updated_at]
+      required: [id, group_id, name, kind, target, timeout_seconds, interval_seconds, failures_to_down, is_enabled, calls_24h, calls_30d, failures_in_row, is_stale, can_manage, created_at, updated_at]
       properties:
         id:
           type: string
@@ -6107,11 +6112,26 @@ components:
         uptime_24h:
           type: number
           format: double
-          description: Percent of the calls of the last day that succeeded. Absent without calls.
+          description: Percent of the calls of the last day (24 to 25 whole hours) that succeeded. Absent without calls.
         uptime_30d:
           type: number
           format: double
-          description: Percent of the calls of the last 30 days that succeeded, up to the last few minutes.
+          description: Percent of the calls of the last 30 days that succeeded.
+        calls_24h:
+          type: integer
+          description: How many calls uptime_24h is of. A check that was off, or made, during the day made fewer.
+        calls_30d:
+          type: integer
+          description: How many calls uptime_30d is of.
+        failures_in_row:
+          type: integer
+          description: The newest calls that failed, up to the first success; at most 10. For a check without a state, only the calls since it was changed.
+        is_stale:
+          type: boolean
+          description: Set for a check that is on and has not been called for three intervals and its timeout. Its state is out of date.
+        cert_problem:
+          type: string
+          description: Why the certificate failed the last call, when it did. cert_expires_at is then what was seen before.
         response_ms_24h:
           type: integer
           description: The average time to answer over the last day.
@@ -6126,6 +6146,17 @@ components:
         updated_at:
           type: string
           format: date-time
+
+    UptimeCheckUpdate:
+      allOf:
+        - $ref: "#/components/schemas/UptimeCheckRequest"
+        - type: object
+          required: [updated_at]
+          properties:
+            updated_at:
+              type: string
+              format: date-time
+              description: The check's `updated_at` when it was read.
 
     UptimeResult:
       type: object

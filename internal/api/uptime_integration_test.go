@@ -68,10 +68,22 @@ func TestUptime_Checks(t *testing.T) {
 	var updated openapi.UptimeCheck
 
 	admin.put("/uptime-checks/"+created.Id.String(), h.siteCheck("Shop front", map[string]any{
-		"method": "HEAD", "status_min": 200, "status_max": 299,
+		"method": "HEAD", "status_min": 200, "status_max": 299, "updated_at": created.UpdatedAt,
 	})).expect(http.StatusOK).decode(&updated)
 	assert.Equal(t, "Shop front", updated.Name)
 	assert.Equal(t, "HEAD", string(*updated.Method))
+
+	// A form opened before that save is refused, not saved over it.
+	detail = admin.put("/uptime-checks/"+created.Id.String(), h.siteCheck("Stale", map[string]any{
+		"updated_at": created.UpdatedAt,
+	})).problem(http.StatusConflict)
+	assert.Contains(t, detail, "changed this check")
+	admin.put("/uptime-checks/"+created.Id.String(), h.siteCheck("Shop front", nil)).
+		problem(http.StatusBadRequest)
+
+	// The scheme counts in any case, as in a browser.
+	admin.post("/uptime-checks", h.siteCheck("Capitals", map[string]any{"url": "HTTPS://shop.example"})).
+		expect(http.StatusCreated)
 
 	var shown openapi.UptimeCheckDetail
 
@@ -150,7 +162,9 @@ func TestUptime_Access(t *testing.T) {
 	manager.post("/uptime-checks", h.siteCheck("New", nil)).expect(http.StatusCreated)
 	manager.post("/uptime-checks", h.siteCheck("Elsewhere", map[string]any{"group_id": otherGroup.Id})).
 		problem(http.StatusForbidden)
-	manager.put("/uptime-checks/"+ours.Id.String(), h.siteCheck("Moved", map[string]any{"group_id": otherGroup.Id})).
+	manager.put("/uptime-checks/"+ours.Id.String(), h.siteCheck("Moved", map[string]any{
+		"group_id": otherGroup.Id, "updated_at": ours.UpdatedAt,
+	})).
 		problem(http.StatusForbidden)
 	manager.delete("/uptime-checks/" + theirs.Id.String()).problem(http.StatusNotFound)
 	manager.delete("/uptime-checks/" + ours.Id.String()).expect(http.StatusNoContent)

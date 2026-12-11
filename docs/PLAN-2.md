@@ -227,6 +227,20 @@ An "Uptime" area: every check with its state, uptime over 24 hours and 30 days, 
 
 Done when: a check of a site that is stopped sends a notification within two minutes, and one of a site whose certificate runs out within 14 days sends one too.
 
+### Changed after review (2026-12-11)
+
+- A check that failed but not yet often enough in a row reads "Failing, 1 of 3" with the error, not "Not checked yet". The API sends `failures_in_row`.
+- Each check says when it was last called. A check that is on and was not called for three intervals plus its timeout reads "Not checked since 14:02" (`is_stale`), not "Up".
+- Saving a check names the `updated_at` it was read with; a check changed meanwhile is refused with 409. A new name or group alone keeps the state and an open outage; other changes still start the check afresh, and the form says so only then.
+- A failed refresh keeps the page and an open form as they are, with a short note. The form says under each field why it cannot be saved, in the server's words.
+- The uptime figures say how many calls they are of, and "checked for part of the time" when the check made fewer calls than its interval allows. A share of time up is left for later. The figures add the calls of the hours not summed yet, so a new check has a 30-day figure at once.
+- The day figure is the last 24 to 25 whole hours, from the hourly sums and the calls since the start of the hour before. The check's page reads only its own figures. The chart of a day is read every minute, that of 30 days every 5 minutes.
+- The chart breaks where two points are more than two intervals apart (two hours over 30 days), and marks answers that failed the check, such as a 500.
+- The certificate date is read for an address in any case (`HTTPS://`). A certificate that ran out higher in the chain, or is not valid yet, is named with its own date. After a certificate failure the check shows "Not valid" and why, not the old date.
+- Checks that are due start longest waiting first; a check that starts more than one interval late is logged.
+- A TCP host with a port, such as `db:5432`, is refused.
+- The pages and the menu need `check.view` or `check.manage`, as the API does.
+
 ## Phase 13: scheduled cleanup
 
 Old images and build cache fill disks; this is the usual cause of a full-disk alert. Kaze can already prune by hand (`system.prune`). This phase runs it on a schedule, and shows first what it would remove.

@@ -2442,8 +2442,12 @@ export interface paths {
         /** A check, its latest outages and its latest failed calls. */
         get: operations["getUptimeCheck"];
         /**
-         * Replace a check's settings. Its kind stays. What it found so far is forgotten, and an open outage ends.
-         * @description Moving a check to another group needs `check.manage` there too.
+         * Replace a check's settings. Its kind stays.
+         * @description A change to what is called, or how, forgets what the check found so
+         *     far and ends an open outage; a new name or group alone keeps it.
+         *     Moving a check to another group needs `check.manage` there too.
+         *     Refused with 409 when the check was changed since the `updated_at`
+         *     the request names.
          */
         put: operations["updateUptimeCheck"];
         post?: never;
@@ -3892,14 +3896,24 @@ export interface components {
             cert_expires_at?: string;
             /**
              * Format: double
-             * @description Percent of the calls of the last day that succeeded. Absent without calls.
+             * @description Percent of the calls of the last day (24 to 25 whole hours) that succeeded. Absent without calls.
              */
             uptime_24h?: number;
             /**
              * Format: double
-             * @description Percent of the calls of the last 30 days that succeeded, up to the last few minutes.
+             * @description Percent of the calls of the last 30 days that succeeded.
              */
             uptime_30d?: number;
+            /** @description How many calls uptime_24h is of. A check that was off, or made, during the day made fewer. */
+            calls_24h: number;
+            /** @description How many calls uptime_30d is of. */
+            calls_30d: number;
+            /** @description The newest calls that failed, up to the first success; at most 10. For a check without a state, only the calls since it was changed. */
+            failures_in_row: number;
+            /** @description Set for a check that is on and has not been called for three intervals and its timeout. Its state is out of date. */
+            is_stale: boolean;
+            /** @description Why the certificate failed the last call, when it did. cert_expires_at is then what was seen before. */
+            cert_problem?: string;
             /** @description The average time to answer over the last day. */
             response_ms_24h?: number;
             last_result?: components["schemas"]["UptimeResult"];
@@ -3908,6 +3922,13 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
+            updated_at: string;
+        };
+        UptimeCheckUpdate: components["schemas"]["UptimeCheckRequest"] & {
+            /**
+             * Format: date-time
+             * @description The check's `updated_at` when it was read.
+             */
             updated_at: string;
         };
         UptimeResult: {
@@ -7838,7 +7859,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["UptimeCheckRequest"];
+                "application/json": components["schemas"]["UptimeCheckUpdate"];
             };
         };
         responses: {

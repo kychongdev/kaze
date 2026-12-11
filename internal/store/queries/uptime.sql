@@ -17,8 +17,19 @@ SELECT * FROM uptime_checks ORDER BY name, id;
 -- name: ListEnabledUptimeChecks :many
 SELECT * FROM uptime_checks WHERE is_enabled ORDER BY id;
 
+-- name: RenameUptimeCheck :one
+-- Changes only the name and group: what the checks found still holds.
+-- Nothing comes back when the check changed since it was read.
+UPDATE uptime_checks
+SET group_id   = @group_id,
+    name       = @name,
+    updated_at = now()
+WHERE id = @id AND updated_at = @read_updated_at
+RETURNING *;
+
 -- name: UpdateUptimeCheck :one
 -- What the checks found is forgotten: it was about the old settings.
+-- Nothing comes back when the check changed since it was read.
 UPDATE uptime_checks
 SET group_id         = @group_id,
     name             = @name,
@@ -38,7 +49,7 @@ SET group_id         = @group_id,
     last_error       = NULL,
     cert_expires_at  = NULL,
     updated_at       = now()
-WHERE id = @id
+WHERE id = @id AND updated_at = @read_updated_at
 RETURNING *;
 
 -- name: DeleteUptimeCheck :execrows
@@ -90,8 +101,9 @@ SELECT * FROM uptime_results_1h
 WHERE check_id = @check_id AND at >= @since
 ORDER BY at;
 
--- name: ListUptimeDayStats :many
--- The calls of the last day, per check.
+-- name: ListUptimeRecentStats :many
+-- The calls since a time, per check: the hours that are not summed whole
+-- yet. With check_id, of that check only.
 SELECT check_id,
        count(*)::integer                         AS calls,
        count(*) FILTER (WHERE is_up)::integer    AS ups,
@@ -99,22 +111,39 @@ SELECT check_id,
        coalesce(sum(response_ms), 0)::bigint     AS response_ms_sum
 FROM uptime_results
 WHERE at >= @since
+  AND (sqlc.narg('check_id')::uuid IS NULL OR check_id = sqlc.narg('check_id')::uuid)
 GROUP BY check_id;
 
--- name: ListUptimeMonthStats :many
--- The calls of the last 30 days, per check, from the hourly sums.
+-- name: ListUptimeHourStats :many
+-- The hourly sums from since until before, per check. The response time is
+-- each hour's average weighed by its calls. With check_id, of that check
+-- only.
 SELECT check_id,
-       sum(calls)::integer AS calls,
-       sum(ups)::integer   AS ups
+       sum(calls)::integer                                                    AS calls,
+       sum(ups)::integer                                                      AS ups,
+       coalesce(sum(calls) FILTER (WHERE response_ms_avg IS NOT NULL), 0)::integer AS answered,
+       coalesce(sum(response_ms_avg::bigint * calls), 0)::bigint              AS response_ms_sum
 FROM uptime_results_1h
-WHERE at >= @since
+WHERE at >= @since AND at < @before
+  AND (sqlc.narg('check_id')::uuid IS NULL OR check_id = sqlc.narg('check_id')::uuid)
 GROUP BY check_id;
 
--- name: ListLastUptimeResults :many
-SELECT DISTINCT ON (check_id) *
-FROM uptime_results
-WHERE at >= @since
-ORDER BY check_id, at DESC;
+-- name: ListLatestUptimeResults :many
+-- The newest calls of each check, at most ten each, newest first, read by
+-- the primary key. Of a check without a state, only the calls since it
+-- was last changed: the older ones were about other settings. With
+-- check_id, of that check only.
+SELECT latest.check_id, latest.at, latest.is_up, latest.response_ms, latest.status_code, latest.error
+FROM uptime_checks c
+CROSS JOIN LATERAL (
+    SELECT r.check_id, r.at, r.is_up, r.response_ms, r.status_code, r.error
+    FROM uptime_results r
+    WHERE r.check_id = c.id AND (c.state IS NOT NULL OR r.at >= c.updated_at)
+    ORDER BY r.at DESC
+    LIMIT 10
+) latest
+WHERE sqlc.narg('check_id')::uuid IS NULL OR c.id = sqlc.narg('check_id')::uuid
+ORDER BY latest.check_id, latest.at DESC;
 
 -- name: RollUpUptimeResults :exec
 INSERT INTO uptime_results_1h (check_id, at, calls, ups, response_ms_avg, response_ms_max)

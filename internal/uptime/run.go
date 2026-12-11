@@ -3,6 +3,7 @@ package uptime
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -111,15 +112,34 @@ func (s *Service) chores(ctx context.Context, r *runner, now time.Time) {
 	}
 }
 
-// startDue starts the calls that are due, at most parallel at a time.
+// startDue starts the calls that are due, at most parallel at a time,
+// the one waiting longest first. A call that starts more than an interval
+// late is logged: the calls cannot keep up.
 func (s *Service) startDue(ctx context.Context, r *runner, now time.Time) {
+	if r.running >= parallel {
+		return
+	}
+
+	due := make([]*slot, 0, len(r.slots))
+
 	for _, current := range r.slots {
+		if !current.isRunning && !now.Before(current.next) {
+			due = append(due, current)
+		}
+	}
+
+	slices.SortFunc(due, func(a, b *slot) int { return a.next.Compare(b.next) })
+
+	for _, current := range due {
 		if r.running >= parallel {
 			return
 		}
 
-		if current.isRunning || now.Before(current.next) {
-			continue
+		if late := now.Sub(current.next); late > current.check.Interval {
+			s.logger.WarnContext(ctx, "an uptime check starts late: too many calls are slow",
+				slog.String("check_id", current.check.ID.String()),
+				slog.Duration("late", late.Round(time.Second)),
+			)
 		}
 
 		current.isRunning = true

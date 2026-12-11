@@ -1,9 +1,5 @@
 import { useState } from "react"
-import {
-  keepPreviousData,
-  useQuery,
-  useSuspenseQuery,
-} from "@tanstack/react-query"
+import { useQuery, useSuspenseQuery } from "@tanstack/react-query"
 import { Link, useNavigate } from "@tanstack/react-router"
 import {
   CartesianGrid,
@@ -11,6 +7,7 @@ import {
   LineChart,
   XAxis,
   YAxis,
+  type DotItemDotProps,
   type TooltipContentProps,
 } from "recharts"
 
@@ -25,7 +22,7 @@ import {
 import { groupsQuery, meQuery } from "@/api/queries"
 import { NotAllowed } from "@/components/not-allowed"
 import { PageHeader } from "@/components/page-header"
-import { LoadError } from "@/components/states"
+import { LoadError, RefreshFailed } from "@/components/states"
 import { CertState, UptimeState } from "@/components/status"
 import { AlertDialog } from "@/components/ui/alert-dialog"
 import {
@@ -61,12 +58,15 @@ import {
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { dateTime, timeAgo } from "@/lib/format"
 import {
-  certView,
+  callsText,
+  certOf,
+  chartPoints,
+  type ChartPoint,
   expectsText,
   intervalText,
   lastedText,
   responseText,
-  stateOf,
+  stateView,
   uptimeText,
 } from "@/lib/uptime"
 import { usePageTitle } from "@/lib/use-page-title"
@@ -77,13 +77,25 @@ type Period = "day" | "month"
 /** How often the page is read again: about as often as a check runs. */
 const REFRESH_MS = 15_000
 
+/**
+ * How often the chart is read again. A day of calls is a lot to send, and
+ * the hours of 30 days are only summed every few minutes.
+ */
+const HISTORY_REFRESH_MS = { day: 60_000, month: 300_000 }
+
+const HOUR_MS = 3_600_000
+
+/** How many outages Kaze sends: the page says when the list may stop. */
+const MAX_OUTAGES = 50
+
 const DAY_MS = 86_400_000
 
 /** One check: how it did, its response times, outages and failed calls. */
 export function UptimeCheckPage({ checkId }: { checkId: string }) {
   const { data: me } = useSuspenseQuery(meQuery)
 
-  if (!can(me, "check.view")) {
+  // The API lets a user who may manage checks see them too.
+  if (!can(me, "check.view") && !can(me, "check.manage")) {
     return (
       <>
         <PageHeader title="Uptime check" />
@@ -130,7 +142,13 @@ function CheckPage({ checkId }: { checkId: string }) {
         </BreadcrumbList>
       </Breadcrumb>
 
-      {detail.isError ? (
+      {detail.isRefetchError ? (
+        <div className="mb-4">
+          <RefreshFailed error={detail.error} />
+        </div>
+      ) : null}
+
+      {detail.isError && !detail.data ? (
         <>
           <PageHeader title="Uptime check" />
           <LoadError
@@ -139,7 +157,7 @@ function CheckPage({ checkId }: { checkId: string }) {
             onRetry={() => void detail.refetch()}
           />
         </>
-      ) : detail.isPending ? (
+      ) : !detail.data ? (
         <>
           <Skeleton className="mb-6 h-9 w-64" />
           <Skeleton className="h-48 w-full" />
@@ -221,13 +239,20 @@ function Loaded({ detail }: { detail: UptimeCheckDetail }) {
 }
 
 function Facts({ check }: { check: UptimeCheck }) {
-  const state = stateOf(check)
+  const view = stateView(check)
+  const cert = certOf(check)
+  const failingWith =
+    view.state === "failing"
+      ? check.last_result?.error
+      : check.state === "down" && view.state !== "off"
+        ? check.last_error
+        : undefined
 
   return (
     <dl className="grid grid-cols-2 gap-x-6 gap-y-4 @xl/page:grid-cols-4">
       <Fact label="State">
-        <UptimeState state={state} />
-        {check.state_since && state !== "off" ? (
+        <UptimeState view={view} />
+        {check.state_since && (view.state === "up" || view.state === "down") ? (
           <p
             className="text-xs text-muted-foreground"
             title={dateTime(check.state_since)}
@@ -235,29 +260,51 @@ function Facts({ check }: { check: UptimeCheck }) {
             since {timeAgo(check.state_since)}
           </p>
         ) : null}
+        {check.last_result && view.state !== "stale" ? (
+          <p
+            className="text-xs text-muted-foreground"
+            title={dateTime(check.last_result.at)}
+          >
+            checked {timeAgo(check.last_result.at)}
+          </p>
+        ) : null}
       </Fact>
       <Fact label="Last day">
         {uptimeText(check.uptime_24h) || <NoCalls />}
-        {check.response_ms_24h !== undefined ? (
+        {check.uptime_24h !== undefined ? (
           <p className="text-xs text-muted-foreground">
-            {responseText(check.response_ms_24h)} on average
+            {callsText(check.calls_24h, 86_400, check.interval_seconds)}
+            {check.response_ms_24h !== undefined
+              ? `, ${responseText(check.response_ms_24h)} on average`
+              : null}
           </p>
         ) : null}
       </Fact>
       <Fact label="Last 30 days">
         {uptimeText(check.uptime_30d) || <NoCalls />}
+        {check.uptime_30d !== undefined ? (
+          <p className="text-xs text-muted-foreground">
+            {callsText(check.calls_30d, 30 * 86_400, check.interval_seconds)}
+          </p>
+        ) : null}
       </Fact>
       <Fact label="Certificate">
-        {check.cert_expires_at ? (
+        {cert ? (
           <>
-            <CertState cert={certView(check.cert_expires_at)} />
-            <p className="text-xs text-muted-foreground">
-              until {dateTime(check.cert_expires_at)}
-            </p>
+            <CertState cert={cert} />
+            {check.cert_problem ? (
+              <p className="text-xs font-normal break-words text-destructive">
+                {check.cert_problem}
+              </p>
+            ) : check.cert_expires_at ? (
+              <p className="text-xs text-muted-foreground">
+                until {dateTime(check.cert_expires_at)}
+              </p>
+            ) : null}
           </>
         ) : (
           <span className="text-sm text-muted-foreground">
-            {check.url?.startsWith("https:") ? "Not seen yet" : "None"}
+            {/^https:/i.test(check.url ?? "") ? "Not seen yet" : "None"}
           </span>
         )}
       </Fact>
@@ -271,13 +318,14 @@ function Facts({ check }: { check: UptimeCheck }) {
       <Fact label="Expects">
         <span className="text-sm break-words">{expectsText(check)}</span>
         <p className="text-xs text-muted-foreground">
-          within {check.timeout_seconds} seconds
+          within {check.timeout_seconds}{" "}
+          {check.timeout_seconds === 1 ? "second" : "seconds"}
         </p>
       </Fact>
-      {check.state === "down" && check.last_error ? (
+      {failingWith ? (
         <Fact label="Failing with" wide>
           <span className="text-sm break-words text-destructive">
-            {check.last_error}
+            {failingWith}
           </span>
         </Fact>
       ) : null}
@@ -324,8 +372,7 @@ function History({ check }: { check: UptimeCheck }) {
           params: { path: { checkId: check.id }, query: { period } },
         })
       ),
-    refetchInterval: REFRESH_MS,
-    placeholderData: keepPreviousData,
+    refetchInterval: HISTORY_REFRESH_MS[period],
   })
 
   return (
@@ -340,8 +387,8 @@ function History({ check }: { check: UptimeCheck }) {
           </h2>
           <p className="text-sm text-muted-foreground">
             {period === "day"
-              ? "Every call of the last day. A gap is a call nothing answered."
-              : "The average and slowest answer of each hour of the last 30 days."}
+              ? "Every call of the last day. A red dot is an answer that failed the check; a break is a call nothing answered, or a time the check did not run."
+              : "The average and slowest answer of each hour of the last 30 days. A red dot is an hour with a failed call; a break is a time without answers."}
           </p>
         </div>
         <Tabs
@@ -357,13 +404,14 @@ function History({ check }: { check: UptimeCheck }) {
         </Tabs>
       </div>
 
-      {history.isError ? (
+      {history.isRefetchError ? <RefreshFailed error={history.error} /> : null}
+      {history.isError && !history.data ? (
         <LoadError
           title="The history could not be loaded"
           error={history.error}
           onRetry={() => void history.refetch()}
         />
-      ) : history.isPending ? (
+      ) : !history.data ? (
         <Skeleton className="h-48 w-full" />
       ) : history.data.length === 0 ? (
         <Empty className="border">
@@ -381,30 +429,50 @@ function History({ check }: { check: UptimeCheck }) {
           points={history.data}
           period={period}
           to={history.dataUpdatedAt}
+          gapMs={
+            period === "day"
+              ? 2 * check.interval_seconds * 1000 + check.timeout_seconds * 1000
+              : 2 * HOUR_MS
+          }
         />
       )}
     </section>
   )
 }
 
-type ChartPoint = { t: number; ms: number | null; max: number | null }
+/** A red dot on an answer that failed the check, such as a 500. */
+function failedDot({ key, cx, cy, payload }: DotItemDotProps) {
+  const point = payload as ChartPoint | undefined
+
+  if (
+    cx === undefined ||
+    cy === undefined ||
+    !point ||
+    point.ms === null ||
+    point.pct === null ||
+    point.pct >= 100
+  ) {
+    return <g key={key} />
+  }
+
+  return <circle key={key} cx={cx} cy={cy} r={3} fill="var(--destructive)" />
+}
 
 function ResponseChart({
   points,
   period,
   to,
+  gapMs,
 }: {
   points: UptimePoint[]
   period: Period
   /** The end of the period: when the history was read. */
   to: number
+  /** How far apart two points are before the line breaks. */
+  gapMs: number
 }) {
   const from = to - (period === "day" ? DAY_MS : 30 * DAY_MS)
-  const data: ChartPoint[] = points.map((point) => ({
-    t: Date.parse(point.at),
-    ms: point.response_ms ?? null,
-    max: point.response_ms_max ?? null,
-  }))
+  const data = chartPoints(points, gapMs)
   const config: ChartConfig = {
     ms: {
       label: period === "day" ? "Response" : "Average",
@@ -458,7 +526,7 @@ function ResponseChart({
             type="linear"
             stroke="var(--color-ms)"
             strokeWidth={2}
-            dot={false}
+            dot={failedDot}
             activeDot={{ r: 4 }}
             connectNulls={false}
             isAnimationActive={false}
@@ -518,6 +586,16 @@ function PointTooltip({
           {point.ms === null ? "no answer" : responseText(point.ms)}
         </span>
       </div>
+      {point.pct !== null && point.pct < 100 ? (
+        <div className="flex justify-between gap-4">
+          <span className="text-muted-foreground">
+            {hasMax ? "Succeeded" : "Result"}
+          </span>
+          <span className="font-mono text-destructive tabular-nums">
+            {hasMax ? `${Math.floor(point.pct)}% of calls` : "failed"}
+          </span>
+        </div>
+      ) : null}
       {hasMax && point.max !== null ? (
         <div className="flex justify-between gap-4">
           <span className="text-muted-foreground">Slowest</span>
@@ -539,6 +617,9 @@ function Outages({ detail }: { detail: UptimeCheckDetail }) {
         </h2>
         <p className="text-sm text-muted-foreground">
           The times the check was down, newest first.
+          {detail.outages.length >= MAX_OUTAGES
+            ? ` Showing the latest ${MAX_OUTAGES}.`
+            : null}
         </p>
       </div>
       {detail.outages.length === 0 ? (

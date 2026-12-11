@@ -260,15 +260,26 @@ func (q *Queries) ListEnabledUptimeChecks(ctx context.Context) ([]UptimeCheck, e
 	return items, nil
 }
 
-const listLastUptimeResults = `-- name: ListLastUptimeResults :many
-SELECT DISTINCT ON (check_id) check_id, at, is_up, response_ms, status_code, error
-FROM uptime_results
-WHERE at >= $1
-ORDER BY check_id, at DESC
+const listLatestUptimeResults = `-- name: ListLatestUptimeResults :many
+SELECT latest.check_id, latest.at, latest.is_up, latest.response_ms, latest.status_code, latest.error
+FROM uptime_checks c
+CROSS JOIN LATERAL (
+    SELECT r.check_id, r.at, r.is_up, r.response_ms, r.status_code, r.error
+    FROM uptime_results r
+    WHERE r.check_id = c.id AND (c.state IS NOT NULL OR r.at >= c.updated_at)
+    ORDER BY r.at DESC
+    LIMIT 10
+) latest
+WHERE $1::uuid IS NULL OR c.id = $1::uuid
+ORDER BY latest.check_id, latest.at DESC
 `
 
-func (q *Queries) ListLastUptimeResults(ctx context.Context, since time.Time) ([]UptimeResult, error) {
-	rows, err := q.db.Query(ctx, listLastUptimeResults, since)
+// The newest calls of each check, at most ten each, newest first, read by
+// the primary key. Of a check without a state, only the calls since it
+// was last changed: the older ones were about other settings. With
+// check_id, of that check only.
+func (q *Queries) ListLatestUptimeResults(ctx context.Context, checkID *uuid.UUID) ([]UptimeResult, error) {
+	rows, err := q.db.Query(ctx, listLatestUptimeResults, checkID)
 	if err != nil {
 		return nil, err
 	}
@@ -388,52 +399,6 @@ func (q *Queries) ListUptimeChecksForAlerts(ctx context.Context) ([]ListUptimeCh
 	return items, nil
 }
 
-const listUptimeDayStats = `-- name: ListUptimeDayStats :many
-SELECT check_id,
-       count(*)::integer                         AS calls,
-       count(*) FILTER (WHERE is_up)::integer    AS ups,
-       count(response_ms)::integer               AS answered,
-       coalesce(sum(response_ms), 0)::bigint     AS response_ms_sum
-FROM uptime_results
-WHERE at >= $1
-GROUP BY check_id
-`
-
-type ListUptimeDayStatsRow struct {
-	CheckID       uuid.UUID
-	Calls         int32
-	Ups           int32
-	Answered      int32
-	ResponseMsSum int64
-}
-
-// The calls of the last day, per check.
-func (q *Queries) ListUptimeDayStats(ctx context.Context, since time.Time) ([]ListUptimeDayStatsRow, error) {
-	rows, err := q.db.Query(ctx, listUptimeDayStats, since)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ListUptimeDayStatsRow{}
-	for rows.Next() {
-		var i ListUptimeDayStatsRow
-		if err := rows.Scan(
-			&i.CheckID,
-			&i.Calls,
-			&i.Ups,
-			&i.Answered,
-			&i.ResponseMsSum,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listUptimeFailures = `-- name: ListUptimeFailures :many
 SELECT check_id, at, is_up, response_ms, status_code, error FROM uptime_results
 WHERE check_id = $1 AND NOT is_up
@@ -462,6 +427,61 @@ func (q *Queries) ListUptimeFailures(ctx context.Context, arg ListUptimeFailures
 			&i.ResponseMs,
 			&i.StatusCode,
 			&i.Error,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listUptimeHourStats = `-- name: ListUptimeHourStats :many
+SELECT check_id,
+       sum(calls)::integer                                                    AS calls,
+       sum(ups)::integer                                                      AS ups,
+       coalesce(sum(calls) FILTER (WHERE response_ms_avg IS NOT NULL), 0)::integer AS answered,
+       coalesce(sum(response_ms_avg::bigint * calls), 0)::bigint              AS response_ms_sum
+FROM uptime_results_1h
+WHERE at >= $1 AND at < $2
+  AND ($3::uuid IS NULL OR check_id = $3::uuid)
+GROUP BY check_id
+`
+
+type ListUptimeHourStatsParams struct {
+	Since   time.Time
+	Before  time.Time
+	CheckID *uuid.UUID
+}
+
+type ListUptimeHourStatsRow struct {
+	CheckID       uuid.UUID
+	Calls         int32
+	Ups           int32
+	Answered      int32
+	ResponseMsSum int64
+}
+
+// The hourly sums from since until before, per check. The response time is
+// each hour's average weighed by its calls. With check_id, of that check
+// only.
+func (q *Queries) ListUptimeHourStats(ctx context.Context, arg ListUptimeHourStatsParams) ([]ListUptimeHourStatsRow, error) {
+	rows, err := q.db.Query(ctx, listUptimeHourStats, arg.Since, arg.Before, arg.CheckID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListUptimeHourStatsRow{}
+	for rows.Next() {
+		var i ListUptimeHourStatsRow
+		if err := rows.Scan(
+			&i.CheckID,
+			&i.Calls,
+			&i.Ups,
+			&i.Answered,
+			&i.ResponseMsSum,
 		); err != nil {
 			return nil, err
 		}
@@ -511,42 +531,6 @@ func (q *Queries) ListUptimeHours(ctx context.Context, arg ListUptimeHoursParams
 	return items, nil
 }
 
-const listUptimeMonthStats = `-- name: ListUptimeMonthStats :many
-SELECT check_id,
-       sum(calls)::integer AS calls,
-       sum(ups)::integer   AS ups
-FROM uptime_results_1h
-WHERE at >= $1
-GROUP BY check_id
-`
-
-type ListUptimeMonthStatsRow struct {
-	CheckID uuid.UUID
-	Calls   int32
-	Ups     int32
-}
-
-// The calls of the last 30 days, per check, from the hourly sums.
-func (q *Queries) ListUptimeMonthStats(ctx context.Context, since time.Time) ([]ListUptimeMonthStatsRow, error) {
-	rows, err := q.db.Query(ctx, listUptimeMonthStats, since)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ListUptimeMonthStatsRow{}
-	for rows.Next() {
-		var i ListUptimeMonthStatsRow
-		if err := rows.Scan(&i.CheckID, &i.Calls, &i.Ups); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listUptimeOutages = `-- name: ListUptimeOutages :many
 SELECT id, check_id, started_at, ended_at, error FROM uptime_outages
 WHERE check_id = $1
@@ -574,6 +558,59 @@ func (q *Queries) ListUptimeOutages(ctx context.Context, arg ListUptimeOutagesPa
 			&i.StartedAt,
 			&i.EndedAt,
 			&i.Error,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listUptimeRecentStats = `-- name: ListUptimeRecentStats :many
+SELECT check_id,
+       count(*)::integer                         AS calls,
+       count(*) FILTER (WHERE is_up)::integer    AS ups,
+       count(response_ms)::integer               AS answered,
+       coalesce(sum(response_ms), 0)::bigint     AS response_ms_sum
+FROM uptime_results
+WHERE at >= $1
+  AND ($2::uuid IS NULL OR check_id = $2::uuid)
+GROUP BY check_id
+`
+
+type ListUptimeRecentStatsParams struct {
+	Since   time.Time
+	CheckID *uuid.UUID
+}
+
+type ListUptimeRecentStatsRow struct {
+	CheckID       uuid.UUID
+	Calls         int32
+	Ups           int32
+	Answered      int32
+	ResponseMsSum int64
+}
+
+// The calls since a time, per check: the hours that are not summed whole
+// yet. With check_id, of that check only.
+func (q *Queries) ListUptimeRecentStats(ctx context.Context, arg ListUptimeRecentStatsParams) ([]ListUptimeRecentStatsRow, error) {
+	rows, err := q.db.Query(ctx, listUptimeRecentStats, arg.Since, arg.CheckID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListUptimeRecentStatsRow{}
+	for rows.Next() {
+		var i ListUptimeRecentStatsRow
+		if err := rows.Scan(
+			&i.CheckID,
+			&i.Calls,
+			&i.Ups,
+			&i.Answered,
+			&i.ResponseMsSum,
 		); err != nil {
 			return nil, err
 		}
@@ -644,6 +681,59 @@ func (q *Queries) OpenUptimeOutage(ctx context.Context, arg OpenUptimeOutagePara
 		arg.Error,
 	)
 	return err
+}
+
+const renameUptimeCheck = `-- name: RenameUptimeCheck :one
+UPDATE uptime_checks
+SET group_id   = $1,
+    name       = $2,
+    updated_at = now()
+WHERE id = $3 AND updated_at = $4
+RETURNING id, group_id, name, kind, url, method, status_min, status_max, must_contain, host, port, timeout_seconds, interval_seconds, failures_to_down, is_enabled, state, state_since, last_error, cert_expires_at, created_by, created_at, updated_at
+`
+
+type RenameUptimeCheckParams struct {
+	GroupID       uuid.UUID
+	Name          string
+	ID            uuid.UUID
+	ReadUpdatedAt time.Time
+}
+
+// Changes only the name and group: what the checks found still holds.
+// Nothing comes back when the check changed since it was read.
+func (q *Queries) RenameUptimeCheck(ctx context.Context, arg RenameUptimeCheckParams) (UptimeCheck, error) {
+	row := q.db.QueryRow(ctx, renameUptimeCheck,
+		arg.GroupID,
+		arg.Name,
+		arg.ID,
+		arg.ReadUpdatedAt,
+	)
+	var i UptimeCheck
+	err := row.Scan(
+		&i.ID,
+		&i.GroupID,
+		&i.Name,
+		&i.Kind,
+		&i.Url,
+		&i.Method,
+		&i.StatusMin,
+		&i.StatusMax,
+		&i.MustContain,
+		&i.Host,
+		&i.Port,
+		&i.TimeoutSeconds,
+		&i.IntervalSeconds,
+		&i.FailuresToDown,
+		&i.IsEnabled,
+		&i.State,
+		&i.StateSince,
+		&i.LastError,
+		&i.CertExpiresAt,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
 }
 
 const rollUpUptimeResults = `-- name: RollUpUptimeResults :exec
@@ -724,7 +814,7 @@ SET group_id         = $1,
     last_error       = NULL,
     cert_expires_at  = NULL,
     updated_at       = now()
-WHERE id = $14
+WHERE id = $14 AND updated_at = $15
 RETURNING id, group_id, name, kind, url, method, status_min, status_max, must_contain, host, port, timeout_seconds, interval_seconds, failures_to_down, is_enabled, state, state_since, last_error, cert_expires_at, created_by, created_at, updated_at
 `
 
@@ -743,9 +833,11 @@ type UpdateUptimeCheckParams struct {
 	FailuresToDown  int32
 	IsEnabled       bool
 	ID              uuid.UUID
+	ReadUpdatedAt   time.Time
 }
 
 // What the checks found is forgotten: it was about the old settings.
+// Nothing comes back when the check changed since it was read.
 func (q *Queries) UpdateUptimeCheck(ctx context.Context, arg UpdateUptimeCheckParams) (UptimeCheck, error) {
 	row := q.db.QueryRow(ctx, updateUptimeCheck,
 		arg.GroupID,
@@ -762,6 +854,7 @@ func (q *Queries) UpdateUptimeCheck(ctx context.Context, arg UpdateUptimeCheckPa
 		arg.FailuresToDown,
 		arg.IsEnabled,
 		arg.ID,
+		arg.ReadUpdatedAt,
 	)
 	var i UptimeCheck
 	err := row.Scan(

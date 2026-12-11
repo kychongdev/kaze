@@ -18,11 +18,12 @@ import {
   type Me,
   type UptimeCheck,
   type UptimeCheckRequest,
+  type UptimeCheckUpdate,
 } from "@/api/client"
 import { groupsQuery, meQuery, uptimeChecksQuery } from "@/api/queries"
 import { NotAllowed } from "@/components/not-allowed"
 import { PageHeader } from "@/components/page-header"
-import { LoadError, LoadingRows } from "@/components/states"
+import { LoadError, LoadingRows, RefreshFailed } from "@/components/states"
 import { CertState, UptimeState } from "@/components/status"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import {
@@ -56,6 +57,7 @@ import {
   Field,
   FieldContent,
   FieldDescription,
+  FieldError,
   FieldGroup,
   FieldLabel,
 } from "@/components/ui/field"
@@ -77,7 +79,14 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
-import { certView, responseText, stateOf, uptimeText } from "@/lib/uptime"
+import { timeAgo } from "@/lib/format"
+import {
+  callsText,
+  certOf,
+  responseText,
+  stateView,
+  uptimeText,
+} from "@/lib/uptime"
 import { usePageTitle } from "@/lib/use-page-title"
 
 type CheckTask =
@@ -115,7 +124,8 @@ export function UptimePage() {
 
   const { data: me } = useSuspenseQuery(meQuery)
 
-  if (!can(me, "check.view")) {
+  // The API lets a user who may manage checks see them too.
+  if (!can(me, "check.view") && !can(me, "check.manage")) {
     return (
       <>
         <PageHeader title="Uptime" />
@@ -137,7 +147,7 @@ function Checks({ me }: { me: Me }) {
 
   const list = checks.data ?? []
   const canCreate = can(me, "check.manage")
-  const isFormReady = !groups.isPending
+  const isFormReady = groups.isSuccess
 
   const addButton = canCreate ? (
     <Button disabled={!isFormReady} onClick={() => setTask({ kind: "create" })}>
@@ -158,7 +168,16 @@ function Checks({ me }: { me: Me }) {
         actions={list.length > 0 ? addButton : null}
       />
 
-      {checks.isError ? (
+      {groups.isError ? (
+        <LoadError
+          title="The groups could not be loaded, so checks cannot be added or edited"
+          error={groups.error}
+          onRetry={() => void groups.refetch()}
+        />
+      ) : null}
+      {checks.isRefetchError ? <RefreshFailed error={checks.error} /> : null}
+
+      {checks.isError && !checks.data ? (
         <LoadError
           title="The checks could not be loaded"
           error={checks.error}
@@ -225,7 +244,11 @@ function Checks({ me }: { me: Me }) {
           <CheckForm
             key={task.kind === "edit" ? task.check.id : "new"}
             me={me}
-            check={task.kind === "edit" ? task.check : undefined}
+            check={
+              task.kind === "edit"
+                ? (list.find((item) => item.id === task.check.id) ?? task.check)
+                : undefined
+            }
             groups={groups.data ?? []}
             onDone={() => setTask(null)}
           />
@@ -255,6 +278,9 @@ function CheckRow({
   onEdit: () => void
   onDelete: () => void
 }) {
+  const view = stateView(check)
+  const cert = certOf(check)
+
   return (
     <TableRow>
       <TableCell className="w-full min-w-32 align-top whitespace-normal">
@@ -268,23 +294,47 @@ function CheckRow({
         <p className="break-all text-muted-foreground">{check.target}</p>
       </TableCell>
       <TableCell className="align-top">
-        <UptimeState state={stateOf(check)} />
+        <UptimeState view={view} />
+        {view.state === "failing" && check.last_result?.error ? (
+          <p className="mt-1 line-clamp-2 max-w-56 text-sm whitespace-normal text-muted-foreground">
+            {check.last_result.error}
+          </p>
+        ) : null}
+        {check.last_result && view.state !== "stale" ? (
+          <p className="mt-1 text-sm text-muted-foreground">
+            Checked {timeAgo(check.last_result.at)}
+          </p>
+        ) : null}
       </TableCell>
       <TableCell className="hidden align-top tabular-nums @xl/page:table-cell">
         <Figure value={uptimeText(check.uptime_24h)} />
+        {check.uptime_24h !== undefined ? (
+          <CallsNote
+            calls={check.calls_24h}
+            periodSeconds={86_400}
+            intervalSeconds={check.interval_seconds}
+          />
+        ) : null}
       </TableCell>
       <TableCell className="hidden align-top tabular-nums @3xl/page:table-cell">
         <Figure value={uptimeText(check.uptime_30d)} />
+        {check.uptime_30d !== undefined ? (
+          <CallsNote
+            calls={check.calls_30d}
+            periodSeconds={30 * 86_400}
+            intervalSeconds={check.interval_seconds}
+          />
+        ) : null}
       </TableCell>
       <TableCell className="hidden align-top tabular-nums @3xl/page:table-cell">
         <Figure value={responseText(check.response_ms_24h)} />
       </TableCell>
       <TableCell className="hidden align-top @4xl/page:table-cell">
-        {check.cert_expires_at ? (
-          <CertState cert={certView(check.cert_expires_at)} />
+        {cert ? (
+          <CertState cert={cert} />
         ) : (
           <span className="text-muted-foreground">
-            {check.kind === "http" && check.url?.startsWith("https:")
+            {check.kind === "http" && /^https:/i.test(check.url ?? "")
               ? "Not seen yet"
               : "None"}
           </span>
@@ -311,6 +361,32 @@ function CheckRow({
   )
 }
 
+/**
+ * What a figure in the table is of, "of 1,412 calls", kept to one line; that
+ * the check ran for part of the time only is in its title and on its page.
+ */
+function CallsNote({
+  calls,
+  periodSeconds,
+  intervalSeconds,
+}: {
+  calls: number
+  periodSeconds: number
+  intervalSeconds: number
+}) {
+  const text = callsText(calls, periodSeconds, intervalSeconds)
+  const short = text.replace(/, checked for part of the time$/, "")
+
+  return (
+    <p className="text-sm text-muted-foreground" title={text}>
+      {short}
+      {short !== text ? (
+        <span className="sr-only">{text.slice(short.length)}</span>
+      ) : null}
+    </p>
+  )
+}
+
 /** A figure in a table, or a dash said in words for screen readers. */
 function Figure({ value }: { value: string }) {
   if (value !== "") {
@@ -328,10 +404,48 @@ function Figure({ value }: { value: string }) {
 const isWhole = (text: string, low: number, high: number) =>
   /^\d+$/.test(text) && Number(text) >= low && Number(text) <= high
 
-/** The form to add or change a check. */
+/** Whether a host has a port on it, "db:5432", as the server refuses. */
+function hasPort(host: string): boolean {
+  const [before, ...after] = host.split(":")
+
+  return before !== "" && after.length === 1 && /^\d+$/.test(after[0])
+}
+
+/**
+ * Why an address cannot be used, in the server's words, or "". Like the
+ * server it takes the scheme in any case: "HTTPS://shop.example".
+ */
+function addressProblem(address: string): string {
+  let parsed: URL
+
+  try {
+    parsed = new URL(address)
+  } catch {
+    return "The address must start with https:// or http://."
+  }
+
+  if (
+    (parsed.protocol !== "https:" && parsed.protocol !== "http:") ||
+    parsed.host === ""
+  ) {
+    return "The address must start with https:// or http://."
+  }
+
+  if (parsed.username !== "" || parsed.password !== "") {
+    return "Put no user name or password in the address: it is shown to everyone who may see the check."
+  }
+
+  return ""
+}
+
+/**
+ * The form to add or change a check. It keeps the check as it was when the
+ * form opened, and sends when that was, so a change by someone else since is
+ * refused rather than undone; `check` may be the live one, to warn early.
+ */
 export function CheckForm({
   me,
-  check,
+  check: live,
   groups,
   onDone,
 }: {
@@ -342,6 +456,11 @@ export function CheckForm({
 }) {
   const queryClient = useQueryClient()
   const allowed = groups.filter((group) => can(me, "check.manage", group.id))
+  const [check] = useState(live)
+  const isChangedElsewhere =
+    check !== undefined &&
+    live !== undefined &&
+    live.updated_at !== check.updated_at
 
   const [name, setName] = useState(check?.name ?? "")
   const [groupId, setGroupId] = useState(
@@ -378,21 +497,66 @@ export function CheckForm({
         { value: intervalSeconds, label: `Every ${intervalSeconds} seconds` },
       ]
 
-  const isTimeoutValid =
-    isWhole(timeoutSeconds, 1, 60) &&
-    Number(timeoutSeconds) < Number(intervalSeconds)
-  const isStatusValid =
-    isWhole(statusMin, 100, 599) &&
-    isWhole(statusMax, 100, 599) &&
-    Number(statusMin) <= Number(statusMax)
-  const isComplete =
-    name.trim() !== "" &&
-    groupId !== "" &&
-    isTimeoutValid &&
-    isWhole(failures, 1, 10) &&
-    (kind === "http"
-      ? /^https?:\/\/[^/\s]+/.test(address.trim()) && isStatusValid
-      : host.trim() !== "" && isWhole(port, 1, 65535))
+  // Why each field cannot be saved, in the server's words; "" when it can.
+  const problems = {
+    "check-name":
+      name.trim() === "" ? "Enter a name of at most 64 characters." : "",
+    "check-group":
+      groupId === "" ? "Choose the group the check belongs to." : "",
+    "check-url": kind === "http" ? addressProblem(address.trim()) : "",
+    "check-status-min":
+      kind === "http" &&
+      !(
+        isWhole(statusMin, 100, 599) &&
+        isWhole(statusMax, 100, 599) &&
+        Number(statusMin) <= Number(statusMax)
+      )
+        ? "The expected status codes are a range between 100 and 599, such as 200 to 399."
+        : "",
+    "check-host":
+      kind === "tcp" && (host.trim() === "" || hasPort(host.trim()))
+        ? "Enter the host name or IP address to connect to, without a port."
+        : "",
+    "check-port":
+      kind === "tcp" && !isWhole(port, 1, 65535)
+        ? "The port is a number from 1 to 65535."
+        : "",
+    "check-timeout":
+      !isWhole(timeoutSeconds, 1, 60) ||
+      Number(timeoutSeconds) >= Number(intervalSeconds)
+        ? "The timeout is 1 to 60 seconds, and shorter than the interval."
+        : "",
+    "check-failures": !isWhole(failures, 1, 10)
+      ? "A check is down after 1 to 10 failures in a row."
+      : "",
+  }
+  type FieldId = keyof typeof problems
+
+  // A reason shows once its field was left, or after a try to save.
+  const [touched, setTouched] = useState<ReadonlySet<string>>(new Set())
+  const [hasTried, setHasTried] = useState(false)
+  const problemOf = (id: FieldId) =>
+    hasTried || touched.has(id) ? problems[id] : ""
+  const firstProblem = (Object.keys(problems) as FieldId[]).find(
+    (id) => problems[id] !== ""
+  )
+
+  // Saving with other calling settings starts the check from nothing; a new
+  // name or group keeps its state, as the server does.
+  const restartsCheck =
+    (check !== undefined &&
+      (check.kind === "http"
+        ? address.trim() !== check.url ||
+          method !== check.method ||
+          Number(statusMin) !== check.status_min ||
+          Number(statusMax) !== check.status_max ||
+          (method === "GET" ? mustContain : "") !== (check.must_contain ?? "")
+        : host.trim() !== check.host || Number(port) !== check.port)) ||
+    (check !== undefined &&
+      (Number(timeoutSeconds) !== check.timeout_seconds ||
+        Number(intervalSeconds) !== check.interval_seconds ||
+        Number(failures) !== check.failures_to_down ||
+        isEnabled !== check.is_enabled))
 
   const save = useMutation({
     mutationFn: () => {
@@ -418,14 +582,23 @@ export function CheckForm({
           : { host: host.trim(), port: Number(port) }),
       }
 
-      return check
-        ? unwrap(
-            api.PUT("/uptime-checks/{checkId}", {
-              params: { path: { checkId: check.id } },
-              body,
-            })
-          )
-        : unwrap(api.POST("/uptime-checks", { body }))
+      if (!check) {
+        return unwrap(api.POST("/uptime-checks", { body }))
+      }
+
+      // The time the check was read, so Kaze refuses the save when someone
+      // changed it since.
+      const update: UptimeCheckUpdate = {
+        ...body,
+        updated_at: check.updated_at,
+      }
+
+      return unwrap(
+        api.PUT("/uptime-checks/{checkId}", {
+          params: { path: { checkId: check.id } },
+          body: update,
+        })
+      )
     },
     onSuccess: async (saved) => {
       toast.success(check ? `${saved.name} saved` : `${saved.name} added`)
@@ -437,8 +610,19 @@ export function CheckForm({
   function submit(event: FormEvent) {
     event.preventDefault()
 
-    if (isComplete) {
+    if (firstProblem === undefined) {
       save.mutate()
+
+      return
+    }
+
+    setHasTried(true)
+    document.getElementById(firstProblem)?.focus()
+  }
+
+  function markTouched(id: string) {
+    if (id in problems && !touched.has(id)) {
+      setTouched(new Set(touched).add(id))
     }
   }
 
@@ -449,16 +633,22 @@ export function CheckForm({
         <DialogDescription>
           Kaze makes the call itself, from where it runs, so it can also reach
           addresses in its own network.
-          {check
-            ? " Saving starts the check again from nothing: its state and an open outage end."
-            : null}
         </DialogDescription>
       </DialogHeader>
 
-      <form id="check-form" onSubmit={submit} noValidate>
+      <form
+        id="check-form"
+        onSubmit={submit}
+        onBlur={(event) => markTouched(event.target.id)}
+        noValidate
+      >
         <FieldGroup className="gap-6">
           {save.isError ? (
-            <Alert variant="destructive">
+            <Alert
+              key={save.submittedAt}
+              ref={(node) => node?.scrollIntoView({ block: "nearest" })}
+              variant="destructive"
+            >
               <AlertTitle>The check was not saved</AlertTitle>
               <AlertDescription>{messageOf(save.error)}</AlertDescription>
             </Alert>
@@ -474,8 +664,10 @@ export function CheckForm({
                 maxLength={64}
                 placeholder="Shop"
                 value={name}
+                aria-invalid={problemOf("check-name") !== "" || undefined}
                 onChange={(event) => setName(event.target.value)}
               />
+              <FieldError>{problemOf("check-name")}</FieldError>
             </Field>
             <Field>
               <FieldLabel htmlFor="check-group">Group</FieldLabel>
@@ -484,7 +676,11 @@ export function CheckForm({
                 value={groupId}
                 onValueChange={(value) => setGroupId(value as string)}
               >
-                <SelectTrigger id="check-group" className="w-full">
+                <SelectTrigger
+                  id="check-group"
+                  className="w-full"
+                  aria-invalid={problemOf("check-group") !== "" || undefined}
+                >
                   <SelectValue placeholder="Choose a group" />
                 </SelectTrigger>
                 <SelectContent>
@@ -498,6 +694,7 @@ export function CheckForm({
                 </SelectContent>
               </Select>
               <FieldDescription>Who may see the check.</FieldDescription>
+              <FieldError>{problemOf("check-group")}</FieldError>
             </Field>
           </div>
 
@@ -542,12 +739,14 @@ export function CheckForm({
                   autoComplete="off"
                   maxLength={2048}
                   value={address}
+                  aria-invalid={problemOf("check-url") !== "" || undefined}
                   onChange={(event) => setAddress(event.target.value)}
                 />
                 <FieldDescription>
                   Up to 5 redirects are followed. For an https address the
                   certificate is read too.
                 </FieldDescription>
+                <FieldError>{problemOf("check-url")}</FieldError>
               </Field>
 
               <div className="grid gap-6 sm:grid-cols-3">
@@ -582,7 +781,9 @@ export function CheckForm({
                     id="check-status-min"
                     inputMode="numeric"
                     value={statusMin}
-                    aria-invalid={!isStatusValid || undefined}
+                    aria-invalid={
+                      problemOf("check-status-min") !== "" || undefined
+                    }
                     onChange={(event) => setStatusMin(event.target.value)}
                   />
                 </Field>
@@ -592,11 +793,18 @@ export function CheckForm({
                     id="check-status-max"
                     inputMode="numeric"
                     value={statusMax}
-                    aria-invalid={!isStatusValid || undefined}
+                    aria-invalid={
+                      problemOf("check-status-min") !== "" || undefined
+                    }
                     onChange={(event) => setStatusMax(event.target.value)}
                   />
                 </Field>
               </div>
+              {problemOf("check-status-min") ? (
+                <FieldError className="-mt-3">
+                  {problemOf("check-status-min")}
+                </FieldError>
+              ) : null}
 
               {method === "GET" ? (
                 <Field>
@@ -628,8 +836,10 @@ export function CheckForm({
                   maxLength={253}
                   placeholder="db.internal"
                   value={host}
+                  aria-invalid={problemOf("check-host") !== "" || undefined}
                   onChange={(event) => setHost(event.target.value)}
                 />
+                <FieldError>{problemOf("check-host")}</FieldError>
               </Field>
               <Field>
                 <FieldLabel htmlFor="check-port">Port</FieldLabel>
@@ -638,8 +848,10 @@ export function CheckForm({
                   inputMode="numeric"
                   placeholder="5432"
                   value={port}
+                  aria-invalid={problemOf("check-port") !== "" || undefined}
                   onChange={(event) => setPort(event.target.value)}
                 />
+                <FieldError>{problemOf("check-port")}</FieldError>
               </Field>
             </div>
           )}
@@ -672,9 +884,10 @@ export function CheckForm({
                 id="check-timeout"
                 inputMode="numeric"
                 value={timeoutSeconds}
-                aria-invalid={!isTimeoutValid || undefined}
+                aria-invalid={problemOf("check-timeout") !== "" || undefined}
                 onChange={(event) => setTimeoutSeconds(event.target.value)}
               />
+              <FieldError>{problemOf("check-timeout")}</FieldError>
             </Field>
             <Field>
               <FieldLabel htmlFor="check-failures">Down after</FieldLabel>
@@ -682,10 +895,11 @@ export function CheckForm({
                 id="check-failures"
                 inputMode="numeric"
                 value={failures}
-                aria-invalid={!isWhole(failures, 1, 10) || undefined}
+                aria-invalid={problemOf("check-failures") !== "" || undefined}
                 onChange={(event) => setFailures(event.target.value)}
               />
               <FieldDescription>failures in a row</FieldDescription>
+              <FieldError>{problemOf("check-failures")}</FieldError>
             </Field>
           </div>
           <p className="-mt-3 text-sm text-muted-foreground">
@@ -711,6 +925,24 @@ export function CheckForm({
               </FieldDescription>
             </FieldContent>
           </Field>
+          {isChangedElsewhere ? (
+            <Alert>
+              <AlertTitle>Someone changed this check</AlertTitle>
+              <AlertDescription>
+                It changed since you opened the form, so saving is refused.
+                Close the form and open it again to see their change.
+              </AlertDescription>
+            </Alert>
+          ) : null}
+          {restartsCheck ? (
+            <Alert>
+              <AlertTitle>Saving starts the check again</AlertTitle>
+              <AlertDescription>
+                With these changes its state starts from nothing, and an open
+                outage ends. A new name or group alone keeps them.
+              </AlertDescription>
+            </Alert>
+          ) : null}
         </FieldGroup>
       </form>
 
@@ -718,11 +950,7 @@ export function CheckForm({
         <Button type="button" variant="outline" onClick={onDone}>
           Cancel
         </Button>
-        <Button
-          type="submit"
-          form="check-form"
-          disabled={save.isPending || !isComplete}
-        >
+        <Button type="submit" form="check-form" disabled={save.isPending}>
           {save.isPending ? <Spinner data-icon="inline-start" /> : null}
           {check ? "Save check" : "Add check"}
         </Button>

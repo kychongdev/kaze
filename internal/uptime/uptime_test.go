@@ -66,6 +66,7 @@ func TestCheckParams(t *testing.T) {
 		{name: "text with HEAD", params: Params{GroupID: group, Name: "a", Kind: KindHTTP, URL: "https://x", Method: "HEAD", MustContain: "ok"}, reason: "HEAD"},
 		{name: "no host", params: Params{GroupID: group, Name: "a", Kind: KindTCP, Port: 22}, reason: "host"},
 		{name: "host with a port", params: Params{GroupID: group, Name: "a", Kind: KindTCP, Host: "db/5432", Port: 22}, reason: "host"},
+		{name: "host with a colon and port", params: Params{GroupID: group, Name: "a", Kind: KindTCP, Host: "db:5432", Port: 5432}, reason: "without a port"},
 		{name: "no port", params: Params{GroupID: group, Name: "a", Kind: KindTCP, Host: "db"}, reason: "port"},
 		{name: "too often", params: Params{GroupID: group, Name: "a", Kind: KindTCP, Host: "db", Port: 1, Interval: 10 * time.Second}, reason: "30 seconds"},
 		{name: "timeout as long as the interval", params: Params{GroupID: group, Name: "a", Kind: KindTCP, Host: "db", Port: 1, Interval: 30 * time.Second, Timeout: 30 * time.Second}, reason: "timeout"},
@@ -243,4 +244,61 @@ func TestProbe_TCP(t *testing.T) {
 	found = service.probe(t.Context(), check)
 	assert.False(t, found.isUp)
 	assert.Equal(t, "connection refused", found.problem, "port "+strconv.Itoa(address.Port))
+}
+
+func TestStartDue_LongestWaitingFirst(t *testing.T) {
+	t.Parallel()
+
+	service := newProbeService()
+	now := time.Now()
+	r := &runner{slots: map[uuid.UUID]*slot{}, results: make(chan finished, parallel+2)}
+
+	// Nine checks are due, at addresses nobody answers on; the one waiting
+	// longest must be among the eight that start.
+	oldest := uuid.New()
+
+	for index := range parallel + 1 {
+		id := uuid.New()
+		if index == parallel {
+			id = oldest
+		}
+
+		r.slots[id] = &slot{
+			check: Check{ID: id, Kind: KindTCP, Host: "127.0.0.1", Port: 1, Timeout: time.Second, Interval: time.Minute},
+			next:  now.Add(-time.Duration(index) * time.Second),
+		}
+	}
+
+	service.startDue(t.Context(), r, now)
+	r.calls.Wait()
+
+	assert.Equal(t, parallel, r.running)
+	assert.True(t, r.slots[oldest].isRunning, "the longest waiting starts first")
+}
+
+func TestCheck_IsStale(t *testing.T) {
+	t.Parallel()
+
+	changed := time.Date(2026, 12, 11, 3, 0, 0, 0, time.UTC)
+	check := Check{IsEnabled: true, Interval: time.Minute, Timeout: 10 * time.Second, UpdatedAt: changed}
+	last := &Result{At: changed.Add(time.Hour)}
+
+	assert.False(t, check.IsStale(last, last.At.Add(3*time.Minute)))
+	assert.True(t, check.IsStale(last, last.At.Add(4*time.Minute)))
+	assert.True(t, check.IsStale(nil, changed.Add(4*time.Minute)), "never called since it was changed")
+
+	check.IsEnabled = false
+	assert.False(t, check.IsStale(last, last.At.Add(time.Hour)), "a check that is off is not stale")
+}
+
+func TestCertProblem(t *testing.T) {
+	t.Parallel()
+
+	failed := "the certificate is for another name"
+	other := "connection refused"
+
+	assert.Equal(t, failed, CertProblem(&Result{Error: &failed}))
+	assert.Empty(t, CertProblem(&Result{Error: &other}))
+	assert.Empty(t, CertProblem(&Result{IsUp: true}))
+	assert.Empty(t, CertProblem(nil))
 }

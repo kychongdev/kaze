@@ -66,3 +66,16 @@ export function LoadingRows({
     </>
   )
 }
+
+/**
+ * A quiet note for a refresh that failed while the page still has what it
+ * loaded before: the page stays as it is, with an open form, and the next
+ * refresh brings it up to date.
+ */
+export function RefreshFailed({ error }: { error: unknown }) {
+  return (
+    <p role="status" className="text-sm text-muted-foreground">
+      Could not refresh: {messageOf(error)} What is shown may be out of date.
+    </p>
+  )
+}

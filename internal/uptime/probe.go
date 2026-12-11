@@ -109,7 +109,8 @@ func (s *Service) probeHTTP(ctx context.Context, check Check) outcome {
 		firstTLS = response.TLS
 	}
 
-	if strings.HasPrefix(check.URL, "https:") && firstTLS != nil && len(firstTLS.PeerCertificates) > 0 {
+	// The scheme as parsed: an address typed as HTTPS://... is https too.
+	if request.URL.Scheme == "https" && firstTLS != nil && len(firstTLS.PeerCertificates) > 0 {
 		found.certExpiresAt = new(firstTLS.PeerCertificates[0].NotAfter)
 	}
 
@@ -222,10 +223,29 @@ func describe(err error, timeout time.Duration) string {
 	}
 }
 
+// certProblemPrefix starts every failure that is about the certificate.
+const certProblemPrefix = "the certificate "
+
+// CertProblem is why the certificate failed a call, or "" when the call
+// did not fail on it.
+func CertProblem(result *Result) string {
+	if result == nil || result.IsUp || result.Error == nil || !strings.HasPrefix(*result.Error, certProblemPrefix) {
+		return ""
+	}
+
+	return *result.Error
+}
+
 func describeCert(err *tls.CertificateVerificationError) string {
 	if invalidErr, isInvalid := errors.AsType[x509.CertificateInvalidError](err.Err); isInvalid && invalidErr.Reason == x509.Expired &&
-		len(err.UnverifiedCertificates) > 0 {
-		return "the certificate ran out on " + err.UnverifiedCertificates[0].NotAfter.UTC().Format("2 Jan 2006")
+		invalidErr.Cert != nil {
+		// Expired is Go's word for outside the dates, either side, of the
+		// certificate named: it may be one above the server's own.
+		if time.Now().Before(invalidErr.Cert.NotBefore) {
+			return "the certificate is not valid until " + invalidErr.Cert.NotBefore.UTC().Format("2 Jan 2006")
+		}
+
+		return "the certificate ran out on " + invalidErr.Cert.NotAfter.UTC().Format("2 Jan 2006")
 	}
 
 	if _, isHostname := errors.AsType[x509.HostnameError](err.Err); isHostname {
@@ -240,18 +260,19 @@ func describeCert(err *tls.CertificateVerificationError) string {
 }
 
 // expiredCertOf returns when the certificate ran out, for a call that
-// failed because it did.
+// failed because one of the chain did.
 func expiredCertOf(err error) *time.Time {
 	verifyErr, isVerifyErr := errors.AsType[*tls.CertificateVerificationError](err)
-	if !isVerifyErr || len(verifyErr.UnverifiedCertificates) == 0 {
+	if !isVerifyErr {
 		return nil
 	}
 
-	if invalidErr, isInvalid := errors.AsType[x509.CertificateInvalidError](verifyErr.Err); !isInvalid || invalidErr.Reason != x509.Expired {
+	invalidErr, isInvalid := errors.AsType[x509.CertificateInvalidError](verifyErr.Err)
+	if !isInvalid || invalidErr.Reason != x509.Expired || invalidErr.Cert == nil || !time.Now().After(invalidErr.Cert.NotAfter) {
 		return nil
 	}
 
-	return new(verifyErr.UnverifiedCertificates[0].NotAfter)
+	return new(invalidErr.Cert.NotAfter)
 }
 
 func plural(count int, unit string) string {

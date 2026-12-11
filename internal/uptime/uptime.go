@@ -73,6 +73,9 @@ var (
 	// ErrInvalid is returned for settings that cannot be used. The error is
 	// an *InvalidError that says why, in words for people.
 	ErrInvalid = errors.New("uptime: invalid settings")
+	// ErrChanged is returned for a change to a check that someone else
+	// changed since it was read.
+	ErrChanged = errors.New("uptime: the check was changed")
 )
 
 // InvalidError says what is wrong with a check's settings. It matches
@@ -117,6 +120,27 @@ type Check struct {
 	CertExpiresAt *time.Time
 	CreatedAt     time.Time
 	UpdatedAt     time.Time
+}
+
+// staleIntervals is how many intervals a check that is on may go without
+// a call before what it found is out of date.
+const staleIntervals = 3
+
+// IsStale reports whether a check that is on has not been called for
+// three intervals and its timeout, so that its state is out of date: Kaze
+// stopped calling it, or the calls cannot be recorded. last is its newest
+// call; without one, the time counts from when the check was changed.
+func (c Check) IsStale(last *Result, now time.Time) bool {
+	if !c.IsEnabled {
+		return false
+	}
+
+	since := c.UpdatedAt
+	if last != nil && last.At.After(since) {
+		since = last.At
+	}
+
+	return now.Sub(since) > staleIntervals*c.Interval+c.Timeout
 }
 
 // Target is what the check calls, for people: the address, or host:port.
@@ -271,9 +295,13 @@ func (s *Service) CreateCheck(ctx context.Context, params Params, createdBy *uui
 	return toCheck(row), nil
 }
 
-// UpdateCheck changes a check. What it found so far is forgotten, and an
-// outage that is open ends: it was about the old settings.
-func (s *Service) UpdateCheck(ctx context.Context, id uuid.UUID, params Params) (Check, error) {
+// UpdateCheck changes a check. readUpdatedAt is the check's UpdatedAt
+// when it was read: a check changed since is ErrChanged.
+//
+// A change to what is called, or how, forgets what the check found so far
+// and ends an open outage: it was about the old settings. A new name or
+// group alone keeps it.
+func (s *Service) UpdateCheck(ctx context.Context, id uuid.UUID, params Params, readUpdatedAt time.Time) (Check, error) {
 	var updated store.UptimeCheck
 
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
@@ -288,6 +316,18 @@ func (s *Service) UpdateCheck(ctx context.Context, id uuid.UUID, params Params) 
 
 		if params, err = checkParams(params); err != nil {
 			return err
+		}
+
+		if !current.UpdatedAt.Equal(readUpdatedAt) {
+			return ErrChanged
+		}
+
+		if isSameCalling(toCheck(current), params) {
+			updated, err = queries.RenameUptimeCheck(ctx, store.RenameUptimeCheckParams{
+				ID: id, GroupID: params.GroupID, Name: params.Name, ReadUpdatedAt: readUpdatedAt,
+			})
+
+			return changedOr(err, "renaming uptime check")
 		}
 
 		updated, err = queries.UpdateUptimeCheck(ctx, store.UpdateUptimeCheckParams{
@@ -305,9 +345,10 @@ func (s *Service) UpdateCheck(ctx context.Context, id uuid.UUID, params Params) 
 			IntervalSeconds: seconds(params.Interval),
 			FailuresToDown:  int32(params.FailuresToDown), // #nosec G115 -- checked to be at most 10
 			IsEnabled:       params.IsEnabled,
+			ReadUpdatedAt:   readUpdatedAt,
 		})
 		if err != nil {
-			return groupErrorOr(err, "updating uptime check")
+			return changedOr(err, "updating uptime check")
 		}
 
 		if err := queries.EndUptimeOutage(ctx, store.EndUptimeOutageParams{CheckID: id, EndedAt: new(s.now())}); err != nil {
@@ -323,6 +364,37 @@ func (s *Service) UpdateCheck(ctx context.Context, id uuid.UUID, params Params) 
 	s.changed()
 
 	return toCheck(updated), nil
+}
+
+// isSameCalling reports whether new settings call the same thing in the
+// same way, and judge it the same, as a check does now: only the name or
+// group differ.
+func isSameCalling(current Check, params Params) bool {
+	return current.URL == params.URL &&
+		current.Method == params.Method &&
+		current.StatusMin == params.StatusMin &&
+		current.StatusMax == params.StatusMax &&
+		current.MustContain == params.MustContain &&
+		current.Host == params.Host &&
+		current.Port == params.Port &&
+		current.Timeout == params.Timeout &&
+		current.Interval == params.Interval &&
+		current.FailuresToDown == params.FailuresToDown &&
+		current.IsEnabled == params.IsEnabled
+}
+
+// changedOr is ErrChanged for an update that found no row: the check
+// changed since it was read in the same transaction.
+func changedOr(err error, doing string) error {
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrChanged
+	}
+
+	if err != nil {
+		return groupErrorOr(err, doing)
+	}
+
+	return nil
 }
 
 // DeleteCheck removes a check and everything it found.
@@ -441,7 +513,7 @@ func checkTCP(params Params) (Params, error) {
 	// An IPv6 address may be typed in brackets, as in an address.
 	params.Host = strings.TrimSuffix(strings.TrimPrefix(params.Host, "["), "]")
 
-	if params.Host == "" || len(params.Host) > maxHostLength || strings.ContainsAny(params.Host, " /\t") {
+	if params.Host == "" || len(params.Host) > maxHostLength || strings.ContainsAny(params.Host, " /\t") || hasPort(params.Host) {
 		return params, invalid("Enter the host name or IP address to connect to, without a port.")
 	}
 
@@ -450,6 +522,19 @@ func checkTCP(params Params) (Params, error) {
 	}
 
 	return params, nil
+}
+
+// hasPort reports whether a host was typed with a port, as in db:5432. An
+// IPv6 address has several colons and is no host with a port.
+func hasPort(host string) bool {
+	before, after, isFound := strings.Cut(host, ":")
+	if !isFound || before == "" || strings.Contains(after, ":") {
+		return false
+	}
+
+	_, err := strconv.Atoi(after)
+
+	return err == nil
 }
 
 func checkTiming(params Params) (Params, error) {

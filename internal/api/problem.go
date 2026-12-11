@@ -118,6 +118,7 @@ var knownProblems = []struct {
 	{err: cleanup.ErrChangedSincePreview, status: http.StatusConflict, detail: "The plan was changed. Look at the preview again."},
 	{err: cleanup.ErrStarted, status: http.StatusConflict, detail: "This run has started already, so it cannot be cancelled."},
 	{err: uptime.ErrNotFound, status: http.StatusNotFound, detail: detailNoCheck},
+	{err: uptime.ErrChanged, status: http.StatusConflict, detail: "Someone changed this check since you opened it. Close the form and open it again to see their change."},
 	{err: backup.ErrNotFound, status: http.StatusNotFound, detail: "No such backup plan, destination, run, backup or restore."},
 	{err: backup.ErrInUse, status: http.StatusConflict, detail: "Backup plans use this destination. Change or delete them first."},
 	{err: compose.ErrNotFound, status: http.StatusNotFound, detail: "No such Compose project or version on this server."},

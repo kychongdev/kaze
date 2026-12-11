@@ -27,13 +27,36 @@ const (
 // Summary is how a check did lately. A nil figure has nothing to go by.
 type Summary struct {
 	// Uptime24h and Uptime30d are the share of calls that succeeded, in
-	// percent.
+	// percent, over about the last day and the last 30 days.
 	Uptime24h *float64
 	Uptime30d *float64
+	// Calls24h and Calls30d are how many calls those shares are of. A check
+	// that was off, or made, during the time made fewer.
+	Calls24h int
+	Calls30d int
 	// ResponseTime24h is the average time to answer over a day.
 	ResponseTime24h *time.Duration
 	// Last is the newest call.
 	Last *Result
+	// FailuresInRow counts the newest calls that failed, up to the first
+	// success. Of a check without a state, only the calls since it was
+	// changed count.
+	FailuresInRow int
+}
+
+// figures adds up calls.
+type figures struct {
+	calls, ups, answered int64
+	responseMsSum        int64
+}
+
+func (f figures) add(calls, ups, answered int32, responseMsSum int64) figures {
+	return figures{
+		calls:         f.calls + int64(calls),
+		ups:           f.ups + int64(ups),
+		answered:      f.answered + int64(answered),
+		responseMsSum: f.responseMsSum + responseMsSum,
+	}
 }
 
 // Result is one call.
@@ -65,51 +88,107 @@ type Outage struct {
 	Error   string
 }
 
-// Summaries returns how every check did lately, by check.
-func (s *Service) Summaries(ctx context.Context) (map[uuid.UUID]Summary, error) {
+// Summaries returns how the checks did lately, by check: every check, or
+// only checkID when it is given.
+//
+// The figures come from the hourly sums of the hours that are over and
+// summed whole, and from the calls themselves since the start of the hour
+// before this one: the sums are brought up to date every few minutes only.
+// The day is the last 24 to 25 hours, as whole hours.
+func (s *Service) Summaries(ctx context.Context, checkID *uuid.UUID) (map[uuid.UUID]Summary, error) {
 	now := s.now()
+	// cut is where the hourly sums may still be behind.
+	cut := now.UTC().Truncate(time.Hour).Add(-time.Hour)
 
-	days, err := s.queries.ListUptimeDayStats(ctx, now.Add(-day))
+	recent, err := s.queries.ListUptimeRecentStats(ctx, store.ListUptimeRecentStatsParams{Since: cut, CheckID: checkID})
+	if err != nil {
+		return nil, fmt.Errorf("summing the latest uptime results: %w", err)
+	}
+
+	days, err := s.queries.ListUptimeHourStats(ctx, store.ListUptimeHourStatsParams{
+		Since: cut.Add(-23 * time.Hour), Before: cut, CheckID: checkID,
+	})
 	if err != nil {
 		return nil, fmt.Errorf("summing a day of uptime: %w", err)
 	}
 
-	months, err := s.queries.ListUptimeMonthStats(ctx, now.Add(-month))
+	months, err := s.queries.ListUptimeHourStats(ctx, store.ListUptimeHourStatsParams{
+		Since: now.Add(-month), Before: cut, CheckID: checkID,
+	})
 	if err != nil {
 		return nil, fmt.Errorf("summing a month of uptime: %w", err)
 	}
 
-	lasts, err := s.queries.ListLastUptimeResults(ctx, now.Add(-day))
+	lasts, err := s.queries.ListLatestUptimeResults(ctx, checkID)
 	if err != nil {
 		return nil, fmt.Errorf("listing the last uptime results: %w", err)
 	}
 
-	summaries := map[uuid.UUID]Summary{}
+	day, monthly := map[uuid.UUID]figures{}, map[uuid.UUID]figures{}
+
+	for _, row := range recent {
+		day[row.CheckID] = day[row.CheckID].add(row.Calls, row.Ups, row.Answered, row.ResponseMsSum)
+		monthly[row.CheckID] = monthly[row.CheckID].add(row.Calls, row.Ups, row.Answered, row.ResponseMsSum)
+	}
 
 	for _, row := range days {
-		summary := summaries[row.CheckID]
-		summary.Uptime24h = share(row.Ups, row.Calls)
+		day[row.CheckID] = day[row.CheckID].add(row.Calls, row.Ups, row.Answered, row.ResponseMsSum)
+	}
 
-		if row.Answered > 0 {
-			summary.ResponseTime24h = new(time.Duration(row.ResponseMsSum/int64(row.Answered)) * time.Millisecond)
+	for _, row := range months {
+		monthly[row.CheckID] = monthly[row.CheckID].add(row.Calls, row.Ups, row.Answered, row.ResponseMsSum)
+	}
+
+	summaries := map[uuid.UUID]Summary{}
+
+	for id, sum := range day {
+		summary := summaries[id]
+		summary.Uptime24h = share(sum.ups, sum.calls)
+		summary.Calls24h = int(sum.calls)
+
+		if sum.answered > 0 {
+			summary.ResponseTime24h = new(time.Duration(sum.responseMsSum/sum.answered) * time.Millisecond)
+		}
+
+		summaries[id] = summary
+	}
+
+	for id, sum := range monthly {
+		summary := summaries[id]
+		summary.Uptime30d = share(sum.ups, sum.calls)
+		summary.Calls30d = int(sum.calls)
+		summaries[id] = summary
+	}
+
+	addLatest(summaries, lasts)
+
+	return summaries, nil
+}
+
+// addLatest puts the last call of each check in its summary, with how many
+// of its latest calls failed in a row. The rows come newest first for each
+// check.
+func addLatest(summaries map[uuid.UUID]Summary, lasts []store.UptimeResult) {
+	isCounting := map[uuid.UUID]bool{}
+
+	for _, row := range lasts {
+		summary := summaries[row.CheckID]
+
+		if summary.Last == nil {
+			summary.Last = new(toResult(row))
+			isCounting[row.CheckID] = true
+		}
+
+		if isCounting[row.CheckID] {
+			if row.IsUp {
+				isCounting[row.CheckID] = false
+			} else {
+				summary.FailuresInRow++
+			}
 		}
 
 		summaries[row.CheckID] = summary
 	}
-
-	for _, row := range months {
-		summary := summaries[row.CheckID]
-		summary.Uptime30d = share(row.Ups, row.Calls)
-		summaries[row.CheckID] = summary
-	}
-
-	for _, row := range lasts {
-		summary := summaries[row.CheckID]
-		summary.Last = new(toResult(row))
-		summaries[row.CheckID] = summary
-	}
-
-	return summaries, nil
 }
 
 // History returns a check's calls over a day, or its hours over 30 days.
@@ -126,7 +205,7 @@ func (s *Service) History(ctx context.Context, checkID uuid.UUID, period string)
 		for _, row := range rows {
 			points = append(points, Point{
 				At:              row.At,
-				UptimePct:       *share(row.Ups, row.Calls),
+				UptimePct:       *share(int64(row.Ups), int64(row.Calls)),
 				ResponseTime:    millis(row.ResponseMsAvg),
 				SlowestResponse: millis(row.ResponseMsMax),
 			})
@@ -198,7 +277,7 @@ func toResult(row store.UptimeResult) Result {
 	return result
 }
 
-func share(part, whole int32) *float64 {
+func share(part, whole int64) *float64 {
 	if whole <= 0 {
 		return nil
 	}

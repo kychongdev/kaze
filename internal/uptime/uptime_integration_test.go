@@ -208,12 +208,99 @@ func TestRun_DownAfterFailuresInARowAndUpAgain(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, history, 4)
 
-	summaries, err := f.service.Summaries(t.Context())
+	// The figures are there before the hours are summed, for this check
+	// alone as for all.
+	summaries, err := f.service.Summaries(t.Context(), &check.ID)
 	require.NoError(t, err)
-	require.NotNil(t, summaries[check.ID].Uptime24h)
-	assert.InDelta(t, 50, *summaries[check.ID].Uptime24h, 0.01)
+	require.Len(t, summaries, 1)
+
+	summary := summaries[check.ID]
+	require.NotNil(t, summary.Uptime24h)
+	assert.InDelta(t, 50, *summary.Uptime24h, 0.01)
+	assert.Equal(t, 4, summary.Calls24h)
+	require.NotNil(t, summary.Uptime30d)
+	assert.Equal(t, 4, summary.Calls30d)
+	require.NotNil(t, summary.Last)
+	assert.True(t, summary.Last.IsUp)
+	assert.Zero(t, summary.FailuresInRow)
+
+	// Summed, they count once.
+	f.service.rollUp(t.Context(), f.clock.Now())
+
+	all, err := f.service.Summaries(t.Context(), nil)
+	require.NoError(t, err)
+	assert.Equal(t, 4, all[check.ID].Calls24h)
+}
+
+func TestRun_FailingBeforeDown(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	broken := newSite(t)
+	broken.status.Store(http.StatusInternalServerError)
+
+	// The test's clock starts a little before the database's.
+	f.clock.advance(2 * time.Second)
+
+	check, err := f.service.CreateCheck(t.Context(), Params{
+		GroupID: f.group, Name: "Site", Kind: KindHTTP, URL: broken.server.URL, FailuresToDown: 3, IsEnabled: true,
+	}, nil)
+	require.NoError(t, err)
+
+	awaitCalls(t, broken, 1)
+	f.clock.advance(20 * time.Second)
+	awaitCalls(t, broken, 2)
+
+	// Not down yet, but failing, and the dashboard can say how often.
+	require.Eventually(t, func() bool {
+		summaries, err := f.service.Summaries(t.Context(), &check.ID)
+		require.NoError(t, err)
+
+		return summaries[check.ID].FailuresInRow == 2
+	}, 5*time.Second, 5*time.Millisecond)
+
+	failing := f.state(t, check.ID)
+	assert.Empty(t, failing.State)
+	require.NotNil(t, failing.LastError)
+
+	summaries, err := f.service.Summaries(t.Context(), &check.ID)
+	require.NoError(t, err)
 	require.NotNil(t, summaries[check.ID].Last)
-	assert.True(t, summaries[check.ID].Last.IsUp)
+	assert.False(t, summaries[check.ID].Last.IsUp)
+	assert.False(t, failing.IsStale(summaries[check.ID].Last, f.clock.Now()))
+	assert.True(t, failing.IsStale(summaries[check.ID].Last, f.clock.Now().Add(4*time.Minute)), "not called for three intervals and more")
+}
+
+func TestUpdateCheck_StaleFormAndRename(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	target := newSite(t)
+
+	params := Params{GroupID: f.group, Name: "Site", Kind: KindHTTP, URL: target.server.URL, IsEnabled: true}
+
+	check, err := f.service.CreateCheck(t.Context(), params, nil)
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return f.state(t, check.ID).State == StateUp }, 5*time.Second, 5*time.Millisecond)
+
+	up := f.state(t, check.ID)
+
+	// A new name keeps what the check found.
+	params.Name = "Shop"
+	renamed, err := f.service.UpdateCheck(t.Context(), check.ID, params, up.UpdatedAt)
+	require.NoError(t, err)
+	assert.Equal(t, "Shop", renamed.Name)
+	assert.Equal(t, StateUp, renamed.State)
+	assert.Equal(t, up.StateSince, renamed.StateSince)
+
+	// A form opened before that change is refused: it would undo it.
+	params.Name = "Site again"
+	_, err = f.service.UpdateCheck(t.Context(), check.ID, params, up.UpdatedAt)
+	require.ErrorIs(t, err, ErrChanged)
+	assert.Equal(t, "Shop", f.state(t, check.ID).Name)
+
+	_, err = f.service.UpdateCheck(t.Context(), uuid.New(), params, up.UpdatedAt)
+	require.ErrorIs(t, err, ErrNotFound)
 }
 
 func TestRun_ChangedCheckStartsAgain(t *testing.T) {
@@ -237,7 +324,7 @@ func TestRun_ChangedCheckStartsAgain(t *testing.T) {
 	working := newSite(t)
 	params.URL = working.server.URL
 
-	updated, err := f.service.UpdateCheck(t.Context(), check.ID, params)
+	updated, err := f.service.UpdateCheck(t.Context(), check.ID, params, f.state(t, check.ID).UpdatedAt)
 	require.NoError(t, err)
 	assert.Empty(t, updated.State)
 
@@ -251,7 +338,7 @@ func TestRun_ChangedCheckStartsAgain(t *testing.T) {
 
 	// Turned off, it is not called anymore.
 	params.IsEnabled = false
-	_, err = f.service.UpdateCheck(t.Context(), check.ID, params)
+	_, err = f.service.UpdateCheck(t.Context(), check.ID, params, f.state(t, check.ID).UpdatedAt)
 	require.NoError(t, err)
 
 	calls := working.calls.Load()

@@ -165,7 +165,9 @@ export function AppShell() {
                     <AreaLink area={PREVIEWS} />
                   ) : null}
                   {can(me, "alert.view") ? <AreaLink area={ALERTS} /> : null}
-                  {can(me, "check.view") ? <AreaLink area={UPTIME} /> : null}
+                  {can(me, "check.view") || can(me, "check.manage") ? (
+                    <AreaLink area={UPTIME} />
+                  ) : null}
                   {can(me, "system.prune") ? <AreaLink area={CLEANUP} /> : null}
                   {can(me, "backup.view") ? <AreaLink area={BACKUPS} /> : null}
                   {can(me, "audit.view") ? <AreaLink area={AUDIT} /> : null}
