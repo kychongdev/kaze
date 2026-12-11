@@ -5826,7 +5826,8 @@ components:
           type: number
           format: double
           minimum: 0
-          maximum: 100
+          maximum: 6400
+          description: At most 100, except for container_cpu rules, where 100 is one core and the most is 6400.
         threshold_days:
           type: integer
           minimum: 1

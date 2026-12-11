@@ -1,5 +1,6 @@
-import { useState, type FormEvent } from "react"
+import { useRef, useState, type FormEvent } from "react"
 import {
+  keepPreviousData,
   useInfiniteQuery,
   useMutation,
   useQuery,
@@ -559,6 +560,15 @@ function Rules({ me }: { me: Me }) {
   // start from nothing, such as "Every server" for a group manager.
   const isFormReady =
     !groups.isPending && !channels.isPending && !checks.isPending
+  // The suggestion says what the person can make: a rule for every server,
+  // or for the servers of the first group they manage alerts for.
+  const presetGroup = groups.data?.find((group) =>
+    can(me, "alert.manage", group.id)
+  )
+  const presetLabel =
+    managesAll(me) || !presetGroup
+      ? "Tell me when a container crashes on any server"
+      : `Tell me when a container crashes on a server in ${presetGroup.name}`
 
   const addButton = canManage ? (
     <Button disabled={!isFormReady} onClick={() => setTask({ kind: "create" })}>
@@ -604,7 +614,7 @@ function Rules({ me }: { me: Me }) {
                   setTask({ kind: "create", preset: CRASH_PRESET })
                 }
               >
-                Tell me when a container crashes on any server
+                {presetLabel}
               </Button>
             </EmptyContent>
           ) : null}
@@ -766,6 +776,16 @@ function RuleForm({
   const [targetName, setTargetName] = useState(
     rule?.container_name ?? rule?.project ?? ""
   )
+  // The name the count is asked for: it follows the typed one once typing
+  // pauses, so the count is not asked for at every key.
+  const [countedName, setCountedName] = useState(targetName.trim())
+  const countTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
+
+  function changeTargetName(next: string) {
+    setTargetName(next)
+    clearTimeout(countTimer.current)
+    countTimer.current = setTimeout(() => setCountedName(next.trim()), 400)
+  }
   const [threshold, setThreshold] = useState(
     rule?.threshold_pct === undefined ? "90" : String(rule.threshold_pct)
   )
@@ -890,9 +910,13 @@ function RuleForm({
   const isMinutesValid =
     kind === "cert_expiring" ||
     (minutes !== "" && Number(minutes) >= minMinutes && Number(minutes) <= 1440)
+  // 100% of a container's CPU is one core: it may use several.
+  const maxThreshold = kind === "container_cpu" ? 6400 : 100
   const isThresholdValid =
     !isMetric ||
-    (threshold !== "" && Number(threshold) > 0 && Number(threshold) <= 100)
+    (threshold !== "" &&
+      Number(threshold) > 0 &&
+      Number(threshold) <= maxThreshold)
   const isDaysValid =
     kind !== "cert_expiring" ||
     (/^\d+$/.test(days) && Number(days) >= 1 && Number(days) <= 365)
@@ -993,19 +1017,19 @@ function RuleForm({
                   type="number"
                   inputMode="decimal"
                   min={1}
-                  max={100}
+                  max={maxThreshold}
                   value={threshold}
                   aria-invalid={!isThresholdValid || undefined}
                   onChange={(event) => setThreshold(event.target.value)}
                 />
                 <FieldDescription>
-                  From 1 to 100.
+                  From 1 to {maxThreshold}.
                   {kind === "disk" ? " The fullest disk counts." : ""}
                   {kind === "container_memory"
                     ? " Of its memory limit, or of the server's memory when it has none."
                     : ""}
                   {kind === "container_cpu"
-                    ? " 100 is one core, or its CPU limit when it has one."
+                    ? " 100 is one core, so 200 is two, or 100 is its CPU limit when it has one."
                     : ""}
                 </FieldDescription>
               </Field>
@@ -1067,7 +1091,7 @@ function RuleForm({
                   {kind === "offline"
                     ? "From 1 to 1440 (a day). A restart should not wake anyone."
                     : kind === "container_down"
-                      ? "How long it stays down. A stop that someone asked for, and an exit with code 0, never count."
+                      ? "How long it stays down. A stop that someone asked for, and an exit with code 0, never count. A crash that its restart policy undoes at once is caught by a restart rule, not this one."
                       : kind === "container_restarting"
                         ? "The restarts are counted over this time. From 1 to 1440."
                         : kind === "check_down"
@@ -1110,7 +1134,10 @@ function RuleForm({
                 <Select
                   items={CONTAINER_TARGETS}
                   value={target}
-                  onValueChange={(value) => setTarget(value as ContainerTarget)}
+                  onValueChange={(value) => {
+                    setTarget(value as ContainerTarget)
+                    changeTargetName("")
+                  }}
                 >
                   <SelectTrigger id="rule-target" className="w-full">
                     <SelectValue />
@@ -1138,23 +1165,29 @@ function RuleForm({
                     placeholder={target === "container" ? "web" : "shop"}
                     value={targetName}
                     aria-invalid={!isTargetValid || undefined}
-                    onChange={(event) => setTargetName(event.target.value)}
+                    onChange={(event) => changeTargetName(event.target.value)}
                   />
                 </Field>
               ) : null}
             </div>
           ) : null}
 
-          {isUsageKind(kind) ? (
+          {isContainer && !isOneServer ? (
+            <FieldDescription>
+              To name one container or Compose project, choose its server under
+              Applies to.
+            </FieldDescription>
+          ) : null}
+
+          {isContainer ? (
             <MeasuredCount
               scope={scope}
+              isReading={isUsageKind(kind)}
               containerName={
-                isNamed && target === "container"
-                  ? targetName.trim()
-                  : undefined
+                isNamed && target === "container" ? countedName : undefined
               }
               project={
-                isNamed && target === "project" ? targetName.trim() : undefined
+                isNamed && target === "project" ? countedName : undefined
               }
             />
           ) : null}
@@ -1237,13 +1270,15 @@ function RuleForm({
   )
 }
 
-/** How many containers a usage rule with these settings would read now. */
+/** How many running containers a container rule with these settings covers now. */
 function MeasuredCount({
   scope,
+  isReading,
   containerName,
   project,
 }: {
   scope: string
+  isReading: boolean
   containerName?: string
   project?: string
 }) {
@@ -1259,7 +1294,17 @@ function MeasuredCount({
     queryKey: ["alerts", "container-count", query],
     queryFn: () =>
       unwrap(api.GET("/alert-rules/container-count", { params: { query } })),
+    // The last count stays while the next one loads.
+    placeholderData: keepPreviousData,
   })
+
+  if (count.isError) {
+    return (
+      <p className="text-sm text-muted-foreground">
+        How many containers the rule covers could not be read.
+      </p>
+    )
+  }
 
   if (!count.data) {
     return null
@@ -1267,7 +1312,11 @@ function MeasuredCount({
 
   return (
     <p className="text-sm text-muted-foreground">
-      {measuredText(count.data.containers, count.data.servers_unknown)}
+      {measuredText(
+        count.data.containers,
+        count.data.servers_unknown,
+        isReading
+      )}
     </p>
   )
 }

@@ -3708,7 +3708,10 @@ export interface components {
         AlertRuleRequest: {
             name: string;
             kind: components["schemas"]["AlertRuleKind"];
-            /** Format: double */
+            /**
+             * Format: double
+             * @description At most 100, except for container_cpu rules, where 100 is one core and the most is 6400.
+             */
             threshold_pct?: number;
             threshold_days?: number;
             threshold_count?: number;

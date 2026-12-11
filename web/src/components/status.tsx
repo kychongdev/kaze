@@ -99,8 +99,8 @@ export function AgentProgress({
 
 /**
  * Docker's state word for a container, such as running or exited. A
- * container that started again by itself 3 times in 10 minutes says so
- * instead: between its restarts it looks as if it runs.
+ * container that started again by itself 3 times in 10 minutes, and still
+ * runs or waits to start again, is marked as in a restart loop beside it.
  */
 export function ContainerState({
   state,
@@ -109,15 +109,22 @@ export function ContainerState({
   state: string
   isRestartLoop?: boolean
 }) {
-  const label = state ? state[0].toUpperCase() + state.slice(1) : "Unknown"
+  if (!isRestartLoop) {
+    return <DockerState state={state} />
+  }
 
-  if (isRestartLoop) {
-    return (
+  return (
+    <span className="inline-flex flex-wrap items-center gap-x-3 gap-y-1">
+      <DockerState state={state} />
       <span title="Started again by itself 3 times or more in 10 minutes">
         <Status tone="bad">Restart loop</Status>
       </span>
-    )
-  }
+    </span>
+  )
+}
+
+function DockerState({ state }: { state: string }) {
+  const label = state ? state[0].toUpperCase() + state.slice(1) : "Unknown"
 
   switch (state) {
     case "running":

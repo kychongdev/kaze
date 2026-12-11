@@ -4,6 +4,7 @@ import { toast } from "sonner"
 
 import { api, can, messageOf, unwrap, type Me } from "@/api/client"
 import { alertExclusionsQuery, alertRulesQuery } from "@/api/queries"
+import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import {
   Field,
@@ -72,8 +73,18 @@ export function ContainerWatch({
 
   if (rules.isError || exclusions.isError) {
     return (
-      <p className="text-sm text-muted-foreground">
+      <p className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
         Whether alerts watch this {what} could not be loaded.
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => {
+            void rules.refetch()
+            void exclusions.refetch()
+          }}
+        >
+          Try again
+        </Button>
       </p>
     )
   }
@@ -106,6 +117,9 @@ export function ContainerWatch({
         </FieldLabel>
         <FieldDescription>
           {watchText(state, what)}{" "}
+          {canManage
+            ? null
+            : "Only someone who may manage alerts for this server can change it. "}
           {state.isWatched ? (
             <Link
               to="/alerts"

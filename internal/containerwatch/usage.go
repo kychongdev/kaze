@@ -31,6 +31,7 @@ const (
 
 // Usage is one reading of what a container uses.
 type Usage struct {
+	// At is when Kaze received it, by its own clock.
 	At time.Time
 	// CPUPercent is 100 for one fully used core, as `docker stats` counts
 	// it, or for the container's whole CPU limit when it has one.
@@ -162,6 +163,9 @@ func (w *Watcher) measureServer(ctx context.Context, serverID uuid.UUID, targets
 			w.mu.Lock()
 			defer w.mu.Unlock()
 
+			// The reading is Kaze's: the server's clock may be off.
+			usage.At = w.now()
+
 			if known := w.byID[serverID]; known != nil {
 				known.state.setUsage(item.id, usage, cpuLimit)
 			}
@@ -206,7 +210,6 @@ func readUsage(ctx context.Context, docker *client.Client, item target) (Usage, 
 // usageOf turns Docker's sample into a reading.
 func usageOf(sample container.StatsResponse, cpuLimit float64) Usage {
 	usage := Usage{
-		At:          sample.Read.UTC(),
 		CPUPercent:  docker.CPUPercent(sample),
 		CPULimit:    cpuLimit,
 		MemoryUsed:  docker.MemoryUsed(sample.MemoryStats),

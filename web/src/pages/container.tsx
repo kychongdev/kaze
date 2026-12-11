@@ -12,6 +12,7 @@ import { toast } from "sonner"
 import { api, can, isStatus, messageOf, unwrap } from "@/api/client"
 import {
   containerQuery,
+  containersQuery,
   meQuery,
   serverQuery,
   type ContainerDetails,
@@ -85,6 +86,8 @@ export function ContainerPage({
 }) {
   const { data: me } = useSuspenseQuery(meQuery)
   const server = useQuery(serverQuery(serverId))
+  // The list says whether the container is in a restart loop.
+  const containers = useQuery(containersQuery(serverId))
   const container = useQuery(containerQuery(serverId, containerId))
   const navigate = useNavigate()
   // The terminals are opened only when their tab is first shown, and are
@@ -193,7 +196,13 @@ export function ContainerPage({
         }
         actions={
           <>
-            <ContainerState state={state} />
+            <ContainerState
+              state={state}
+              isRestartLoop={
+                containers.data?.find((item) => item.name === name)
+                  ?.is_restart_loop
+              }
+            />
             {canControl ? (
               <ContainerActions
                 serverId={serverId}

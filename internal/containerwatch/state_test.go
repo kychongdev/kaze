@@ -12,8 +12,9 @@ import (
 
 var start = time.Date(2026, 12, 11, 3, 0, 0, 0, time.UTC)
 
-// feed applies events to a container named web, one second apart, and
-// returns it.
+// feed applies events to a container named web, received one second
+// apart, and returns it. Docker's own times are ten minutes behind:
+// the server's clock is off, and Kaze goes by its own.
 func feed(t *testing.T, s *state, actions ...string) Container {
 	t.Helper()
 
@@ -29,12 +30,13 @@ func feed(t *testing.T, s *state, actions ...string) Container {
 			action = "kill"
 		}
 
+		at := start.Add(time.Duration(index) * time.Second)
 		s.apply(events.Message{
 			Type:     events.ContainerEventType,
 			Action:   events.Action(action),
 			Actor:    events.Actor{ID: "c1", Attributes: attributes},
-			TimeNano: start.Add(time.Duration(index) * time.Second).UnixNano(),
-		})
+			TimeNano: at.Add(-10 * time.Minute).UnixNano(),
+		}, at)
 	}
 
 	containers := s.containers()
@@ -96,7 +98,7 @@ func TestState_RestartLoopAndHealth(t *testing.T) {
 	assert.Equal(t, "unhealthy", got.Health)
 	assert.Equal(t, start.Add(8*time.Second), got.HealthSince)
 
-	s.prune(start.Add(2 * time.Hour))
+	s.prune(start.Add(25 * time.Hour))
 	assert.Empty(t, s.containers()[0].Restarts, "old restarts are forgotten")
 }
 
@@ -124,7 +126,7 @@ func TestState_Baseline(t *testing.T) {
 		inspected("b", "worker", true, 0, time.Time{}),
 		inspected("c", "old", false, 1, start.Add(-time.Hour)),
 		inspected("d", "gone", true, 0, time.Time{}),
-	}, false, time.Time{}, start)
+	}, false, time.Time{}, start, 0)
 
 	byName := func() map[string]Container {
 		named := map[string]Container{}
@@ -136,6 +138,8 @@ func TestState_Baseline(t *testing.T) {
 	}
 
 	assert.False(t, byName()["old"].HasCrashed, "an old end is not news")
+	assert.True(t, byName()["old"].IsEndUnknown, "nor is it known to be fine")
+	assert.Equal(t, start, byName()["api"].WatchedSince)
 
 	// Kaze could not see the server for a while. The API crashed, the
 	// worker finished its job, and gone was removed.
@@ -144,10 +148,13 @@ func TestState_Baseline(t *testing.T) {
 		inspected("a", "api", false, 2, start.Add(2*time.Minute)),
 		inspected("b", "worker", false, 0, start.Add(2*time.Minute)),
 		inspected("c", "old", false, 1, start.Add(-time.Hour)),
-	}, true, lastSeen, start.Add(5*time.Minute))
+	}, true, lastSeen, start.Add(5*time.Minute), 0)
 
 	named := byName()
 	assert.True(t, named["api"].HasCrashed)
+	assert.False(t, named["api"].IsEndUnknown)
+	assert.True(t, named["old"].IsEndUnknown)
+	assert.False(t, named["worker"].IsEndUnknown, "it finished its job while Kaze looked away")
 	assert.Equal(t, start.Add(2*time.Minute), named["api"].EndedAt)
 	assert.False(t, named["worker"].HasCrashed)
 	assert.False(t, named["old"].HasCrashed)
@@ -157,11 +164,64 @@ func TestState_Baseline(t *testing.T) {
 	// crash.
 	s.baseline([]container.InspectResponse{
 		inspected("e", "cache", true, 0, time.Time{}),
-	}, false, time.Time{}, start.Add(6*time.Minute))
+	}, false, time.Time{}, start.Add(6*time.Minute), 0)
 	s.baseline([]container.InspectResponse{
 		inspected("e", "cache", false, 137, start.Add(7*time.Minute)),
-	}, false, start.Add(6*time.Minute), start.Add(8*time.Minute))
+	}, false, start.Add(6*time.Minute), start.Add(8*time.Minute), 0)
 	assert.False(t, byName()["cache"].HasCrashed)
+	assert.True(t, byName()["cache"].IsEndUnknown, "nor is it known to be fine")
+}
+
+func TestState_BaselineOnASkewedClock(t *testing.T) {
+	t.Parallel()
+
+	s := newState()
+	s.baseline([]container.InspectResponse{inspected("a", "api", true, 0, time.Time{})}, false, time.Time{}, start, 0)
+
+	// The server's clock is ten minutes behind Kaze's. The API crashed two
+	// minutes after Kaze last saw it, which the server writes as eight
+	// minutes before.
+	lastSeen := start.Add(time.Minute)
+	skew := -10 * time.Minute
+	s.baseline([]container.InspectResponse{
+		inspected("a", "api", false, 1, start.Add(3*time.Minute).Add(skew)),
+	}, true, lastSeen, start.Add(5*time.Minute), skew)
+
+	got := s.containers()[0]
+	assert.True(t, got.HasCrashed, "the crash is not lost to the clock")
+	assert.Equal(t, start.Add(3*time.Minute), got.EndedAt)
+}
+
+func TestState_EndsBecomeKnown(t *testing.T) {
+	t.Parallel()
+
+	s := newState()
+	s.baseline([]container.InspectResponse{inspected("c1", "web", false, 1, start)}, false, time.Time{}, start, 0)
+	require.True(t, s.containers()[0].IsEndUnknown)
+
+	got := feed(t, s, "start", "die 1")
+	assert.False(t, got.IsEndUnknown)
+	assert.True(t, got.HasCrashed)
+	assert.Empty(t, got.Restarts, "a start after an end Kaze did not see is no restart")
+}
+
+func TestState_RestartsKeptForADay(t *testing.T) {
+	t.Parallel()
+
+	s := newState()
+	actions := []string{"create", "start"}
+
+	for range maxRestarts + 5 {
+		actions = append(actions, "die 1", "start")
+	}
+
+	got := feed(t, s, actions...)
+	assert.Len(t, got.Restarts, maxRestarts, "only so many are kept")
+
+	s.prune(start.Add(23 * time.Hour))
+	assert.Len(t, s.containers()[0].Restarts, maxRestarts, "a day's restarts stay")
+	s.prune(start.Add(25 * time.Hour))
+	assert.Empty(t, s.containers()[0].Restarts)
 }
 
 func TestUsage(t *testing.T) {

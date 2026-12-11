@@ -68,6 +68,9 @@ const (
 	// maxContainerName is the longest container or project name a rule
 	// may name.
 	maxContainerName = 255
+	// maxCPUPct is the highest threshold of a container CPU rule: 64
+	// cores.
+	maxCPUPct = 6400
 	// rebootHold is how long after a reboot from the dashboard its offline
 	// rules wait.
 	rebootHold = 5 * time.Minute
@@ -869,6 +872,25 @@ func checkCounts(params RuleParams) error {
 	return nil
 }
 
+// checkUsageThreshold checks the percentage of a container usage rule.
+func checkUsageThreshold(params RuleParams) error {
+	if params.Kind == RuleContainerCPU {
+		// 100 is one core, so a container that may use several goes
+		// above 100.
+		if params.ThresholdPct == nil || *params.ThresholdPct <= 0 || *params.ThresholdPct > maxCPUPct {
+			return invalid(fmt.Sprintf("The threshold is a percentage above 0 and at most %d, where 100 is one core.", maxCPUPct))
+		}
+
+		return nil
+	}
+
+	if params.ThresholdPct == nil || *params.ThresholdPct <= 0 || *params.ThresholdPct > 100 {
+		return invalid("The threshold is a percentage above 0 and at most 100.")
+	}
+
+	return nil
+}
+
 // checkCheckCondition checks what a rule about uptime checks watches for.
 func checkCheckCondition(params RuleParams) error {
 	if params.Kind == RuleCheckDown {
@@ -893,11 +915,7 @@ func checkCheckCondition(params RuleParams) error {
 // checkContainerCondition checks what a rule about containers watches for.
 func checkContainerCondition(params RuleParams) error {
 	if isUsageKind(params.Kind) {
-		if params.ThresholdPct == nil || *params.ThresholdPct <= 0 || *params.ThresholdPct > 100 {
-			return invalid("The threshold is a percentage above 0 and at most 100.")
-		}
-
-		return nil
+		return checkUsageThreshold(params)
 	}
 
 	if params.ThresholdPct != nil {
@@ -966,8 +984,8 @@ func checkContainerScope(params RuleParams) error {
 	}
 
 	for _, name := range []*string{params.ContainerName, params.Project} {
-		if name != nil && len(*name) > maxContainerName {
-			return invalid(fmt.Sprintf("A container or project name has 1 to %d characters.", maxContainerName))
+		if name != nil && (len(*name) > maxContainerName || strings.ContainsAny(*name, "/\x00")) {
+			return invalid(fmt.Sprintf("A container or project name has 1 to %d characters and no slash.", maxContainerName))
 		}
 	}
 

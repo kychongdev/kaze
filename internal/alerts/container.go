@@ -35,6 +35,10 @@ func readDown(item containerwatch.Container, now time.Time) reading {
 	switch {
 	case item.IsRunning:
 		return reading{isKnown: true, message: "running again"}
+	case item.IsEndUnknown:
+		// Kaze did not see it end, such as after Kaze started again: an
+		// open alert stays as it is, and none is opened.
+		return reading{}
 	case !item.HasCrashed:
 		return reading{isKnown: true, message: "stopped on purpose"}
 	}
@@ -59,6 +63,12 @@ func readRestarts(rule Rule, item containerwatch.Container, now time.Time, isFir
 
 	count := item.RestartsSince(now.Add(-rule.Duration))
 	window := spanWords(rule.Duration)
+
+	// After Kaze starts again it knows no restarts from before: an open
+	// alert stays until Kaze has watched for the whole window.
+	if isFiring && count == 0 && now.Sub(item.WatchedSince) < rule.Duration {
+		return reading{}
+	}
 
 	if count >= *rule.ThresholdCount || (isFiring && count > 0) {
 		return reading{

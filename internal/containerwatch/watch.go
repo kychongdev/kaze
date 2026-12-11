@@ -43,7 +43,19 @@ const (
 	// loopRestarts within loopWindow mark a restart loop.
 	loopRestarts = 3
 	loopWindow   = 10 * time.Minute
+	// retryFirst is how long Kaze waits to follow a server again after it
+	// could not; the wait doubles with every failure up to retryMost.
+	retryFirst = 5 * time.Second
+	retryMost  = 5 * time.Minute
 )
+
+// retry is how a server that could not be followed is tried again.
+type retry struct {
+	// connectedSince is the connection that failed: a new one starts over.
+	connectedSince time.Time
+	failures       int
+	next           time.Time
+}
 
 // Servers lists the servers Kaze manages.
 type Servers interface {
@@ -90,6 +102,7 @@ type Watcher struct {
 	// measuring the servers being read now.
 	wanted    map[uuid.UUID]wanted
 	measuring map[uuid.UUID]bool
+	retries   map[uuid.UUID]*retry
 }
 
 // New returns a Watcher. Run starts it.
@@ -104,6 +117,7 @@ func New(servers Servers, agents Agents, reboots Reboots, logger *slog.Logger) *
 		running:   map[uuid.UUID]time.Time{},
 		wanted:    map[uuid.UUID]wanted{},
 		measuring: map[uuid.UUID]bool{},
+		retries:   map[uuid.UUID]*retry{},
 	}
 }
 
@@ -159,6 +173,10 @@ func (w *Watcher) scan(ctx context.Context, following *sync.WaitGroup) {
 			continue
 		}
 
+		if waiting := w.retries[item.ID]; waiting != nil && waiting.connectedSince.Equal(since) && now.Before(waiting.next) {
+			continue
+		}
+
 		w.running[item.ID] = since
 
 		following.Go(func() { w.follow(ctx, item.ID, since) })
@@ -188,7 +206,33 @@ func (w *Watcher) follow(ctx context.Context, serverID uuid.UUID, connectedSince
 
 	err := w.followOnce(ctx, serverID, connectedSince)
 	if err != nil && ctx.Err() == nil {
-		w.logger.WarnContext(ctx, "following containers stopped",
+		w.failed(ctx, serverID, connectedSince, err)
+	}
+}
+
+// failed waits longer before each new try. Only the first failure in a
+// row is logged: a server without a working Docker would fill the log.
+func (w *Watcher) failed(ctx context.Context, serverID uuid.UUID, connectedSince time.Time, err error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	waiting := w.retries[serverID]
+	if waiting == nil || !waiting.connectedSince.Equal(connectedSince) {
+		waiting = &retry{connectedSince: connectedSince}
+		w.retries[serverID] = waiting
+	}
+
+	waiting.failures++
+
+	wait := retryMost
+	if waiting.failures < 8 {
+		wait = min(retryFirst<<(waiting.failures-1), retryMost)
+	}
+
+	waiting.next = w.now().Add(wait)
+
+	if waiting.failures == 1 {
+		w.logger.WarnContext(ctx, "following containers stopped; trying again with longer waits",
 			slog.String("server_id", serverID.String()), slog.Any("error", err))
 	}
 }
@@ -202,10 +246,12 @@ func (w *Watcher) followOnce(ctx context.Context, serverID uuid.UUID, connectedS
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
+	skew := serverSkew(ctx, docker, w.now)
+
 	// Events are asked for from just before the list, so nothing that
 	// happens while the list is read is missed. Seeing an event the list
-	// already shows does no harm.
-	started := w.now().Add(-time.Second)
+	// already shows does no harm. The server's clock may be off.
+	started := w.now().Add(skew - time.Second)
 
 	filters := client.Filters{}
 	filters.Add("type", string(events.ContainerEventType))
@@ -220,7 +266,7 @@ func (w *Watcher) followOnce(ctx context.Context, serverID uuid.UUID, connectedS
 		return err
 	}
 
-	w.applyBaseline(serverID, connectedSince, items)
+	w.applyBaseline(ctx, serverID, connectedSince, items, skew)
 
 	for {
 		select {
@@ -231,16 +277,29 @@ func (w *Watcher) followOnce(ctx context.Context, serverID uuid.UUID, connectedS
 		case message := <-stream.Messages:
 			w.mu.Lock()
 			if known := w.byID[serverID]; known != nil {
-				known.state.apply(message)
+				known.state.apply(message, w.now())
 			}
 			w.mu.Unlock()
 		}
 	}
 }
 
-func (w *Watcher) applyBaseline(serverID uuid.UUID, connectedSince time.Time, items []container.InspectResponse) {
+func (w *Watcher) applyBaseline(
+	ctx context.Context,
+	serverID uuid.UUID,
+	connectedSince time.Time,
+	items []container.InspectResponse,
+	skew time.Duration,
+) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+
+	if waiting := w.retries[serverID]; waiting != nil {
+		delete(w.retries, serverID)
+
+		w.logger.InfoContext(ctx, "following containers again",
+			slog.String("server_id", serverID.String()), slog.Int("failures", waiting.failures))
+	}
 
 	known := w.byID[serverID]
 	if known == nil {
@@ -250,10 +309,32 @@ func (w *Watcher) applyBaseline(serverID uuid.UUID, connectedSince time.Time, it
 
 	sawBefore := known.hasBaseline && !w.reboots.RebootedWithin(serverID, rebootHold)
 
-	known.state.baseline(items, sawBefore, known.lastSeen, w.now())
+	known.state.baseline(items, sawBefore, known.lastSeen, w.now(), skew)
 	known.hasBaseline = true
 	known.isLive = true
 	known.connectedSince = connectedSince
+}
+
+// serverSkew is how far the server's clock is ahead of Kaze's; 0 when
+// the server does not say.
+func serverSkew(ctx context.Context, docker *client.Client, now func() time.Time) time.Duration {
+	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
+
+	asked := now()
+
+	result, err := docker.Info(ctx, client.InfoOptions{})
+	if err != nil {
+		return 0
+	}
+
+	serverTime, err := time.Parse(time.RFC3339Nano, result.Info.SystemTime)
+	if err != nil {
+		return 0
+	}
+
+	// The answer was written halfway through the call, near enough.
+	return serverTime.Sub(asked.Add(now().Sub(asked) / 2))
 }
 
 // inspectAll reads every container of a server, a few at a time.
@@ -331,7 +412,9 @@ func (w *Watcher) Containers(serverID uuid.UUID) (containers []Container, isLive
 }
 
 // RestartLoops names the containers of a server that started again by
-// themselves at least three times in the last ten minutes.
+// themselves at least three times in the last ten minutes and still do:
+// they run, or ended by themselves and wait to start again. A container
+// someone stopped is not in a loop.
 func (w *Watcher) RestartLoops(serverID uuid.UUID) map[string]bool {
 	containers, _, isKnown := w.Containers(serverID)
 	if !isKnown {
@@ -342,7 +425,8 @@ func (w *Watcher) RestartLoops(serverID uuid.UUID) map[string]bool {
 	loops := map[string]bool{}
 
 	for _, item := range containers {
-		if !item.IsRemoved && item.RestartsSince(since) >= loopRestarts {
+		isLooping := item.IsRunning || item.HasCrashed
+		if !item.IsRemoved && isLooping && item.RestartsSince(since) >= loopRestarts {
 			loops[item.Name] = true
 		}
 	}

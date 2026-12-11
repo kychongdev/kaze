@@ -437,3 +437,70 @@ func TestRules_ContainerUsageSettings(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, ContainerCount{Containers: 1}, count)
 }
+
+func TestCheck_ContainerAlertsOutliveARestartOfKaze(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	f.containerRule(t, RuleParams{Name: "Crashed", Kind: RuleContainerDown, Duration: 0, ServerID: &f.server.ID})
+	f.containerRule(t, RuleParams{
+		Name: "Loop", Kind: RuleContainerRestarting, ThresholdCount: new(3), Duration: 10 * time.Minute, ServerID: &f.server.ID,
+	})
+
+	loop := running("loop", "")
+	loop.Restarts = []time.Time{f.start.Add(-3 * time.Minute), f.start.Add(-2 * time.Minute), f.start.Add(-time.Minute)}
+	f.containers.set(f.server.ID, crashed("web", "", 1, f.start), loop)
+	f.checkAt(t, 0)
+	require.Len(t, f.hook.received(), 2)
+
+	// Kaze starts again. It lists web as exited with code 1, without
+	// knowing why it ended, and knows no restarts of loop.
+	f.restart(t)
+
+	fresh := &fakeContainers{byServer: map[uuid.UUID][]containerwatch.Container{}}
+	f.service.containers = fresh
+
+	unknown := containerwatch.Container{Name: "web", ExitCode: 1, EndedAt: f.start, IsEndUnknown: true}
+	since := f.start.Add(time.Minute)
+	freshLoop := running("loop", "")
+	freshLoop.WatchedSince = since
+	fresh.set(f.server.ID, unknown, freshLoop)
+
+	f.checkAt(t, 2*time.Minute)
+	f.checkAt(t, 5*time.Minute)
+
+	assert.Len(t, f.hook.received(), 2, "no notification")
+
+	for _, event := range f.events(t) {
+		assert.Nil(t, event.ResolvedAt, "%s stays open", valueOf(event.ContainerName))
+	}
+
+	// After a whole window without a restart, the loop has ended.
+	f.checkAt(t, 12*time.Minute)
+
+	received := f.hook.received()
+	require.Len(t, received, 3)
+	assert.Equal(t, "loop", field(t, received[2], "container", "name"))
+	assert.Equal(t, "alert.resolved", received[2]["event"])
+}
+
+func TestRules_ContainerThresholdsAndNames(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+
+	_, err := f.service.CreateRule(t.Context(), RuleParams{
+		Name: "Two cores", Kind: RuleContainerCPU, ThresholdPct: pct(200), Duration: time.Minute,
+	}, &f.user)
+	require.NoError(t, err, "a CPU rule may go above one core")
+
+	for _, params := range []RuleParams{
+		{Name: "Too many", Kind: RuleContainerCPU, ThresholdPct: pct(6401), Duration: time.Minute},
+		{Name: "Memory", Kind: RuleContainerMemory, ThresholdPct: pct(101), Duration: time.Minute},
+		{Name: "Server", Kind: RuleCPU, ThresholdPct: pct(101), Duration: time.Minute},
+		{Name: "Slash", Kind: RuleContainerDown, ServerID: &f.server.ID, ContainerName: new("/web")},
+	} {
+		_, err := f.service.CreateRule(t.Context(), params, &f.user)
+		require.ErrorIs(t, err, ErrInvalid, params.Name)
+	}
+}

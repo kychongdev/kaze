@@ -392,7 +392,7 @@ No new permission: rules take `alert.manage`, and seeing alerts `alert.view`, as
 ### Decided (2026-12-11)
 
 - Two parts, each shipped on its own: first `container_down`, `container_restarting` and `container_unhealthy` (Docker's events), then `container_memory` and `container_cpu` (readings).
-- `container_down` fires when a container is still not running after the rule's time, 1 minute by default. A crash that the restart policy recovers from at once sends nothing; a crash that repeats is caught by `container_restarting`. A time of 0 reports every crash.
+- `container_down` fires when a container is still not running after the rule's time, 1 minute by default. A crash that the restart policy recovers from at once sends nothing; a crash that repeats is caught by `container_restarting`. Rules look at containers every 15 seconds, so even a time of 0 reports only a crash that is still down at a check; a crash the restart policy undoes in between is caught by `container_restarting` alone.
 - Only a non-zero exit code or an out-of-memory end counts as down. A container that exits with code 0 has finished its job.
 - A removed container is not down. A rule for one container stays when it is removed, the rule list says it is not on the server now, and a container of that name is watched again when it comes back.
 - While a server is offline, its container rules wait: `offline` covers it. When the agent connects again, Kaze reads the container list, and a container that ended with a non-zero exit code while Kaze could not see it counts as down from when it stopped.

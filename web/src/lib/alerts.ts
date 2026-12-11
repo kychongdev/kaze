@@ -15,15 +15,22 @@ export function isUsageKind(kind: AlertRuleKind): boolean {
   return kind === "container_memory" || kind === "container_cpu"
 }
 
-/** "Kaze reads 12 running containers every 30 seconds for this rule." */
+/**
+ * "Kaze reads 12 running containers every 30 seconds for this rule.", or
+ * for a rule that takes no readings, "It covers 12 running containers now."
+ */
 export function measuredText(
   containers: number,
-  serversUnknown: number
+  serversUnknown: number,
+  isReading = true
 ): string {
-  const counted =
+  const things =
     containers === 1
-      ? "Kaze reads 1 running container every 30 seconds for this rule."
-      : `Kaze reads ${containers} running containers every 30 seconds for this rule.`
+      ? "1 running container"
+      : `${containers} running containers`
+  const counted = isReading
+    ? `Kaze reads ${things} every 30 seconds for this rule.`
+    : `It covers ${things} now.`
 
   if (serversUnknown === 0) {
     return counted

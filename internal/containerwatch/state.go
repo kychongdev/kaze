@@ -21,8 +21,12 @@ const (
 	// removedKeep is how long a removed container stays listed, so a rule
 	// about it can end.
 	removedKeep = 10 * time.Minute
-	// restartsKeep is how far back restarts are remembered.
-	restartsKeep = time.Hour
+	// restartsKeep is how far back restarts are remembered: the longest
+	// time a restart rule counts over.
+	restartsKeep = 24 * time.Hour
+	// maxRestarts is how many restarts of one container are remembered.
+	// A rule counts at most 100.
+	maxRestarts = 200
 )
 
 // Container is what Kaze knows of one container of a server.
@@ -37,7 +41,12 @@ type Container struct {
 	// HasCrashed is set for a container that is not running because it
 	// ended by itself, with an exit code other than 0 or out of memory.
 	// A stop or kill that someone asked for is not a crash.
-	HasCrashed    bool
+	HasCrashed bool
+	// IsEndUnknown is set for a container that is not running and that
+	// Kaze did not see end: it was listed so after Kaze started, or after
+	// a reboot from the dashboard. Whether it crashed is not known until
+	// it starts or ends again.
+	IsEndUnknown  bool
 	ExitCode      int
 	IsOutOfMemory bool
 	// EndedAt is when it last ended.
@@ -47,8 +56,11 @@ type Container struct {
 	Health      string
 	HealthSince time.Time
 	// Restarts are the times it started again after ending by itself,
-	// oldest first, for the last hour.
+	// oldest first, for the last day.
 	Restarts []time.Time
+	// WatchedSince is when Kaze began to follow it. Restarts before then
+	// were not seen.
+	WatchedSince time.Time
 	// Usage is its last reading, while it runs and a usage rule covers
 	// it; nil otherwise.
 	Usage *Usage
@@ -100,13 +112,14 @@ var terminating = map[string]bool{
 	"QUIT": true, "SIGQUIT": true, "3": true,
 }
 
-// apply moves the state on by one Docker event.
-func (s *state) apply(message events.Message) {
+// apply moves the state on by one Docker event, which Kaze received at
+// a time of its own clock. The server's clock may be off; events are
+// taken in the order they arrive.
+func (s *state) apply(message events.Message, at time.Time) {
 	if message.Type != events.ContainerEventType || message.Actor.ID == "" {
 		return
 	}
 
-	at := eventTime(message)
 	attributes := message.Actor.Attributes
 	action := string(message.Action)
 
@@ -118,6 +131,7 @@ func (s *state) apply(message events.Message) {
 
 		current = &entry{}
 		current.Name, current.Project = attributes["name"], attributes[projectLabel]
+		current.WatchedSince = at
 		s.entries[message.Actor.ID] = current
 	}
 
@@ -165,8 +179,12 @@ func (e *entry) handle(action string, attributes map[string]string, at time.Time
 func (e *entry) start(at time.Time) {
 	if e.hasEndedByItself {
 		e.Restarts = append(e.Restarts, at)
+		if len(e.Restarts) > maxRestarts {
+			e.Restarts = slices.Delete(e.Restarts, 0, len(e.Restarts)-maxRestarts)
+		}
 	}
 
+	e.IsEndUnknown = false
 	e.IsRunning = true
 	e.Usage = nil
 	e.IsRemoved = false
@@ -183,6 +201,7 @@ func (e *entry) end(at time.Time, exitCode int) {
 
 	e.IsRunning = false
 	e.Usage = nil
+	e.IsEndUnknown = false
 	e.ExitCode = exitCode
 	e.EndedAt = at
 	e.IsOutOfMemory = e.sawOutOfMemory
@@ -197,13 +216,15 @@ func (e *entry) end(at time.Time, exitCode int) {
 // sawBefore, the state before was read while Kaze could still see the
 // server, up to lastSeen: a container that was running then and ended
 // by itself since counts as crashed from when it ended. Without it, Kaze
-// cannot know why a container that is not running ended.
-func (s *state) baseline(items []container.InspectResponse, sawBefore bool, lastSeen, now time.Time) {
+// cannot know why a container that is not running ended. skew is how far
+// the server's clock is ahead of Kaze's; the times Docker lists are moved
+// back by it.
+func (s *state) baseline(items []container.InspectResponse, sawBefore bool, lastSeen, now time.Time, skew time.Duration) {
 	previous := s.entries
 	s.entries = make(map[string]*entry, len(items))
 
 	for _, item := range items {
-		current := fromInspect(item, now)
+		current := fromInspect(item, now, skew)
 
 		if before, wasKnown := previous[item.ID]; wasKnown {
 			current.carryOver(before, sawBefore, lastSeen)
@@ -232,28 +253,32 @@ func (s *state) baseline(items []container.InspectResponse, sawBefore bool, last
 func (e *entry) carryOver(before *entry, sawBefore bool, lastSeen time.Time) {
 	e.Restarts = before.Restarts
 	e.lastKill = before.lastKill
+	e.WatchedSince = before.WatchedSince
 	e.cpuLimit, e.hasLimitRead = before.cpuLimit, before.hasLimitRead
 
 	if e.IsRunning && before.IsRunning {
 		e.Usage = before.Usage
 	}
 
-	if sawBefore && before.IsRunning && !e.IsRunning && e.EndedAt.After(lastSeen) &&
-		(e.ExitCode != 0 || e.IsOutOfMemory) {
-		e.HasCrashed = true
-		e.hasEndedByItself = true
+	if sawBefore && before.IsRunning && !e.IsRunning && e.EndedAt.After(lastSeen) {
+		// It ended while Kaze could not see it, and Docker says how.
+		e.IsEndUnknown = false
+		e.HasCrashed = e.ExitCode != 0 || e.IsOutOfMemory
+		e.hasEndedByItself = e.HasCrashed
 	}
 
 	if !before.IsRunning && !e.IsRunning {
 		// Nothing new: what was known of its end still holds.
 		e.HasCrashed = before.HasCrashed
 		e.hasEndedByItself = before.hasEndedByItself
+		e.IsEndUnknown = before.IsEndUnknown
 	}
 }
 
-func fromInspect(item container.InspectResponse, now time.Time) *entry {
+func fromInspect(item container.InspectResponse, now time.Time, skew time.Duration) *entry {
 	current := &entry{}
 	current.Name = strings.TrimPrefix(item.Name, "/")
+	current.WatchedSince = now
 
 	if item.Config != nil {
 		current.Project = item.Config.Labels[projectLabel]
@@ -264,11 +289,12 @@ func fromInspect(item container.InspectResponse, now time.Time) *entry {
 	}
 
 	current.IsRunning = item.State.Running
+	current.IsEndUnknown = !item.State.Running
 	current.ExitCode = item.State.ExitCode
 	current.IsOutOfMemory = item.State.OOMKilled
 
 	if ended, err := time.Parse(time.RFC3339Nano, item.State.FinishedAt); err == nil && ended.Year() > 1 {
-		current.EndedAt = ended.UTC()
+		current.EndedAt = ended.Add(-skew).UTC()
 	}
 
 	if item.State.Health != nil && item.State.Running {
@@ -339,12 +365,4 @@ func (s *state) containers() []Container {
 	}
 
 	return slices.SortedFunc(maps.Values(byName), func(a, b Container) int { return strings.Compare(a.Name, b.Name) })
-}
-
-func eventTime(message events.Message) time.Time {
-	if message.TimeNano != 0 {
-		return time.Unix(0, message.TimeNano).UTC()
-	}
-
-	return time.Unix(message.Time, 0).UTC()
 }

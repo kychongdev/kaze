@@ -101,6 +101,9 @@ describe("measuredText", () => {
     expect(measuredText(12, 2)).toBe(
       "Kaze reads 12 running containers every 30 seconds for this rule. 2 servers are not counted: Kaze has not seen their containers yet."
     )
+    expect(measuredText(3, 0, false)).toBe(
+      "It covers 3 running containers now."
+    )
   })
 
   it("counts usage rules in the watch state", () => {
