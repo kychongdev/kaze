@@ -52,6 +52,9 @@ const (
 	// KindFailed means the daemon accepted the request and then could not
 	// carry it out, such as starting a container on a port that is taken.
 	KindFailed
+	// KindDenied means a registry refused a login, or wanted one it did not
+	// get.
+	KindDenied
 )
 
 // Error is a refusal from Docker that the user can act on. Message is

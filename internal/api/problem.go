@@ -157,6 +157,8 @@ var dockerStatus = map[docker.ErrorKind]int{
 	docker.KindUnavailable: http.StatusServiceUnavailable,
 	// Kaze passed the request on and Docker failed at it.
 	docker.KindFailed: http.StatusBadGateway,
+	// A registry refused: the login is what to fix, not Kaze or Docker.
+	docker.KindDenied: http.StatusUnprocessableEntity,
 }
 
 // invalidReason says what is wrong with settings a feature refused.

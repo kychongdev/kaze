@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	cerrdefs "github.com/containerd/errdefs"
@@ -238,6 +239,10 @@ func pull(
 
 	response, err := docker.ImagePull(ctx, imageName, client.ImagePullOptions{RegistryAuth: encodedAuth})
 	if err != nil {
+		if isDenied(err) {
+			return &Error{Kind: KindDenied, Message: strings.TrimPrefix(err.Error(), daemonPrefix), err: err}
+		}
+
 		return classify(err, "pulling image")
 	}
 
@@ -253,7 +258,12 @@ func pull(
 		}
 
 		if message.Error != nil {
-			return &Error{Kind: KindInvalid, Message: message.Error.Message}
+			kind := KindInvalid
+			if isDeniedText(message.Error.Message) {
+				kind = KindDenied
+			}
+
+			return &Error{Kind: kind, Message: message.Error.Message}
 		}
 
 		progress := PullProgress{Layer: message.ID, Status: message.Status}
@@ -268,6 +278,53 @@ func pull(
 	}
 
 	return nil
+}
+
+// TestLogin asks the Docker daemon of a server to log in to a registry,
+// the way it would for a pull. A refused login is an Error of KindDenied
+// with the registry's words, which never hold the password.
+func (s *Service) TestLogin(ctx context.Context, serverID uuid.UUID, auth RegistryAuth) error {
+	docker, err := s.connector.Client(ctx, serverID)
+	if err != nil {
+		return err
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
+
+	_, err = docker.RegistryLogin(ctx, client.RegistryLoginOptions{
+		Username:      auth.Username,
+		Password:      auth.Password,
+		ServerAddress: auth.Host,
+	})
+	if err == nil {
+		return nil
+	}
+
+	if isDenied(err) {
+		return &Error{Kind: KindDenied, Message: strings.TrimPrefix(err.Error(), daemonPrefix), err: err}
+	}
+
+	return classify(err, "testing registry login")
+}
+
+// isDenied reports whether a registry refused a login or wanted one.
+// Registries say so in different ways, and Docker passes some of them on
+// only as text.
+func isDenied(err error) bool {
+	return cerrdefs.IsUnauthorized(err) || cerrdefs.IsPermissionDenied(err) || isDeniedText(err.Error())
+}
+
+func isDeniedText(message string) bool {
+	message = strings.ToLower(message)
+
+	for _, words := range []string{"unauthorized", "denied", "authentication required", "no basic auth credentials", "incorrect username or password"} {
+		if strings.Contains(message, words) {
+			return true
+		}
+	}
+
+	return false
 }
 
 // pullError explains a pull that failed part way. Registries answer with

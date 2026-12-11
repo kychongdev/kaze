@@ -60,8 +60,9 @@ func TestDocker_Registries(t *testing.T) {
 	route := "/registries/" + created.Id.String()
 
 	// One login per registry and group, and nothing that is not a host.
-	admin.post(groupRoute, map[string]any{"name": "Again", "host": "ghcr.io", "username": "x", "password": "y"}).
-		problem(http.StatusConflict)
+	assert.Equal(t, `This group has a login for ghcr.io already: "GitHub". Change that one, or remove it first.`,
+		admin.post(groupRoute, map[string]any{"name": "Again", "host": "ghcr.io", "username": "x", "password": "y"}).
+			problem(http.StatusConflict))
 	admin.post(groupRoute, map[string]any{
 		"name": "Bad", "host": "https://user:" + pastedPassword + "@ghcr.io", "username": "x", "password": "y",
 	}).problem(http.StatusBadRequest)
@@ -90,6 +91,7 @@ func TestDocker_Registries(t *testing.T) {
 		problem(http.StatusForbidden)
 	viewer.patch(route, map[string]any{"name": "Mine"}).problem(http.StatusForbidden)
 	viewer.delete(route).problem(http.StatusForbidden)
+	viewer.post(route+"/test", nil).problem(http.StatusForbidden)
 
 	// Someone who manages registries of another group cannot tell this
 	// login from one that does not exist.
@@ -179,16 +181,24 @@ func TestDocker_PrivateRegistry(t *testing.T) {
 
 	isDone, detail := pull(admin)
 	require.False(t, isDone, "the registry let a pull through without a login")
-	assert.Contains(t, detail, "Docker: ", "Docker's own words say why")
+	assert.Equal(t, host+" refused the pull. The image does not exist, or it is private and this group has no registry login for "+
+		host+".", detail)
 	assert.Equal(t, false, h.awaitAudit(admin, "image.pull", openapi.Error).Detail["with_login"])
 
 	// A login of another group is not used for this group's servers.
 	var other openapi.Group
 
 	admin.post("/groups", map[string]any{"name": "Other"}).expect(http.StatusCreated).decode(&other)
+
+	var otherLogin openapi.Registry
+
 	admin.post("/groups/"+other.Id.String()+"/registries", map[string]any{
 		"name": "Private", "host": host, "username": username, "password": password,
-	}).expect(http.StatusCreated)
+	}).expect(http.StatusCreated).decode(&otherLogin)
+
+	// A group with no server online cannot try its login.
+	assert.Contains(t, admin.post("/registries/"+otherLogin.Id.String()+"/test", nil).problem(http.StatusConflict),
+		"No server of this group is online")
 
 	isDone, _ = pull(admin)
 	require.False(t, isDone, "another group's login was used")
@@ -200,11 +210,33 @@ func TestDocker_PrivateRegistry(t *testing.T) {
 		"name": "Private", "host": host, "username": username, "password": "not-the-password",
 	}).expect(http.StatusCreated).decode(&registry)
 
-	isDone, _ = pull(admin)
+	isDone, detail = pull(admin)
 	require.False(t, isDone, "the registry accepted a wrong password")
+	assert.Contains(t, detail, host+" refused the registry login of this group.")
 	assert.Equal(t, true, h.awaitAudit(admin, "image.pull", openapi.Error).Detail["with_login"])
 
+	// "Test" says so too, from the group's own server.
+	var tested openapi.RegistryTest
+
+	testRoute := "/registries/" + registry.Id.String() + "/test"
+	reply := admin.post(testRoute, nil).expect(http.StatusOK)
+	reply.decode(&tested)
+	assert.False(t, tested.Works)
+	assert.Contains(t, tested.Message, host+" refused the login: ")
+	assert.Equal(t, h.server.Name, tested.ServerName)
+	assert.NotContains(t, string(reply.body), "not-the-password")
+
 	admin.patch("/registries/"+registry.Id.String(), map[string]any{"password": password}).expect(http.StatusOK)
+
+	admin.post(testRoute, nil).expect(http.StatusOK).decode(&tested)
+	assert.True(t, tested.Works)
+	assert.Equal(t, "The login works.", tested.Message)
+
+	tests := h.auditEntries(admin, "registry.test")
+	require.Len(t, tests, 3)
+	assert.Equal(t, true, tests[0].Detail["works"])
+	assert.Equal(t, false, tests[1].Detail["works"])
+	assert.Equal(t, h.server.ID.String(), tests[0].Detail["server_id"])
 
 	// With the right login anyone who may pull can pull, without ever
 	// seeing the password.

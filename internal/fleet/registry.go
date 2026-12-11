@@ -182,6 +182,22 @@ func (s *Service) DeleteRegistry(ctx context.Context, id uuid.UUID) error {
 	return nil
 }
 
+// RegistryByHost returns the group's login for a host. It returns
+// ErrRegistryNotFound when the group has none.
+func (s *Service) RegistryByHost(ctx context.Context, groupID uuid.UUID, host string) (Registry, error) {
+	host, err := NormalizeRegistryHost(host)
+	if err != nil {
+		return Registry{}, ErrRegistryNotFound
+	}
+
+	row, err := s.queries.GetRegistryByHost(ctx, store.GetRegistryByHostParams{GroupID: groupID, Host: host})
+	if err != nil {
+		return Registry{}, registryWriteError(err, "getting registry")
+	}
+
+	return toRegistry(row), nil
+}
+
 // Credentials returns the group's login for a registry host. hasLogin is
 // false when the group has none, which is the normal case for public images.
 func (s *Service) Credentials(

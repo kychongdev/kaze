@@ -461,7 +461,17 @@ function PullImage({ serverId }: { serverId: string }) {
           </Button>
         </div>
         {problem !== "" ? (
-          <FieldError>{problem}</FieldError>
+          <FieldError>
+            {problem}
+            {isRegistryRefusal(problem) ? (
+              <>
+                {" "}
+                <Link to="/registries" className="underline underline-offset-4">
+                  Registry logins
+                </Link>
+              </>
+            ) : null}
+          </FieldError>
         ) : isPulling ? (
           <FieldDescription role="status">
             Pulling{status ? `: ${status}` : ""}
@@ -469,7 +479,11 @@ function PullImage({ serverId }: { serverId: string }) {
         ) : (
           <FieldDescription>
             A name and a tag, such as nginx:1.27 or ghcr.io/org/app:v2. The
-            group's registry login is used when it has one.
+            group&apos;s{" "}
+            <Link to="/registries" className="underline underline-offset-4">
+              registry login
+            </Link>{" "}
+            is used when it has one.
           </FieldDescription>
         )}
       </Field>
@@ -708,4 +722,9 @@ function RemoveUnused({
       </AlertDialogContent>
     </AlertDialog>
   )
+}
+
+/** Whether a pull failed because the registry refused it, as Kaze words it. */
+function isRegistryRefusal(problem: string): boolean {
+  return / refused the (pull|registry login)/.test(problem)
 }

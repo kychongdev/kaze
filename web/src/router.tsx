@@ -22,6 +22,7 @@ import { safePath } from "@/lib/safe-path"
 import { usePageTitle } from "@/lib/use-page-title"
 import { ALERT_TABS, AlertsPage, type AlertTab } from "@/pages/alerts"
 import { BackupsPage } from "@/pages/backups"
+import { RegistriesPage } from "@/pages/registries"
 import { CleanupPage } from "@/pages/cleanup"
 import { UptimePage } from "@/pages/uptime"
 import { UptimeCheckPage } from "@/pages/uptime-check"
@@ -367,6 +368,12 @@ const backupsRoute = createRoute({
   component: BackupsPage,
 })
 
+const registriesRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/registries",
+  component: RegistriesPage,
+})
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 const auditRoute = createRoute({
@@ -491,6 +498,7 @@ const routeTree = rootRoute.addChildren([
     uptimeCheckRoute,
     cleanupRoute,
     backupsRoute,
+    registriesRoute,
     auditRoute,
     groupsRoute,
     rolesRoute,

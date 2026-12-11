@@ -2,6 +2,9 @@ package api
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"net/http"
 
 	"github.com/kychongdev/kaze/internal/api/openapi"
 	"github.com/kychongdev/kaze/internal/docker"
@@ -70,7 +73,7 @@ func (s *Server) PullImage(
 			})
 		})
 		if err != nil {
-			return err
+			return pullRefused(err, imageName, auth != nil)
 		}
 
 		return send(eventDone, struct{}{})
@@ -138,4 +141,29 @@ func (s *Server) TagImage(
 	}
 
 	return openapi.TagImage204Response{}, nil
+}
+
+// pullRefused puts a registry's refusal in plain words, which say whether
+// the group's login was sent. Registries answer a missing image and a
+// missing login alike, so the words name both.
+func pullRefused(err error, imageName string, hadLogin bool) error {
+	dockerErr, isDocker := errors.AsType[*docker.Error](err)
+	if !isDocker || dockerErr.Kind != docker.KindDenied {
+		return err
+	}
+
+	host, hostErr := docker.RegistryHost(imageName)
+	if hostErr != nil {
+		return err
+	}
+
+	if hadLogin {
+		return newProblem(http.StatusUnprocessableEntity, fmt.Sprintf(
+			"%s refused the registry login of this group. Its password or token may be wrong or out of date, "+
+				"or the image does not exist.", host))
+	}
+
+	return newProblem(http.StatusUnprocessableEntity, fmt.Sprintf(
+		"%s refused the pull. The image does not exist, or it is private and this group has no registry login for %s.",
+		host, host))
 }

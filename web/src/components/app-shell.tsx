@@ -13,6 +13,7 @@ import {
   ChevronsUpDownIcon,
   FolderIcon,
   HistoryIcon,
+  KeyRoundIcon,
   LinkIcon,
   type LucideIcon,
   ServerIcon,
@@ -62,6 +63,7 @@ type Area = {
     | "/uptime"
     | "/cleanup"
     | "/backups"
+    | "/registries"
     | "/audit"
     | "/groups"
     | "/users"
@@ -96,6 +98,11 @@ const BACKUPS: Area = {
   to: "/backups",
   label: "Backups",
   icon: ArchiveIcon,
+}
+const REGISTRIES: Area = {
+  to: "/registries",
+  label: "Registries",
+  icon: KeyRoundIcon,
 }
 const AUDIT: Area = { to: "/audit", label: "Audit log", icon: HistoryIcon }
 
@@ -170,6 +177,9 @@ export function AppShell() {
                   ) : null}
                   {can(me, "system.prune") ? <AreaLink area={CLEANUP} /> : null}
                   {can(me, "backup.view") ? <AreaLink area={BACKUPS} /> : null}
+                  {can(me, "registry.view") ? (
+                    <AreaLink area={REGISTRIES} />
+                  ) : null}
                   {can(me, "audit.view") ? <AreaLink area={AUDIT} /> : null}
                 </SidebarMenu>
               </SidebarGroupContent>

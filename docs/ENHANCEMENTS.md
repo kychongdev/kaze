@@ -264,6 +264,20 @@ line above, unticking "Changes only" shows it, and `make lint`,
 
 ## 7. A Registries page
 
+Status: the page, "Test" and the providers' help are built (2026-12-11). The
+AWS part is not.
+
+- Kaze words a refused pull itself: "ghcr.io refused the pull. The image does
+  not exist, or it is private and this group has no registry login for
+  ghcr.io", or, with a login, that the registry refused it. Registries answer
+  a missing image and a missing login alike, so the words name both. The
+  Images page links them to the Registries page.
+- "Test" answers 200 with `works` and the registry's words, and 409 when no
+  server of the group is online. The audit records `works` and the server.
+- A login for the same host names the one the group has: `This group has a
+  login for ghcr.io already: "GitHub"`.
+- The form does not take an Amazon ECR host yet, and says why.
+
 Today: Kaze stores a login for a private registry per group and host, and
 uses it for pulls, new containers, Compose deploys and deploy hooks
 (`internal/fleet/registry.go`). The API is complete: `GET, POST

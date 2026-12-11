@@ -1709,6 +1709,29 @@ export interface paths {
         patch: operations["updateRegistry"];
         trace?: never;
     };
+    "/registries/{rid}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                rid: components["parameters"]["RegistryId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Try a registry login from the Docker of one online server of its group.
+         * @description Kaze itself never calls the registry: a server of the group does, the
+         *     way it does for pulls. The answer never repeats the password.
+         */
+        post: operations["testRegistry"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/servers/{id}/compose": {
         parameters: {
             query?: never;
@@ -4243,6 +4266,13 @@ export interface components {
             username: string;
             /** Format: date-time */
             updated_at: string;
+        };
+        RegistryTest: {
+            works: boolean;
+            /** @description "The login works", or what the registry said. */
+            message: string;
+            /** @description The server whose Docker tried the login. */
+            server_name: string;
         };
         CreateRegistryRequest: {
             name: string;
@@ -6845,6 +6875,29 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Registry"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    testRegistry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                rid: components["parameters"]["RegistryId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What the registry said. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegistryTest"];
                 };
             };
             default: components["responses"]["Problem"];

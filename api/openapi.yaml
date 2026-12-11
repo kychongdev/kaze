@@ -2272,6 +2272,28 @@ paths:
         default:
           $ref: "#/components/responses/Problem"
 
+  /registries/{rid}/test:
+    parameters:
+      - $ref: "#/components/parameters/RegistryId"
+    post:
+      tags: [registries]
+      operationId: testRegistry
+      summary: Try a registry login from the Docker of one online server of its group.
+      description: |
+        Kaze itself never calls the registry: a server of the group does, the
+        way it does for pulls. The answer never repeats the password.
+      x-kaze-access: permission:registry.manage
+      x-kaze-audit: registry.test
+      responses:
+        "200":
+          description: What the registry said.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RegistryTest"
+        default:
+          $ref: "#/components/responses/Problem"
+
   /servers/{id}/compose:
     parameters:
       - $ref: "#/components/parameters/Id"
@@ -6665,6 +6687,19 @@ components:
         updated_at:
           type: string
           format: date-time
+
+    RegistryTest:
+      type: object
+      required: [works, message, server_name]
+      properties:
+        works:
+          type: boolean
+        message:
+          type: string
+          description: '"The login works", or what the registry said.'
+        server_name:
+          type: string
+          description: The server whose Docker tried the login.
 
     CreateRegistryRequest:
       type: object
