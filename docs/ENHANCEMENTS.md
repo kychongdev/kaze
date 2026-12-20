@@ -1,6 +1,6 @@
 # Kaze: dashboard enhancements
 
-Status: agreed, 2026-12-10. Items 1 and 2 are built (2026-12-10); items 3 to 7 were added the same day and are not built. The earlier list of
+Status: agreed, 2026-12-10. Items 1 and 2 are built (2026-12-10); items 3 to 7 were added the same day and item 8 on 2026-12-11; they are not built. The earlier list of
 enhancements was all built and is in git history (before this file was
 rewritten). These are smaller changes than the phases in [PLAN-2.md](PLAN-2.md);
 each item can be built and shipped on its own. Each says what is there today,
@@ -23,6 +23,8 @@ be pulled from the dashboard at all. Then 3 to 6 in their order.
 6. Item 6 (a server's activity): on its own, any time.
 7. Item 7 (a Registries page): first of all. Its AWS part can follow the rest
    of it.
+8. Item 8 (storage providers in the destination form): dashboard only, any
+   time.
 
 ## 1. Log timestamps ticked by default
 
@@ -393,3 +395,64 @@ it works, a private image of that registry is pulled from the Images page, a
 wrong password gives a plain message with a link to the page, and `make
 lint`, `make test-integration` and `make web-check` pass. For the AWS part: a
 private ECR image is still pulled a day after its login was saved.
+
+## 8. Storage providers in the destination form
+
+Today: a backup destination (phase 14 of PLAN-2.md) asks for an endpoint, a
+bucket, a region, a folder and two keys. That works with any S3-compatible
+storage, but the form does not say so. The endpoint's example is AWS's, the
+region is "Optional", and a user of Cloudflare R2 or Backblaze B2 has to find
+out alone what to type. A wrong region or endpoint only shows as "The storage
+expects another region" after Save.
+
+Change: the form starts with "Provider". Choosing one changes the help and
+the examples of the fields, and fills in what can be known. It is a help for
+typing: nothing new is stored, and the API and the schema stay as they are.
+A destination that is edited shows the provider its endpoint matches, or
+"Other".
+
+| Provider | Endpoint | Region | To know |
+| --- | --- | --- | --- |
+| AWS S3 | `s3.<region>.amazonaws.com`, built from the region | needed, such as `eu-central-1` | keys of an IAM user that may read, write and delete in this bucket only |
+| Cloudflare R2 | `<account id>.r2.cloudflarestorage.com` | `auto`, filled in | the form asks for the account ID; an API token of R2 gives the two keys |
+| Backblaze B2 | `s3.<region>.backblazeb2.com`, built from the region | needed, such as `us-west-004` | an application key; the key ID is the access key |
+| DigitalOcean Spaces | `<region>.digitaloceanspaces.com`, built from the region | needed, such as `fra1` | a Spaces access key |
+| Wasabi | `s3.<region>.wasabisys.com`, built from the region | needed, such as `eu-central-1` | |
+| Hetzner Object Storage | `<location>.your-objectstorage.com`, built from the location | the location, such as `fsn1` | |
+| Scaleway Object Storage | `s3.<region>.scw.cloud`, built from the region | needed, such as `fr-par` | |
+| Google Cloud Storage | `storage.googleapis.com`, filled in | `auto`, filled in | HMAC keys of a service account, not its JSON key |
+| MinIO or another | typed, with a port if it needs one | optional | "Use HTTPS" can be off for a server in the same network |
+
+Not supported: Azure Blob Storage, which does not speak S3. The form says so
+under "Other", so nobody tries.
+
+The endpoints and regions in the table are written from memory. Whoever
+builds this checks each against the provider's own documentation first, and
+tries at least AWS S3, Cloudflare R2 and one more for real: the tests use an
+S3 mock, which proves nothing about a provider.
+
+Rules:
+
+- A field the provider fills in is still shown and can be changed, so an
+  unusual setup (a private endpoint, a jurisdiction endpoint of R2) is not
+  locked out.
+- Each provider has one line of help with a link to where its keys are made.
+  The link opens in a new tab.
+- The list is a file in `web/src/lib`, one entry per provider, so adding one
+  is a few lines.
+- Under the provider, one line for every choice: "Turn on versioning or
+  object lock on the bucket if the storage has it: a server that is broken
+  into could otherwise delete its backups."
+
+Open question: whether Kaze should also refuse a region or endpoint that
+cannot be right for the provider, before it tries the storage. Recommendation:
+no. The check on Save already writes and deletes a small file, and its
+message names what the storage said.
+
+Recommendation: build it with the fixes to the destination form from the
+backups review, since both touch the same dialog.
+
+Done when: choosing Cloudflare R2, typing an account ID, a bucket and the two
+keys saves a destination without typing an endpoint or a region; an existing
+AWS destination opens with "AWS S3" chosen; "Other" works as the form does
+today; and `make web-check` passes.
